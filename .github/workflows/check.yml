@@ -1,7 +1,8 @@
 name: 빌드 · 8바이트 정렬 점검
 
 # 어느 브랜치든 올릴 때마다 돈다(Pull request의 브랜치 포함). 맨 위에 zip을 올리면(Add file > Upload files) 먼저 풀어서
-# 넣고(tools/unpack_zip.py), 그 결과를 빌드·점검한다.
+# 넣고(tools/unpack_zip.py), 그 결과를 빌드·점검한다. main이 아닌 브랜치가 통과하면 그 브랜치의 열린 Pull request를
+# 자동으로 merge하고 브랜치를 지운다.
 on:
   push:
     branches: ['**']
@@ -10,6 +11,7 @@ on:
 permissions:
   contents: write
   statuses: write
+  pull-requests: write
 
 jobs:
   check:
@@ -54,3 +56,35 @@ jobs:
             -f state=$state -f context="빌드 · 8바이트 정렬 점검 (zip)" \
             -f description="zip을 푼 결과: 빌드와 8바이트 정렬 점검" \
             -f target_url="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+
+      # 통과하면: 이 브랜치의 열린 Pull request를 merge (zip을 올리며 Pull request를 만드는 동안 최대 3분 기다림)
+      - name: 통과한 Pull request 자동 merge
+        if: success() && github.ref_name != 'main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          BR: ${{ github.ref_name }}
+          SHA: ${{ steps.commit.outputs.sha || github.sha }}
+        run: |
+          pr=
+          for i in $(seq 1 18); do
+            pr=$(gh pr list --repo "$REPO" --head "$BR" --base main --state open --json number --jq '.[0].number // empty')
+            [ -n "$pr" ] && break
+            sleep 10
+          done
+          if [ -z "$pr" ]; then
+            echo "::notice::브랜치 $BR 에 열린 Pull request가 없어 merge하지 않았다."
+            exit 0
+          fi
+          head=$(gh pr view "$pr" --repo "$REPO" --json headRefOid --jq .headRefOid)
+          if [ "$head" != "$SHA" ]; then
+            echo "::notice::Pull request #$pr 에 더 새 커밋이 올라와 있다: 그 커밋의 점검이 끝나면 그쪽에서 merge한다."
+            exit 0
+          fi
+          title=$(gh pr view "$pr" --repo "$REPO" --json title --jq .title)
+          if gh api -X PUT "repos/$REPO/pulls/$pr/merge" -f sha="$SHA" -f merge_method=merge -f commit_title="Merge #$pr: $title" > /dev/null; then
+            echo "### Pull request #$pr 를 main에 merge했다" >> "$GITHUB_STEP_SUMMARY"
+            if gh api -X DELETE "repos/$REPO/git/refs/heads/$BR" > /dev/null; then echo "브랜치 $BR 지움" >> "$GITHUB_STEP_SUMMARY"; fi
+          else
+            echo "::warning::Pull request #$pr 를 merge하지 못했다(main과 충돌 등). Pull request 화면에서 확인할 것."
+          fi
