@@ -85,7 +85,6 @@ python3 -m unittest discover -s tests         # 테스트 (macOS / Linux, clang 
 |---|---|
 | `src/` | 플러그인과 라이브러리 소스(NEXTHUD는 `nexthud*.h`, `rgkombi.cpp`) |
 | `plugin/` | 빌드된 플러그인(설치되는 파일) |
-| `release/` | 설치용 zip과 인스톨러 APK |
 | `tools/` | 그림·글꼴·카메라·지역 데이터를 소스로 바꾸는 도구, HUD 시뮬레이터 |
 | `tests/` | 테스트 |
 
