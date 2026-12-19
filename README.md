@@ -47,13 +47,13 @@ Media/Radio > **CarPlay 고급 설정**에서 모든 기능을 켜고 끈다. �
 1) 헤드유닛 SSH 접속이 켜져 있어야 한다(ENET, `169.254.199.99`).
 2) CarPlay가 활성화되어 있고 동작해야 한다.
 3) 차량 메뉴를 쓰려면 차량이 앱(A4A)용으로 코딩되어 있어야 한다.
-4) 처음 설치할 때는 아래 둘 중 하나가 필요하다.
-   가) Android 태블릿·휴대폰 + ENET 케이블: [`release/G30_HUD_Installer_1.1.apk`](release/)
+4) 처음 설치할 때는 아래 둘 중 하나가 필요하다.\
+   가) Android 태블릿·휴대폰 + ENET 케이블: [`G30_HUD_Installer_1.1.apk`](https://github.com/G30-ID6/NEXTHUD/releases/latest)\
    나) Mac 또는 Linux 컴퓨터 + ENET 케이블: `carplay-advanced.sh`
 
 ### 나. 처음 설치
 
-1) [`release/G30_NEXTHUD_v1.0beta_install.zip`](release/)을 받는다.
+1) [Releases](https://github.com/G30-ID6/NEXTHUD/releases/latest)에서 `G30_NEXTHUD_v1.0beta_install.zip`을 받는다.
 2) G30 HUD Installer 앱에서 이 zip을 골라 설치하거나, 컴퓨터에서 zip을 풀고 그 폴더에서 아래를 실행한다.
 
 ```bash
@@ -105,7 +105,7 @@ python3 -m unittest discover -s tests         # 테스트 (macOS / Linux, clang 
 
 [PolyForm Noncommercial 1.0.0](LICENSE). 개인·취미·연구·교육 목적으로는 자유롭게 쓸 수 있으나, 판매하거나 상업 제품·서비스에 쓸 수 없다. 예외(Mapbox 그림, NBT-AAD 파일 등)와 필수 고지는 [NOTICE](NOTICE)에 있다.
 
-Required Notice: Copyright 2026 nbtevo-carplay-advanced contributors
+Required Notice: Copyright 2026 nbtevo-carplay-advanced contributors\
 Required Notice: Copyright (c) 2026 nanaisu - NBT-AAD (https://github.com/Sq00ky/Supra-iDrive6-Android-Auto)
 
 BMW, MINI, Apple, Harman 등 어떤 회사와도 관련이 없으며, 이들의 후원이나 승인을 받지 않았다. BMW, iDrive, CarPlay는 각 소유자의 상표이며 이 패치가 어떤 시스템용인지 밝히는 데만 쓴다.
