@@ -1,10 +1,10 @@
 name: 빌드 · 8바이트 정렬 점검
 
-# 맨 위에 zip을 올리면(Add file > Upload files) 먼저 풀어서 넣고(tools/unpack_zip.py), 그 결과를 빌드·점검한다.
+# 어느 브랜치든 올릴 때마다 돈다(Pull request의 브랜치 포함). 맨 위에 zip을 올리면(Add file > Upload files) 먼저 풀어서
+# 넣고(tools/unpack_zip.py), 그 결과를 빌드·점검한다.
 on:
   push:
     branches: ['**']
-  pull_request:
   workflow_dispatch:
 
 permissions:
@@ -17,12 +17,9 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
-        with:
-          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.ref }}
 
       - name: 올린 zip 풀기
         id: unpack
-        if: github.event_name != 'pull_request'
         run: python3 tools/unpack_zip.py
 
       - name: 푼 내용 올리기
@@ -34,13 +31,6 @@ jobs:
           git commit -q -m "zip 풀기: ${{ steps.unpack.outputs.zipname }}"
           git push origin HEAD:${{ github.ref_name }}
           echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-
-      - name: 아직 풀지 않은 zip (Pull request)
-        if: github.event_name == 'pull_request'
-        run: |
-          if ls *.zip >/dev/null 2>&1; then
-            echo "::notice::맨 위에 zip이 있다. 올린 쪽(push) 실행에서 풀리고, 푼 결과의 점검은 그 실행이 이 Pull request에 표시한다."
-          fi
 
       - name: 도구 설치 (clang, lld, llvm)
         run: |
