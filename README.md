@@ -74,6 +74,8 @@ iDrive 6에서는 길안내(HUD) 설치가 기본값이다.
 
 ## 4. 빌드
 
+> **고치기 전에 [AGENTS.md](AGENTS.md) 맨 위의 8바이트 정렬 규칙을 꼭 읽을 것.** 이 규칙을 어기면 헤드유닛이 초기화될 수 있다.
+
 ```bash
 ./build.sh                                    # plugin/: ARMv7 QNX 라이브러리와 메뉴 문구
 python3 -m unittest discover -s tests         # 테스트 (macOS / Linux, clang 필요)

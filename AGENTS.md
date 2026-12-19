@@ -3,6 +3,31 @@
 How nbtevo-carplay-advanced (the "CarPlay Advanced Settings" plugin for the NBT Evo head unit) is built, how every part works, what
 was found in the car, and the rules for changing it. README.md is the short user-facing version.
 
+## ⚠️ 8바이트 정렬 규칙 (반드시 지킬 것) / 8-byte alignment rule (mandatory)
+
+### 왜
+info15·16 버전에서 헤드유닛이 초기화되는 사고가 있었다. spawn()에 넘긴 설정 묶음(inheritance)이
+바이트 배열이라 홀수 주소에 놓였고, 헤드유닛의 libc가 그 주소를 읽다가 SIGBUS로 멈췄다.
+info12까지는 우연히 맞았다가, 데이터가 늘면서 주소가 밀려 터졌다. 코드가 맞아 보여도 빌드할 때마다
+주소가 달라질 수 있으므로, 운에 맡기지 말고 항상 정렬을 지정한다.
+
+### 규칙
+1. 시스템 함수(spawn, spawnl, spawnle, statvfs, socket 계열 등)에 넘기는 모든 버퍼·구조체·문자열·배열은
+   `alignas(8)` 또는 `__attribute__((aligned(8)))`로 선언한다. `unsigned long long` 배열은 그대로 8바이트 정렬이다.
+2. 문자열을 직접 넘기지 않는다. `spawnl(..., "/bin/ksh", ...)` 대신
+   `alignas(8) static const char kKsh[] = "/bin/ksh";`처럼 선언해서 넘긴다.
+3. argv·envp 배열뿐 아니라, 그 안에 든 문자열도 하나하나 정렬한다.
+4. 구조체 자리를 `u8[]`·`char[]` 바이트 배열로 대신하지 않는다. 시스템에 넘기는 구조체에는 `packed`를 쓰지 않는다.
+5. 되도록 `static`(전역)으로 둔다. 함수 안 지역 변수로 둘 때도 `alignas(8)`을 붙인다.
+6. 코드를 정리하거나 AI로 고칠 때 기존 `alignas(8)`을 지우지 않는다.
+7. build.sh의 `-mno-unaligned-access` 옵션을 빼지 않는다.
+
+### 확인
+- 올리기 전: `./build.sh` 다음 `python3 tools/check_align.py` → `OK`가 나와야 한다.
+- GitHub에 올리면 자동 검사가 같은 점검을 한다. ❌이면 merge되지 않는다.
+- 새 시스템 함수에 버퍼를 넘기기 시작했다면 `tools/check_align.py`의 `CALLS` 목록에 그 함수 이름을 추가한다.
+  목록에 없는 함수는 소스 점검에서 빠진다.
+
 ## Contents
 
 1. [Rules](#rules)
