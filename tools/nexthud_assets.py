@@ -1,0 +1,655 @@
+#!/usr/bin/env python3
+# v3.38 (the driver: "the car's lines thick and crude: refine them all"): the lines thickened less (MaxFilter 9 -> 5, 7 -> 5),
+# the turn signals' strips 11 / 9 -> 7
+"""NEXTHUD's built-in pictures and fonts -> src/nexthudart.h (G30-3.9). Run after changing tools/nexthud/*.png or the sizes here.
+
+  python3 tools/nexthud_assets.py
+
+* v1.0: the side view (tools/nexthud/side_body.png, wheel.png: the driver's drawings), its wheels in four turned frames, 200 px.
+* The car (tools/nexthud/car_off.png, car_on.png: the driver's own drawings, one framing, white lines on black, the second with the
+  headlights lit): cropped to the drawing, the white lines thickened (they are about 1 px at HUD size otherwise), the yellow kept
+  over them, scaled to 140 px wide (no route) and 120 px (the warning screen), at most 15 colours. Black is transparent in the HUD.
+* Fonts: Pretendard SemiBold (SIL OFL 1.1, tools/nexthud/fonts; v3.52) on Noto Sans CJK KR Bold's metrics (/usr/share/fonts/opentype/noto). Small, 13 px: ASCII, the 2350 Hangul
+  syllables of KS X 1001 and a few signs; big, 30 px: digits and ". , : m k M K". 2 bits a pixel (4 levels), each glyph cut to
+  its ink, its advance and offsets kept. Glyphs are sorted by code point (the renderer looks them up by binary search).
+"""
+import os, sys
+from PIL import Image, ImageDraw, ImageFont, ImageFilter
+import numpy as np
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+FONT = '/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc'
+# v3.52 (the driver: "a classier font"): Pretendard SemiBold (SIL OFL 1.1, tools/nexthud/fonts) for every text, set on Noto's baseline
+# and line height (the HUD's layout was made with Noto's metrics); Noto still measures the lines
+FONT_P = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'nexthud', 'fonts', 'Pretendard-SemiBold.otf')
+OUT = os.path.join(ROOT, 'src', 'nexthudart.h')
+
+
+def ink(mask, scale, width=1.3):
+    """v3.65 (the driver: "the car pictures' lines clean, all of them"): a drawing's lines made even: thinned to their middle line
+    (skeleton) and drawn again round it at one width (width px at the picture's size, scale source px per picture px), with a soft
+    edge, so the shrunk picture (area-averaged) has clean lines of one weight. Coverage 0 .. 1 at the source's size."""
+    from skimage.morphology import skeletonize
+    from scipy.ndimage import distance_transform_edt
+    sk = skeletonize(mask.astype(bool))
+    d = distance_transform_edt(~sk)
+    r = max(1.5, width * scale / 2)
+    return np.clip(r + 0.5 - d, 0, 1)
+
+
+def ink_img(im, scale, thr=110):
+    """v3.78: ink() for a grey drawing (PIL 'L'): its lines over thr thinned and drawn again at one width; back as 'L' 0 .. 255"""
+    wc = ink(np.array(im) > thr, scale)
+    return Image.fromarray((wc * 255).astype('uint8'))
+
+
+def car(src, w, ydil=3):
+    im = Image.open(src).convert('RGB')
+    a = np.array(im).astype(int)
+    box = (9, 198, 1015, 838)  # both drawings' ink (the rays of the lit one reach further out)
+    a = a[box[1]:box[3], box[0]:box[2]]
+    yellow = (a[:, :, 0] > 150) & (a[:, :, 1] > 120) & (a[:, :, 2] < 110)
+    wc = ink((a.min(axis=2) > 110) & ~yellow, a.shape[1] / w)  # v3.65
+    out = np.zeros(a.shape, float)
+    out[:] = wc[:, :, None] * 245
+    ym = Image.fromarray((yellow * 255).astype('uint8')).filter(ImageFilter.MaxFilter(ydil))  # v1.3: the thin turn signals wider (11)
+    out[np.array(ym) > 0] = [255, 211, 74]
+    if ydil > 3:  # v1.3: a turn signal: amber, and a fixed palette (10 greys, 5 ambers), so the few amber pixels are not merged away
+        out[np.array(ym) > 0] = [255, 150, 0]
+    img = Image.fromarray(out.astype('uint8'))
+    h = round(img.height * w / img.width)
+    img = img.resize((w, h), Image.BOX)  # v3.65: area-averaged (no ringing)
+    if ydil > 3:
+        fixed = [[0, 0, 0]] + [[v, v, v] for v in (27, 54, 82, 109, 136, 163, 190, 218, 245)] + \
+                [[255 * k // 5, 150 * k // 5, 0] for k in range(1, 6)] + [[245, 245, 245]]
+        pi = Image.new('P', (1, 1))
+        pi.putpalette(sum(fixed, []) + [0] * (768 - 48))
+        q = img.quantize(palette=pi, dither=Image.Dither.NONE)
+    else:
+        q = img.quantize(colors=16, dither=Image.Dither.NONE)
+    pal = q.getpalette()[:48]
+    idx = np.array(q)
+    # index 0 = black (transparent): the darkest palette entry becomes 0
+    lum = [pal[i * 3] + pal[i * 3 + 1] + pal[i * 3 + 2] for i in range(16)]
+    order = sorted(range(16), key=lambda i: lum[i])
+    remap = {old: new for new, old in enumerate(order)}
+    idx = np.vectorize(remap.get)(idx).astype('uint8')
+    pal = [pal[order[i] * 3:order[i] * 3 + 3] for i in range(16)]
+    pal[0] = [0, 0, 0]
+    return w, h, idx, pal
+
+
+def pack4(idx):
+    """v3.27: two pixels a byte (every picture has at most 16 colours): pixel i (row by row) in byte i / 2, the low nibble for an
+    even i, the high for an odd one (nexthud.h picIdx). Halves the pictures (the library was 2.3 MB)."""
+    f = np.asarray(idx, dtype=np.uint8).flatten()
+    assert f.max() < 16, 'a picture with more than 16 colours'
+    if len(f) & 1:
+        f = np.append(f, 0)
+    return (f[0::2] | (f[1::2] << 4)).tolist()
+
+
+def side_frames(w):
+    """the side view (side_body.png, empty wheel arches) with the wheel (wheel.png) in both arches, turned 0, 18, 36, 54 degrees
+    (five spokes: the same look every 72 degrees, so four frames turn on and on); white lines thickened as the front view's"""
+    body = Image.open(os.path.join(ROOT, 'tools', 'nexthud', 'side_body.png')).convert('L')
+    wheel = Image.open(os.path.join(ROOT, 'tools', 'nexthud', 'wheel.png')).convert('L')
+    a = np.array(wheel)
+    ys, xs = np.nonzero(a > 110)
+    wheel = wheel.crop((xs.min(), ys.min(), xs.max() + 1, ys.max() + 1))
+    bodyT = body.point(lambda v: 255 if v > 110 else 0)  # v3.78: not thickened here (ink below, as the front car's lines)
+    centres, R = [(236, 620), (843, 618)], 80  # the arches (circles through each arch's ends and top), the wheel a little inside
+    out = []
+    for k in range(4):
+        im = bodyT.copy()
+        # clockwise (PIL: negative): side_body.png's car faces right. v2.3: back to this (v2.0 turned it the other way, not seeing that
+        # the greeting draws the picture mirrored: there the car faces left and these wheels turn counter-clockwise, as they should)
+        wr = wheel.rotate(-18 * k, resample=Image.BICUBIC).resize((2 * R, 2 * R), Image.LANCZOS)
+        mask = Image.new('L', (2 * R, 2 * R), 0)
+        ImageDraw.Draw(mask).ellipse((0, 0, 2 * R - 1, 2 * R - 1), fill=255)
+        for cx, cy in centres:
+            im.paste(0, (cx - R, cy - R), mask)
+            im.paste(wr, (cx - R, cy - R), mask)
+        im = im.crop((20, 370, 1000, 712))
+        h = round(im.height * w / im.width)
+        # v3.78 (the driver: "in the intro the side car's lines differ from the front car's: the same"): the lines inked (skeleton,
+        # one width) and area-averaged, as car() since v3.65 (were thickened by a 5 px filter and shrunk with Lanczos)
+        im = ink_img(im, im.width / w)
+        small = np.array(im.resize((w, h), Image.BOX))
+        idx = np.clip((small.astype(int) + 8) // 17, 0, 15).astype('uint8')  # 16 grey levels, 0 = black
+        pal = [[v * 17, v * 17, v * 17] for v in range(16)]
+        out.append((w, h, idx, pal))
+    return out
+
+
+def glyphs(size, chars):
+    fn = ImageFont.truetype(FONT, size, index=1)
+    asc, desc = fn.getmetrics()
+    f = ImageFont.truetype(FONT_P, size)
+    shift = asc - f.getmetrics()[0]  # v3.52: Pretendard's baseline onto Noto's
+    out = []
+    for ch in sorted(set(chars)):
+        bb = f.getbbox(ch)
+        adv = round(f.getlength(ch))
+        if bb[2] <= bb[0] or bb[3] <= bb[1]:
+            out.append((ord(ch), 0, 0, 0, 0, adv, b''))
+            continue
+        im = Image.new('L', (bb[2] - bb[0] + 2, bb[3] - bb[1] + 2), 0)
+        ImageDraw.Draw(im).text((-bb[0] + 1, -bb[1] + 1), ch, font=f, fill=255)
+        a = np.array(im)
+        ys, xs = np.nonzero(a > 24)
+        if not len(xs):
+            out.append((ord(ch), 0, 0, 0, 0, adv, b''))
+            continue
+        a = a[ys.min():ys.max() + 1, xs.min():xs.max() + 1]
+        x0, y0 = bb[0] - 1 + xs.min(), bb[1] - 1 + ys.min() + shift  # from the pen (left, top of the line)
+        lv = np.clip((a.astype(int) + 42) // 85, 0, 3).flatten()
+        lv = np.concatenate([lv, np.zeros((-len(lv)) % 4, int)])
+        data = bytes(int(lv[i] | lv[i + 1] << 2 | lv[i + 2] << 4 | lv[i + 3] << 6) for i in range(0, len(lv), 4))
+        out.append((ord(ch), a.shape[1], a.shape[0], x0, y0, adv, data))
+    return out, asc + desc
+
+
+def emit_font(lines, name, gl, height):
+    blob = b''.join(g[6] for g in gl)
+    lines.append('alignas(8) const unsigned char %sData[%d] = {' % (name, max(len(blob), 1)))
+    for i in range(0, len(blob), 32):
+        lines.append('  ' + ','.join(str(b) for b in blob[i:i + 32]) + ',')
+    lines.append('};')
+    lines.append('alignas(8) const Glyph %sGlyphs[%d] = {' % (name, len(gl)))
+    off = 0
+    for cp, w, h, x, y, adv, data in gl:
+        lines.append('  { 0x%x, %d, %d, %d, %d, %d, %d },' % (cp, off, w, h, x, y, adv))
+        off += len(data)
+    lines.append('};')
+    lines.append('alignas(8) const Font %s = { %sGlyphs, %d, %sData, %d };' % (name, name, len(gl), name, height))
+
+
+def turn_frame(src, h):
+    """v1.0 greeting: the car turning towards the driver (tools/nexthud/car_turn75/60/45/30/15.png: the driver's drawings, nose left),
+    cropped to the drawing, white lines thickened, h px high, 16 grey levels. A drawing on a light ground (a black car with white
+    lines, as a sticker): the ground found from the picture's edges and made black, the car's own outline drawn in white."""
+    from scipy import ndimage
+    a = np.array(Image.open(os.path.join(ROOT, 'tools', 'nexthud', src)).convert('L')).astype(int)
+    a[:12, :] = a[-12:, :] = 0
+    a[:, :12] = a[:, -12:] = 0
+    if np.median(np.concatenate([a[12:40, 12:-12].ravel(), a[-40:-12, 12:-12].ravel()])) > 150:
+        lab, _ = ndimage.label(a > 150)
+        edge = set(np.unique(np.concatenate([lab[12], lab[-13], lab[:, 12], lab[:, -13]]))) - {0}
+        car = ndimage.binary_fill_holes(~np.isin(lab, list(edge)) & (np.indices(a.shape)[0] > 11) & (np.indices(a.shape)[0] < a.shape[0] - 12)
+                                        & (np.indices(a.shape)[1] > 11) & (np.indices(a.shape)[1] < a.shape[1] - 12))
+        ink = ((a > 110) & car) | (car & ~ndimage.binary_erosion(car, iterations=5))
+    else:
+        ink = a > 110
+    t = Image.fromarray((ink * 255).astype('uint8'))
+    bb = t.getbbox()
+    t = t.filter(ImageFilter.MaxFilter(5)).crop((bb[0] - 4, bb[1] - 4, bb[2] + 4, bb[3] + 4))
+    w = round(t.width * h / t.height)
+    small = np.array(t.resize((w, h), Image.LANCZOS))
+    idx = np.clip((small.astype(int) + 8) // 17, 0, 15).astype('uint8')
+    pal = [[v * 17, v * 17, v * 17] for v in range(16)]
+    return w, h, idx, pal
+
+
+def car_signal(sig_src, lit, w, box=(9, 198, 1015, 838)):
+    """v3.2: the front car with its turn signal lit (the driver's drawings car_signal_left/right.png, car_hazard.png: car_off with the
+    amber strips and rays), with the headlights lit too (lit: car_on.png with the amber of sig_src over it). Same framing and size as
+    kCarOff140; a fixed palette: black, 6 greys, 5 ambers, 4 headlight yellows (so the few amber pixels are not merged away)."""
+    nd = os.path.join(ROOT, 'tools', 'nexthud')
+    s = np.array(Image.open(os.path.join(nd, sig_src)).convert('RGB')).astype(int)[box[1]:box[3], box[0]:box[2]]
+    b = np.array(Image.open(os.path.join(nd, 'car_on.png' if lit else 'car_off.png')).convert('RGB')).astype(int)[box[1]:box[3], box[0]:box[2]]
+    isy = lambda a: (a[:, :, 0] > 150) & (a[:, :, 1] > 100) & (a[:, :, 2] < 110)
+    amber = isy(s)
+    yellow = isy(b) & ~amber
+    wc = ink((b.min(axis=2) > 110) & ~isy(b), b.shape[1] / w)  # v3.65
+    out = np.zeros(b.shape, float)
+    out[:] = wc[:, :, None] * 245
+    out[np.array(Image.fromarray((yellow * 255).astype('uint8')).filter(ImageFilter.MaxFilter(3))) > 0] = [255, 211, 74]
+    out[np.array(Image.fromarray((amber * 255).astype('uint8')).filter(ImageFilter.MaxFilter(7))) > 0] = [255, 150, 0]
+    img = Image.fromarray(out.astype('uint8'))
+    h = round(img.height * w / img.width)
+    img = img.resize((w, h), Image.BOX)  # v3.65
+    fixed = [[0, 0, 0]] + [[v, v, v] for v in (42, 85, 128, 170, 212, 245)] + [[255 * k // 5, 150 * k // 5, 0] for k in range(1, 6)] + \
+            [[255 * k // 4, 211 * k // 4, 74 * k // 4] for k in range(1, 5)]
+    pi = Image.new('P', (1, 1))
+    pi.putpalette(sum(fixed, []) + [0] * (768 - 48))
+    q = img.quantize(palette=pi, dither=Image.Dither.NONE)
+    return w, h, np.array(q).astype('uint8'), fixed
+
+
+def _arches(t):
+    """the wheel arches of a drawing without wheels: where its lowest line rises more than 45 px over its neighbourhood's, at
+    least 45 px wide; (x0, x1, top) left to right"""
+    m = np.array(t) > 0
+    W = m.shape[1]
+    low = np.array([np.nonzero(m[:, x])[0].max() if m[:, x].any() else -1 for x in range(W)])
+    ok = low > 0
+    base = np.array([low[max(0, x - 150):x + 150][ok[max(0, x - 150):x + 150]].max() if ok[x] else -1 for x in range(W)])
+    dip = ok & (base - low > 45)
+    res, x = [], 0
+    while x < W:
+        if dip[x]:
+            x2 = x
+            while x2 < W and dip[x2]:
+                x2 += 1
+            if x2 - x > 45:
+                res.append((x, x2, int(low[x:x2].min())))
+            x = x2
+        else:
+            x += 1
+    return res
+
+
+def _wheel():
+    wh = Image.open(os.path.join(ROOT, 'tools', 'nexthud', 'wheel.png')).convert('L')
+    a = np.array(wh)
+    ys, xs = np.nonzero(a > 110)
+    return wh.crop((xs.min(), ys.min(), xs.max() + 1, ys.max() + 1))
+
+
+def _turn_frames(srcs, h0, h1, pick):
+    """srcs: (thresholded drawing, yaw); pick(yaw, arches) -> the arches to put wheels in, each (x0, x1, top, Rv, front). Heights
+    ease from h0 to h1. Returns per frame (yaw, w, h, idx, pal, [(x, y, 4 sprites)])"""
+    import math
+    wh = _wheel()
+    n = len(srcs)
+    out = []
+    pal = [[v * 17, v * 17, v * 17] for v in range(16)]
+    for i, (t, yaw) in enumerate(srcs):
+        ar = pick(yaw, _arches(t))
+        body = t.copy()  # v3.78: inked below at the frame's scale (was a 5 / 7 px MaxFilter)
+        sn = abs(math.sin(math.radians(yaw)))
+        wheels = []
+        for (x0, x1, top, Rv, front) in ar:
+            Rh = max(8, int(Rv * sn))
+            cx = (x0 + x1) // 2 if (yaw > 60 and yaw < 120) or not front else (x0 + int((x1 - x0) * 0.45) if yaw <= 60 else x0 + int((x1 - x0) * 0.55))
+            cy = top + int(Rv * 1.04)
+            mask = Image.new('L', (2 * Rh, 2 * Rv), 0)
+            ImageDraw.Draw(mask).ellipse((0, 0, 2 * Rh - 1, 2 * Rv - 1), fill=255)
+            body.paste(0, (cx - Rh, cy - Rv), mask)
+            wheels.append((cx, cy, Rh, Rv, mask))
+        full = body.copy()
+        for cx, cy, Rh, Rv, mask in wheels:
+            full.paste(255, (cx - Rh, cy - Rv), mask)
+        bb = full.getbbox()
+        th = round(h0 + (h1 - h0) * i / max(1, n - 1))
+        sc = th / (bb[3] - bb[1])
+        bw = round((bb[2] - bb[0]) * sc)
+
+        def small(im):  # v3.78: inked lines, area-averaged (as car())
+            im = ink_img(im, 1 / sc)
+            g = np.array(im.resize((max(1, round(im.width * sc)), max(1, round(im.height * sc))), Image.BOX))
+            return np.clip((g.astype(int) + 8) // 17, 0, 15).astype('uint8')
+        bidx = small(body.crop(bb))[:th, :bw]
+        wl = []
+        for cx, cy, Rh, Rv, mask in wheels:
+            sprites = []
+            for ph in range(4):
+                wr = wh.rotate(18 * ph, resample=Image.BICUBIC).resize((2 * Rh, 2 * Rv), Image.LANCZOS)
+                sp = Image.new('L', (2 * Rh, 2 * Rv), 0)
+                sp.paste(wr, (0, 0), mask)
+                sprites.append(small(sp))
+            wl.append((round((cx - Rh - bb[0]) * sc), round((cy - Rv - bb[1]) * sc), sprites))
+        out.append((yaw, bidx.shape[1], bidx.shape[0], bidx, pal, wl))
+    return out
+
+
+def intro_frames():
+    """v3.2: the greeting's car turning to the driver, the driver's drawings (Gemini): tools/nexthud/intro_side.png (90 degrees, nose left,
+    no wheels) and intro_sheet.png (a 4 x 2 sheet: 80, 70 .. 10 degrees, no wheels). The wheels: wheel.png in each wheel arch (found from
+    the drawing's lowest line: the arches are where it rises), its face squashed to sin(yaw) and turned in 4 steps of 18 degrees (five
+    spokes: one look every 72), counter-clockwise (the car drives to the left). At HUD size: the height eases from the side view's 81 to
+    the front car's 89 px; white lines thickened as the other drawings'."""
+    nd = os.path.join(ROOT, 'tools', 'nexthud')
+    side = np.array(Image.open(os.path.join(nd, 'intro_side.png')).convert('L'))
+    side[860:, 820:] = 0  # the generator's mark
+    srcs = [(Image.fromarray(side).point(lambda v: 255 if v > 110 else 0), 90)]
+    sh = np.array(Image.open(os.path.join(nd, 'intro_sheet.png')).convert('L'))
+    xr = [(0, 351), (353, 703), (705, 1055), (1057, 1408)]
+    yr = [(0, 351), (353, 704)]
+    for r in range(2):
+        for c in range(4):
+            m = sh[yr[r][0] + 4:yr[r][1] - 4, xr[c][0] + 4:xr[c][1] - 4].astype(float)
+            if r == 1 and c == 3:  # the generator's mark (a flat grey star) over the bumper: its grey only, the white lines kept
+                sub = m[200:250, 200:248]
+                sub[(sub > 40) & (sub < 140)] = 0
+            im = Image.fromarray(m.astype('uint8')).resize((m.shape[1] * 3, m.shape[0] * 3), Image.LANCZOS)
+            srcs.append((im.point(lambda v: 255 if v > 100 else 0), 80 - 10 * (r * 4 + c)))
+
+    def pick(yaw, ar):
+        if yaw == 20:
+            ar = ar[-1:]  # the near front wheel only (the rear one is behind the body)
+        if yaw == 10:
+            ar = []       # nearly the front: the wheels are edge-on
+        res = []
+        for k, (x0, x1, top) in enumerate(ar[:2]):
+            front = k == 0 and yaw != 20
+            Rv = int((x1 - x0) / 2 * 0.93) if yaw == 90 else (74 if (k == 0 or yaw == 20) else 62)
+            res.append((x0, x1, top, Rv, k == 0 or yaw == 20))
+        return res
+    return _turn_frames(srcs, 81, 89, pick)
+
+
+def rear_frames():
+    """v3.5: on from the side view to the rear (the turn signal and the rear greeting): tools/nexthud/rear_sheet.png (a 4 x 2 sheet,
+    100 .. 170 degrees, its last cell nearly straight from behind, no wheels), nose left. Wheels as intro_frames'; the heights from
+    the side view's 81 to the rear car's 89 px."""
+    nd = os.path.join(ROOT, 'tools', 'nexthud')
+    sh = np.array(Image.open(os.path.join(nd, 'rear_sheet.png')).convert('L'))
+    xr = [(13, 329), (342, 658), (671, 987), (1000, 1316)]
+    yr = [(13, 377), (391, 755)]
+    srcs = []
+    for r in range(2):
+        for c in range(4):
+            m = sh[yr[r][0] + 3:yr[r][1] - 3, xr[c][0] + 3:xr[c][1] - 3].astype(float)
+            if r == 1 and c == 3:  # the generator's mark over the bumper: its grey only
+                sub = m[210:330, 150:300]
+                sub[(sub > 40) & (sub < 150)] = 0
+            im = Image.fromarray(m.astype('uint8')).resize((m.shape[1] * 3, m.shape[0] * 3), Image.LANCZOS)
+            srcs.append((im.point(lambda v: 255 if v > 100 else 0), 100 + 10 * (r * 4 + c)))
+
+    def pick(yaw, ar):
+        if yaw >= 160:
+            return []  # from behind: the wheels are edge-on, under the body
+        res = []
+        for k, (x0, x1, top) in enumerate(ar[:2]):
+            res.append((x0, x1, top, 66 if k == 0 else 74, k == 0))  # the front wheel (left) farther now, the rear one nearer
+        return res
+    return _turn_frames(srcs, 82, 89, pick)
+
+
+def rear_pic(base, side, h=89):
+    """v3.5: the rear car (the driver's drawings rear_off / rear_tail / rear_brake.png) with the turn signal of rear_hazard.png on
+    the left half (side 1), the right half (2), both (3) or none (0). Cropped to all of them, white lines thickened, h px high; a
+    fixed palette: black, 5 greys, 5 reds, 5 ambers."""
+    nd = os.path.join(ROOT, 'tools', 'nexthud')
+    box = (115, 335, 909, 876)
+    def load(f):
+        a = np.array(Image.open(os.path.join(nd, f)).convert('RGB')).astype(int)
+        a[850:, 850:] = 0  # the generator's mark
+        return a[box[1]:box[3], box[0]:box[2]]
+    b = load(base)
+    hz = load('rear_hazard.png')
+    red = (b[:, :, 0] > 140) & (b[:, :, 1] < 110) & (b[:, :, 2] < 110)
+    amber = (hz[:, :, 0] > 150) & (hz[:, :, 1] > 90) & (hz[:, :, 1] < 220) & (hz[:, :, 2] < 110)
+    half = b.shape[1] // 2
+    if side == 1:
+        amber[:, half:] = False
+    elif side == 2:
+        amber[:, :half] = False
+    elif side == 0:
+        amber[:] = False
+    wc = ink((b.min(axis=2) > 110) & ~red, b.shape[0] / h)  # v3.65
+    out = np.zeros(b.shape, float)
+    out[:] = wc[:, :, None] * 245
+    out[np.array(Image.fromarray((red * 255).astype('uint8')).filter(ImageFilter.MaxFilter(5))) > 0] = [255, 40, 40]
+    out[np.array(Image.fromarray((amber * 255).astype('uint8')).filter(ImageFilter.MaxFilter(7))) > 0] = [255, 150, 0]
+    img = Image.fromarray(out.astype('uint8'))
+    w = round(img.width * h / img.height)
+    img = img.resize((w, h), Image.BOX)  # v3.65
+    fixed = [[0, 0, 0]] + [[v, v, v] for v in (49, 98, 147, 196, 245)] + [[255 * k // 5, 40 * k // 5, 40 * k // 5] for k in range(1, 6)] + \
+            [[255 * k // 5, 150 * k // 5, 0] for k in range(1, 6)]
+    pi = Image.new('P', (1, 1))
+    pi.putpalette(sum(fixed, []) + [0] * (768 - 48))
+    q = img.quantize(palette=pi, dither=Image.Dither.NONE)
+    return w, h, np.array(q).astype('uint8'), fixed
+
+def top_frame(lit, k):
+    """v3.18: the reverse view's turn up from the rear to the top (the driver's sheets top_off_sheet / top_lit_sheet.png, 4 x 2
+    cells of 343 px: 0 the rear at the car's height .. 7 straight overhead, the front up). The generator's mark in cell 7 is covered
+    with the car's other half, mirrored. Widths from the rear car's (131 px) down to the top view's at 104 px high, none taller than 108 px."""
+    nd = os.path.join(ROOT, 'tools', 'nexthud')
+    def cell(f, i):
+        a = np.array(Image.open(os.path.join(nd, f)).convert('RGB')).astype(int)
+        xs = [(5, 348), (357, 700), (708, 1051), (1060, 1403)][i % 4]
+        ys = [(5, 348), (356, 699)][i // 4]
+        c = a[ys[0]:ys[1], xs[0]:xs[1]].copy()
+        c[:, :3] = 0; c[:, -3:] = 0; c[:3] = 0; c[-3:] = 0
+        if i == 7:
+            m = c[40:160].sum(2) > 300
+            cols = np.nonzero(m.any(0))[0]
+            ax = (cols.min() + cols.max()) / 2
+            for y in range(198, 256):
+                for x in range(198, 260):
+                    c[y, x] = c[y, int(round(2 * ax - x))]
+        return c
+    c = cell('top_lit_sheet.png' if lit else 'top_off_sheet.png', k)
+    red = (c[:, :, 0] > 120) & (c[:, :, 1] < 110) & (c[:, :, 2] < 110) & (c[:, :, 0] > c[:, :, 1] + 50)
+    white = Image.fromarray((((c.min(axis=2) > 95) & ~red) * 255).astype('uint8')).filter(ImageFilter.MaxFilter(3))
+    out = np.zeros_like(c)
+    out[np.array(white) > 0] = [245, 245, 245]
+    out[red] = [255, 40, 40]
+    m = out.sum(2) > 0
+    ys, xs = np.nonzero(m)
+    out = out[ys.min():ys.max() + 1, xs.min():xs.max() + 1]
+    # the top view's width at 104 px high, the cells' widths stepping evenly from 140 to it
+    t = cell('top_off_sheet.png', 7)
+    tm = t.sum(2) > 200
+    tys, txs = np.nonzero(tm)
+    topw = round((txs.max() - txs.min() + 1) * 104 / (tys.max() - tys.min() + 1))
+    w0 = 110  # v3.20: the rear car's drawn body (kRearOff: 131 px with its margins, the car 110 x 86 in it, its middle at row 47)
+    w = round(w0 + (topw - w0) * k / 7)
+    img = Image.fromarray(out.astype('uint8'))
+    h = max(1, round(img.height * w / img.width))
+    if h > 108:  # never taller than the top view's room (rows 26 .. 134)
+        w = max(1, round(w * 108 / h))
+        h = 108
+    img = img.resize((w, h), Image.LANCZOS)
+    # v3.20: smoother lines: the shrunk lines brightened (x1.6) and 10 greys (was 5)
+    img = Image.fromarray(np.clip(np.array(img).astype(int) * 16 // 10, 0, 255).astype('uint8'))
+    fixed = [[0, 0, 0]] + [[v, v, v] for v in (25, 50, 75, 100, 125, 150, 175, 200, 225, 250)] + \
+            [[255 * j // 5, 40 * j // 5, 40 * j // 5] for j in range(1, 6)]
+    pi = Image.new('P', (1, 1))
+    pi.putpalette(sum(fixed, []) + [0] * (768 - 48))
+    q = img.quantize(palette=pi, dither=Image.Dither.NONE)
+    return w, h, np.array(q).astype('uint8'), fixed
+
+
+def main():
+    hangul = bytes(range(0xB0, 0xC9))
+    ks = []
+    for hi in range(0xB0, 0xC9):
+        for lo in range(0xA1, 0xFF):
+            try:
+                ks.append(bytes([hi, lo]).decode('euc-kr'))
+            except UnicodeDecodeError:
+                pass
+    small = [chr(c) for c in range(0x20, 0x7F)] + ks + list('♪·…°→')
+    big = list('0123456789.,:mkMK -SPORT')  # v3.34: '-' (a negative torque); v3.79: SPORT (the drive mode's banner)
+    gs, hs = glyphs(20, small)  # v1.0 after the car: 13 px was too small in the HUD
+    gb, hb = glyphs(40, big)
+    gm, hm = glyphs(28, list('0123456789.,-'))  # v3.45: the sport panel's rpm (the driver: "too large"): 0.7 of the big
+    lines = ['// Generated by tools/nexthud_assets.py (G30-3.9): do not edit. The car: the driver\'s drawings (tools/nexthud/*.png). The',
+             '// fonts: Pretendard SemiBold, (c) Kil Hyung-jin, SIL Open Font License 1.1 (on Noto Sans CJK KR\'s metrics).',
+             '#pragma once', 'namespace nexthud {',
+             'struct Glyph { unsigned cp, off; unsigned char w, h; signed char x, y; unsigned char adv; };',
+             'struct Font { const Glyph *g; unsigned n; const unsigned char *data; unsigned height; };',
+             'struct Pic { unsigned w, h; const unsigned char *pal; const unsigned char *px; };  // px: 4 bits a pixel (v3.27), nexthud.h picIdx']
+    for name, src, w in (('kCarOff140', 'car_off.png', 140), ('kCarOn140', 'car_on.png', 140)):  # v1.0: one size, larger
+        cw, ch, idx, pal = car(os.path.join(ROOT, 'tools', 'nexthud', src), w)
+        lines.append('alignas(8) const unsigned char %sPal[64] = { %s };' % (name, ','.join('%d,%d,%d,0' % (p[2], p[1], p[0]) for p in pal)))
+        flat = pack4(idx)
+        lines.append('alignas(8) const unsigned char %sPx[%d] = {' % (name, len(flat)))
+        for i in range(0, len(flat), 48):
+            lines.append('  ' + ','.join(str(v) for v in flat[i:i + 48]) + ',')
+        lines.append('};')
+        lines.append('alignas(8) const Pic %s = { %d, %d, %sPal, %sPx };' % (name, cw, ch, name, name))
+    for k, (cw, ch, idx, pal) in enumerate(side_frames(233)):  # v1.0: at the 140 px front car's size (200 x 140 / 120)
+        name = 'kSide%d' % k
+        lines.append('alignas(8) const unsigned char %sPal[64] = { %s };' % (name, ','.join('%d,%d,%d,0' % (p[2], p[1], p[0]) for p in pal)))
+        flat = pack4(idx)
+        lines.append('alignas(8) const unsigned char %sPx[%d] = {' % (name, len(flat)))
+        for i in range(0, len(flat), 48):
+            lines.append('  ' + ','.join(str(v) for v in flat[i:i + 48]) + ',')
+        lines.append('};')
+        lines.append('alignas(8) const Pic %s = { %d, %d, %sPal, %sPx };' % (name, cw, ch, name, name))
+    lines.append('alignas(8) const Pic *const kSide[4] = { &kSide0, &kSide1, &kSide2, &kSide3 };')
+    # v3.2: the v1.0 turn drawings (car_turn75 .. 15) are no longer used: the greeting turns with intro_sheet.png
+    def pic(name, cw, ch, idx, pal):
+        lines.append('alignas(8) const unsigned char %sPal[64] = { %s };' % (name, ','.join('%d,%d,%d,0' % (p[2], p[1], p[0]) for p in pal)))
+        flat = pack4(idx)
+        lines.append('alignas(8) const unsigned char %sPx[%d] = {' % (name, len(flat)))
+        for i in range(0, len(flat), 48):
+            lines.append('  ' + ','.join(str(v) for v in flat[i:i + 48]) + ',')
+        lines.append('};')
+        lines.append('alignas(8) const Pic %s = { %d, %d, %sPal, %sPx };' % (name, cw, ch, name, name))
+    # v3.2: the turn signal on the front car (off / with the headlights lit)
+    for name, src, lit in (('kCarSigL140', 'car_signal_left.png', False), ('kCarSigR140', 'car_signal_right.png', False),
+                           ('kCarHaz140', 'car_hazard.png', False), ('kCarSigLOn140', 'car_signal_left.png', True),
+                           ('kCarSigROn140', 'car_signal_right.png', True), ('kCarHazOn140', 'car_hazard.png', True)):
+        pic(name, *car_signal(src, lit, 140))
+    # v3.9: the front bumper close up (the colourful theme): the headlights, the grille, the intakes, 250 px wide, off / lit, with the
+    # turn signal
+    bumps = []
+    for nm, src, lit in (('kBumpOff', 'car_off.png', False), ('kBumpOn', 'car_off.png', True), ('kBumpL', 'car_signal_left.png', False),
+                         ('kBumpR', 'car_signal_right.png', False), ('kBumpH', 'car_hazard.png', False),
+                         ('kBumpLOn', 'car_signal_left.png', True), ('kBumpROn', 'car_signal_right.png', True),
+                         ('kBumpHOn', 'car_hazard.png', True)):
+        pic(nm, *car_signal(src, lit, 250, box=(0, 470, 1024, 729)))
+        bumps.append('&' + nm)
+    # v3.25: the close-up theme's front car, 238 px wide (v3.26: 1.7 x kCarOff140, was 1.3): off / lit, with the turn signal
+    for nm, src, lit in (('kCloseOff', 'car_off.png', False), ('kCloseL', 'car_signal_left.png', False), ('kCloseR', 'car_signal_right.png', False),
+                         ('kCloseH', 'car_hazard.png', False), ('kCloseOn', 'car_off.png', True), ('kCloseLOn', 'car_signal_left.png', True),
+                         ('kCloseROn', 'car_signal_right.png', True), ('kCloseHOn', 'car_hazard.png', True)):
+        pic(nm, *car_signal(src, lit, 238))
+    lines.append('alignas(8) const Pic *const kClosePic[2][4] = { { &kCloseOff, &kCloseL, &kCloseR, &kCloseH }, { &kCloseOn, &kCloseLOn, &kCloseROn, &kCloseHOn } };')
+    # kBumpPic[headlights off / on][signal 0 none, 1 left, 2 right, 3 both]
+    lines.append('alignas(8) const Pic *const kBumpPic[2][4] = { { %s }, { %s } };' % (', '.join(bumps[0:1] + bumps[2:5]), ', '.join(bumps[1:2] + bumps[5:8])))
+    # v3.22: the same, 214 px wide, for the gear column at the left (the full width ran under it)
+    nb = []
+    for nm, src, lit in (('kBumpNOff', 'car_off.png', False), ('kBumpNOn', 'car_off.png', True), ('kBumpNL', 'car_signal_left.png', False),
+                         ('kBumpNR', 'car_signal_right.png', False), ('kBumpNH', 'car_hazard.png', False),
+                         ('kBumpNLOn', 'car_signal_left.png', True), ('kBumpNROn', 'car_signal_right.png', True),
+                         ('kBumpNHOn', 'car_hazard.png', True)):
+        pic(nm, *car_signal(src, lit, 214, box=(0, 470, 1024, 729)))
+        nb.append('&' + nm)
+    lines.append('alignas(8) const Pic *const kBumpPicN[2][4] = { { %s }, { %s } };' % (', '.join(nb[0:1] + nb[2:5]), ', '.join(nb[1:2] + nb[5:8])))
+    # v3.2: the greeting's turn (intro_side.png, intro_sheet.png) with its wheels
+    fr = intro_frames()
+    lines.append('const int kIntroFrames = %d;' % len(fr))
+    wx, wy, wn, wp = [], [], [], []
+    for i, (yaw, cw, ch, idx, pal, wl) in enumerate(fr):
+        pic('kIntro%d' % i, cw, ch, idx, pal)
+        row = []
+        for k, (x, y, sprites) in enumerate(wl):
+            for ph, sp in enumerate(sprites):
+                pic('kIntro%dW%dP%d' % (i, k, ph), sp.shape[1], sp.shape[0], sp, pal)
+            row.append((x, y))
+        wn.append(len(wl))
+        wx.append([r[0] for r in row] + [0] * (2 - len(row)))
+        wy.append([r[1] for r in row] + [0] * (2 - len(row)))
+        wp.append(['&kIntro%dW%dP%d' % (i, k, ph) if k < len(wl) else '0' for k in range(2) for ph in range(4)])
+    lines.append('alignas(8) const Pic *const kIntroPic[%d] = { %s };' % (len(fr), ', '.join('&kIntro%d' % i for i in range(len(fr)))))
+    lines.append('alignas(8) const short kIntroYaw[%d] = { %s };' % (len(fr), ', '.join(str(f[0]) for f in fr)))
+    lines.append('alignas(8) const short kIntroWheelN[%d] = { %s };' % (len(fr), ', '.join(str(v) for v in wn)))
+    lines.append('alignas(8) const short kIntroWX[%d][2] = { %s };' % (len(fr), ', '.join('{ %d, %d }' % tuple(v) for v in wx)))
+    lines.append('alignas(8) const short kIntroWY[%d][2] = { %s };' % (len(fr), ', '.join('{ %d, %d }' % tuple(v) for v in wy)))
+    lines.append('alignas(8) const Pic *const kIntroWheel[%d][8] = { %s };' % (len(fr), ', '.join('{ %s }' % ', '.join(v) for v in wp)))
+    # v3.5: the side view on to the rear (kRT: 100 .. 170 degrees) with its wheels, and the rear car in its lights
+    fr = rear_frames()
+    lines.append('const int kRTFrames = %d;' % len(fr))
+    wx, wy, wn, wp = [], [], [], []
+    for i, (yaw, cw, ch, idx, pal, wl) in enumerate(fr):
+        pic('kRT%d' % i, cw, ch, idx, pal)
+        row = []
+        for k, (x, y, sprites) in enumerate(wl):
+            for ph, sp in enumerate(sprites):
+                pic('kRT%dW%dP%d' % (i, k, ph), sp.shape[1], sp.shape[0], sp, pal)
+            row.append((x, y))
+        wn.append(len(wl))
+        wx.append([r[0] for r in row] + [0] * (2 - len(row)))
+        wy.append([r[1] for r in row] + [0] * (2 - len(row)))
+        wp.append(['&kRT%dW%dP%d' % (i, k, ph) if k < len(wl) else '0' for k in range(2) for ph in range(4)])
+    lines.append('alignas(8) const Pic *const kRTPic[%d] = { %s };' % (len(fr), ', '.join('&kRT%d' % i for i in range(len(fr)))))
+    lines.append('alignas(8) const short kRTWheelN[%d] = { %s };' % (len(fr), ', '.join(str(v) for v in wn)))
+    lines.append('alignas(8) const short kRTWX[%d][2] = { %s };' % (len(fr), ', '.join('{ %d, %d }' % tuple(v) for v in wx)))
+    lines.append('alignas(8) const short kRTWY[%d][2] = { %s };' % (len(fr), ', '.join('{ %d, %d }' % tuple(v) for v in wy)))
+    lines.append('alignas(8) const Pic *const kRTWheel[%d][8] = { %s };' % (len(fr), ', '.join('{ %s }' % ', '.join(v) for v in wp)))
+    names = []
+    for bi, (bn, bf) in enumerate((('Off', 'rear_off.png'), ('Tail', 'rear_tail.png'), ('Brake', 'rear_brake.png'))):
+        for si, sn in enumerate(('', 'L', 'R', 'H')):
+            nm = 'kRear%s%s' % (bn, sn)
+            pic(nm, *rear_pic(bf, si))
+            names.append('&' + nm)
+    # kRearPic[lights 0 off, 1 tail, 2 brake][signal 0 none, 1 left, 2 right, 3 both]
+    lines.append('alignas(8) const Pic *const kRearPic[3][4] = { { %s }, { %s }, { %s } };' % (', '.join(names[0:4]), ', '.join(names[4:8]), ', '.join(names[8:12])))
+    # v3.34: the rear close-up (car picture 뒷모습 + 클로즈업): the same drawings 1.7 x (151 px high), as the front's kClosePic
+    names = []
+    for bi, (bn, bf) in enumerate((('Off', 'rear_off.png'), ('Tail', 'rear_tail.png'), ('Brake', 'rear_brake.png'))):
+        for si, sn in enumerate(('', 'L', 'R', 'H')):
+            nm = 'kCloseRear%s%s' % (bn, sn)
+            pic(nm, *rear_pic(bf, si, h=151))
+            names.append('&' + nm)
+    lines.append('alignas(8) const Pic *const kCloseRearPic[3][4] = { { %s }, { %s }, { %s } };' % (', '.join(names[0:4]), ', '.join(names[4:8]), ', '.join(names[8:12])))
+    # v3.18: kTopPic[tail lights 0 off, 1 lit][0 the rear .. 7 the top]: the reverse view's turn up
+    for lit in (0, 1):
+        for k in range(8):
+            pic('kTop%d%d' % (lit, k), *top_frame(lit, k))
+    lines.append('alignas(8) const Pic *const kTopPic[2][8] = { { %s }, { %s } };' % (', '.join('&kTop0%d' % k for k in range(8)), ', '.join('&kTop1%d' % k for k in range(8))))
+    # v3.81 (the driver chose A, B, C of the G30's own pictures, read from the head unit: tools/nexthud/g30): light masks (0 .. 255,
+    # a byte a pixel) drawn as light over the screens: A the car's floor shadow from above (the reverse view's floor light, 50 x 103
+    # top car: the mask 108 x 136 with its soft edge), B the welcome light carpet (both sides, 230 x 16), C the lens flare (48 x 48)
+    g30 = os.path.join(ROOT, 'tools', 'nexthud', 'g30')
+    def mask(name, arr):
+        arr = np.clip(arr, 0, 255).astype('uint8')
+        h, w = arr.shape
+        lines.append('alignas(8) const unsigned char %sPx[%d] = {' % (name, w * h))
+        flat = arr.flatten().tolist()
+        for i in range(0, len(flat), 48):
+            lines.append('  ' + ','.join(str(v) for v in flat[i:i + 48]) + ',')
+        lines.append('};')
+        lines.append('alignas(8) const FxMask %s = { %d, %d, %sPx };' % (name, w, h, name))
+    lines.append('struct FxMask { unsigned w, h; const unsigned char *px; };  // v3.81: a light mask, 0 .. 255 a pixel')
+    sh = np.array(Image.open(os.path.join(g30, 'vehicle_shadow.png')).convert('RGBA'))[:, :, 3]
+    # the texture holds one half of the footprint (rows 0 .. 153, the car lengthwise across): mirrored into the whole, turned nose up
+    # (row 0 the car's middle line, the soft edge out to row ~260): the whole height kept for the soft edge; the solid part (574 px
+    # long) to the top car's 103 px: 0.18
+    half = sh[:, 100:860]
+    whole = np.vstack([half[::-1], half])
+    shm = Image.fromarray(whole).rotate(90, expand=True).resize((108, 136), Image.LANCZOS)
+    mask('kFxShadow', np.array(shm).astype(float))
+    lc = np.array(Image.open(os.path.join(g30, 'lightcarpet.png')).convert('L'))[:150]
+    xs = np.nonzero(lc.max(axis=0) > 20)[0]
+    half = Image.fromarray(lc[:, xs.min():xs.max() + 1]).resize((115, 16), Image.LANCZOS)
+    full = np.zeros((16, 230))
+    full[:, :115] = np.array(half)[:, ::-1]
+    full[:, 115:] = np.array(half)
+    mask('kFxCarpet', full)
+    fl = np.array(Image.open(os.path.join(g30, 'flare.png')).convert('RGBA')).astype(float)
+    lum = fl[:, :, :3].max(axis=2) * fl[:, :, 3] / 255
+    lum = lum - np.percentile(lum, 20)  # the texture's dim ground off
+    lum = np.clip(lum / max(1, lum.max()), 0, 1) ** 0.6  # its halo wider (the core alone read as a dot on the HUD)
+    flm = Image.fromarray((lum * 255).astype('uint8')).resize((48, 48), Image.LANCZOS)
+    mask('kFxFlare', np.array(flm).astype(float))
+    # v1.0 beta: the drive mode's name as the driver's own pictures (tools/nexthud/banner_*.png: SPORT 250 x 48, COMFORT 250 x 53,
+    # ECO PRO 250 x 56 with COMFORT's light haze behind it in its blue), RGB on black (light only), with a dim mask: the car's lines
+    # behind the letters made fainter (soft, wide: no box), 0 .. 217
+    lines.append('struct BanPic { unsigned w, h; const unsigned char *rgb, *dim; };  // v1.0 beta: the drive mode banners')
+    from PIL import ImageFilter
+    for nm, fn in (('kBanSport', 'banner_sport'), ('kBanComfort', 'banner_comfort'), ('kBanEco', 'banner_eco')):
+        im = Image.open(os.path.join(ROOT, 'tools', 'nexthud', fn + '.png')).convert('RGB')
+        a = np.array(im)
+        h, w = a.shape[:2]
+        lines.append('alignas(8) const unsigned char %sRgb[%d] = {' % (nm, w * h * 3))
+        flat = a.flatten().tolist()
+        for i in range(0, len(flat), 48):
+            lines.append('  ' + ','.join(str(v) for v in flat[i:i + 48]) + ',')
+        lines.append('};')
+        m = Image.fromarray((a.max(axis=2) > 30).astype('uint8') * 255).filter(ImageFilter.MaxFilter(9)).filter(ImageFilter.GaussianBlur(4))
+        d = (np.array(m).astype(float) * 0.85).astype('uint8')
+        lines.append('alignas(8) const unsigned char %sDim[%d] = {' % (nm, w * h))
+        flat = d.flatten().tolist()
+        for i in range(0, len(flat), 48):
+            lines.append('  ' + ','.join(str(v) for v in flat[i:i + 48]) + ',')
+        lines.append('};')
+        lines.append('alignas(8) const BanPic %s = { %d, %d, %sRgb, %sDim };' % (nm, w, h, nm, nm))
+    emit_font(lines, 'kSmall', gs, hs)
+    emit_font(lines, 'kBig', gb, hb)
+    emit_font(lines, 'kMid', gm, hm)
+    lines.append('}  // namespace nexthud')
+    open(OUT, 'w').write('\n'.join(lines) + '\n')
+    print('%s: small %d glyphs, big %d glyphs, %d bytes' % (OUT, len(gs), len(gb), os.path.getsize(OUT)))
+
+
+if __name__ == '__main__':
+    main()

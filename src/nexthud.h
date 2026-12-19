@@ -1,0 +1,6108 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// Required Notice: Copyright (c) 2026 nanaisu - NBT-AAD (https://github.com/Sq00ky/Supra-iDrive6-Android-Auto)
+//
+// NEXTHUD (G30-3.9): our own pictures in the G30 windscreen HUD through the "IC High" picture-in-picture (pip.h, pipscreen.h:
+// st1ng's 2.0.0-beta.14 port of NBT-AAD's PR 232). Car-verified on this car (NBT EVO 006.025.001, G30-3.8, 2026-12-16): Screen's
+// display 1 800 x 480, newDisplaySink HUD 277 x 160 (selection 0), the PiP resource on the factory guidance instance 0xC8, 20
+// pictures in 20 s, the captured cancel; the colours as sent (blue-green-red bytes).
+//
+//   NEXTHUD_RUN=1 LD_PRELOAD=libcpprobe.so /bin/cat      (boot.sh, once a boot; the constructor never returns)
+//
+// The loop (every 250 ms):
+//   - reads the menu's switches every 2 s (nexthud_off, nexthud_no_song, nexthud_artist, nexthud_no_date, nexthud_no_clock,
+//     nexthud_side, nexthud_wheels) and the state file
+//     librghook-kombi writes from mm-ipod (/dev/shmem/nexthud.state: the iPhone's guidance, the song, the car's warning, the BMW-route
+//     yield; rgkombi.cpp nhWrite). The picture is wanted while it is on, the file is fresh (CarPlay connected) and no BMW route runs;
+//   - opening: writes its alive file first (/dev/shmem/nexthud.alive, its monotonic ms), so the KOMBI worker steps aside (rgkombi.cpp
+//     nhAlive) before our route start, then Screen, DisplaySink, Guidance and the window as in G30-3.8's test. A refusal closes what
+//     was opened and drops the alive file (the CarPlay arrows come back within 3 s); tried again after 30 s, after 3 refusals in a
+//     row every 5 minutes, after 6 not again this boot;
+//   - while open: the picture of the moment (no route: the car and the chosen info, in turn every 5 s; a route: the street, the
+//     distance, the maneuver and its lanes from the plugin's own drawings (hudshapes.h) laid flat as on the road, what is left; the car's
+//     warning: the car with its headlights blinking, the limit or the average speed from the warning's text), posted when it changed
+//     (at most every 400 ms) and every 5 s anyway; the alive file every second; DisplaySink renewed every 10 s;
+//   - the car's warning (v1.0: the driver turned the BMW navigation's own warning box off): the warning picture, the headlights
+//     blinking every 300 ms; our route start again when it comes, when its text changes and 3 s after it ends (the BMW navigation
+//     writes its warning into maneuver 0's description, which holds our picture), and whenever the CarPlay arrows stepped aside
+//     again (the state file's gen: they drew something meanwhile);
+//   - closing (off, CarPlay gone, a broken connection): the captured cancel unless a BMW route runs (that route owns the guidance then),
+//     the window and the sockets closed, the alive file removed.
+// Log: /dev/shmem/nexthud.log (started over past 1 MB; the USB log copies it every minute). No spawn() but one (v3.28 helperKick: the update helper, by dlsym, aligned buffers); every struct and buffer handed to the system is 8-byte aligned;
+// no division by a variable (the head unit's libc has no __aeabi_uidiv); no floating point.
+#pragma once
+#include "pip.h"
+#include "pipscreen.h"
+#include "nexthudart.h"
+#include "nexthudgeo.h"
+#include "nexthudcams.h"  // v2.1: the police's speed cameras (tools/nexthud_cams.py)
+
+namespace nexthud {
+using namespace pip;
+
+// ---- small things -----------------------------------------------------------------------------------------------------------------
+alignas(8) u32 g_logBytes;
+int logStamp(char *b);  // v3.6: below, with the clock
+void logLine(const char *s) {
+  unsigned long n = 0;
+  while (s[n])
+    n++;
+  alignas(8) char ts[24];
+  int tn = logStamp(ts);  // v3.6: every line with its time (KST, ms), to match a video or the KOMBI record
+  int flags = g_logBytes > 1024 * 1024 ? 0x301 /* O_WRONLY | O_CREAT | O_TRUNC */ : 0x109 /* O_WRONLY | O_CREAT | O_APPEND */;
+  if (flags == 0x301)
+    g_logBytes = 0;
+  int fd = open("/dev/shmem/nexthud.log", flags, 0666);
+  if (fd < 0)
+    return;
+  if (tn > 0)
+    write(fd, ts, (unsigned long)tn);
+  write(fd, s, n);
+  write(fd, "\n", 1);
+  close(fd);
+  g_logBytes += (u32)n + 1 + (u32)(tn > 0 ? tn : 0);
+}
+struct alignas(8) Ts {
+  long sec, nsec;
+};
+alignas(8) int (*g_clock)(int, Ts *);
+bool clockInit() {
+  if (!g_clock)
+    g_clock = (int (*)(int, Ts *))dlsym(dlopen("libc.so.3", 2), "clock_gettime");
+  return g_clock != 0;
+}
+// v3.6: "21:03:07.412 " (the wall clock, KST = UTC + 9) for the log; 0 without the clock yet
+int logStamp(char *b) {
+  if (!g_clock)
+    return 0;
+  alignas(8) Ts t;
+  if (g_clock(0, &t) != 0)  // CLOCK_REALTIME
+    return 0;
+  u32 d = (u32)((unsigned long)(t.sec + 9 * 3600) % 86400u);
+  u32 ms = (u32)((unsigned long)t.nsec / 1000000u);
+  return snprintf(b, 24, "%02u:%02u:%02u.%03u ", d / 3600u, d / 60u % 60u, d % 60u, ms);
+}
+u32 nowMs() {  // CLOCK_MONOTONIC, as rgkombi.cpp's nowMs: the alive file and the state file compare across the two processes
+  alignas(8) static Ts t;
+  if (!g_clock || g_clock(2, &t))
+    return 0;
+  return (u32)t.sec * 1000u + (u32)t.nsec / 1000000u;
+}
+u32 epochSec() {
+  alignas(8) static Ts t;
+  if (!g_clock || g_clock(0, &t))
+    return 0;
+  return (u32)t.sec;
+}
+void sleepMs(u32 ms) {
+  usleep(ms * 1000);
+}
+int readFile(const char *path, char *buf, u32 cap) {
+  int fd = open(path, 0);
+  if (fd < 0)
+    return -1;
+  u32 n = 0;
+  while (n + 1 < cap) {
+    long r = read(fd, buf + n, cap - 1 - n);
+    if (r <= 0)
+      break;
+    n += (u32)r;
+  }
+  close(fd);
+  buf[n] = 0;
+  return (int)n;
+}
+void writeFile(const char *path, const char *text) {
+  int fd = open(path, 0x301, 0666);
+  if (fd < 0)
+    return;
+  unsigned long n = 0;
+  while (text[n])
+    n++;
+  write(fd, text, n);
+  close(fd);
+}
+const char *const kCfgDirs[2] = { "/var/opt/hmi/data/rw/carplaymenu", "/fs/sda1/opt/hmi/data/ID5/carplaymenu" };
+bool cfgHas(const char *name) {
+  for (int i = 0; i < 2; i++) {
+    alignas(8) char p[128], b[4];
+    snprintf(p, sizeof p, "%s/%s", kCfgDirs[i], name);
+    if (readFile(p, b, sizeof b) >= 0)
+      return true;
+  }
+  return false;
+}
+u32 cfgNum(const char *name, u32 def, u32 max) {
+  for (int i = 0; i < 2; i++) {
+    alignas(8) char p[128], b[16];
+    snprintf(p, sizeof p, "%s/%s", kCfgDirs[i], name);
+    int n = readFile(p, b, sizeof b);
+    if (n > 0 && b[0] >= '0' && b[0] <= '9') {
+      u32 v = 0;
+      for (int k = 0; k < n && b[k] >= '0' && b[k] <= '9'; k++)
+        v = v * 10 + (u32)(b[k] - '0');
+      return v <= max ? v : def;
+    }
+  }
+  return def;
+}
+
+// ---- the state file (rgkombi.cpp nhWrite) -----------------------------------------------------------------------------------------
+struct Lane {
+  u32 status, na;
+  int hl, ang[4];
+};
+struct State {
+  u32 t;
+  int bmw, have, rs, known, type, angle, side, dist, units, rem, remU, nl, warn, play, gen, speed;  // speed km/h x10, -1 unknown
+  u32 warnN, laneLive, laneOwn;  // v3.5: the BMW navigation's rewrites under its warning; the lanes: the iPhone's own now, their junction
+  int lat, lon;  // v1.0: where the car is, 1e-5 degree (0 0 unknown)
+  int course;    // v2.1: its course, whole degrees from north (-1 unknown)
+  Lane lanes[8];
+  char distS[32], road[128], exitNo[16], remS[32], warnS[96], song[96], artist[96];
+  char who[64];  // v1.0: the iPhone's name (the greeting)
+};
+alignas(8) State g_st;
+alignas(8) State g_arrSt;  // v3.43: the route as it was near its end (the arrival after it ended)
+bool startsWith(const char *s, const char *p) {
+  while (*p)
+    if (*s++ != *p++)
+      return false;
+  return true;
+}
+int toInt(const char *s, const char **end = 0) {
+  int sign = 1, v = 0;
+  if (*s == '-') {
+    sign = -1;
+    s++;
+  }
+  while (*s >= '0' && *s <= '9')
+    v = v * 10 + (*s++ - '0');
+  if (end)
+    *end = s;
+  return sign * v;
+}
+void copyLine(char *dst, u32 cap, const char *s) {
+  u32 i = 0;
+  while (s[i] && s[i] != '\n' && i + 1 < cap) {
+    dst[i] = s[i];
+    i++;
+  }
+  dst[i] = 0;
+}
+// false: no file, or half written (no "end")
+bool readState(State &st) {
+  alignas(8) static char b[2048];
+  int n = readFile("/dev/shmem/nexthud.state", b, sizeof b);
+  if (n <= 0)
+    return false;
+  bool end = false;
+  for (const char *l = b; *l;) {
+    if (startsWith(l, "end"))
+      end = true;
+    while (*l && *l != '\n')
+      l++;
+    if (*l)
+      l++;
+  }
+  if (!end)
+    return false;
+  memset(&st, 0, sizeof st);
+  st.speed = -1;
+  for (const char *l = b; *l;) {
+    const char *eq = l;
+    while (*eq && *eq != '=' && *eq != '\n')
+      eq++;
+    if (*eq == '=') {
+      const char *v = eq + 1;
+      u32 k = (u32)(eq - l);
+#define NH_KEY(name) (k == sizeof(name) - 1 && startsWith(l, name))
+      if (NH_KEY("t"))
+        st.t = (u32)toInt(v);
+      else if (NH_KEY("bmw"))
+        st.bmw = toInt(v);
+      else if (NH_KEY("have"))
+        st.have = toInt(v);
+      else if (NH_KEY("rs"))
+        st.rs = toInt(v);
+      else if (NH_KEY("known"))
+        st.known = toInt(v);
+      else if (NH_KEY("type"))
+        st.type = toInt(v);
+      else if (NH_KEY("angle"))
+        st.angle = toInt(v);
+      else if (NH_KEY("side"))
+        st.side = toInt(v);
+      else if (NH_KEY("dist"))
+        st.dist = toInt(v);
+      else if (NH_KEY("units"))
+        st.units = toInt(v);
+      else if (NH_KEY("rem"))
+        st.rem = toInt(v);
+      else if (NH_KEY("rem_u"))
+        st.remU = toInt(v);
+      else if (NH_KEY("nl"))
+        st.nl = toInt(v) > 8 ? 8 : toInt(v);
+      else if (NH_KEY("warn"))
+        st.warn = toInt(v);
+      else if (NH_KEY("play"))
+        st.play = toInt(v);
+      else if (NH_KEY("gen"))
+        st.gen = toInt(v);
+      else if (NH_KEY("speed"))
+        st.speed = toInt(v);
+      else if (NH_KEY("warn_n"))
+        st.warnN = (u32)toInt(v);
+      else if (NH_KEY("lane_live"))
+        st.laneLive = (u32)toInt(v);
+      else if (NH_KEY("lane_own"))
+        st.laneOwn = (u32)toInt(v);
+      else if (NH_KEY("who"))
+        copyLine(st.who, sizeof st.who, v);
+      else if (NH_KEY("lat"))
+        st.lat = toInt(v);
+      else if (NH_KEY("lon"))
+        st.lon = toInt(v);
+      else if (NH_KEY("course"))
+        st.course = toInt(v);
+      else if (NH_KEY("dist_s"))
+        copyLine(st.distS, sizeof st.distS, v);
+      else if (NH_KEY("road"))
+        copyLine(st.road, sizeof st.road, v);
+      else if (NH_KEY("exit"))
+        copyLine(st.exitNo, sizeof st.exitNo, v);
+      else if (NH_KEY("rem_s"))
+        copyLine(st.remS, sizeof st.remS, v);
+      else if (NH_KEY("warn_s"))
+        copyLine(st.warnS, sizeof st.warnS, v);
+      else if (NH_KEY("song"))
+        copyLine(st.song, sizeof st.song, v);
+      else if (NH_KEY("artist"))
+        copyLine(st.artist, sizeof st.artist, v);
+      else if (k == 5 && startsWith(l, "lane") && l[4] >= '0' && l[4] <= '7') {
+        Lane &ln = st.lanes[l[4] - '0'];
+        const char *p = v;
+        ln.status = (u32)toInt(p, &p);
+        ln.hl = toInt(*p == ' ' ? p + 1 : p, &p);
+        ln.na = (u32)toInt(*p == ' ' ? p + 1 : p, &p);
+        for (int a = 0; a < 4; a++)
+          ln.ang[a] = toInt(*p == ' ' ? p + 1 : p, &p);
+      }
+#undef NH_KEY
+    }
+    while (*l && *l != '\n')
+      l++;
+    if (*l)
+      l++;
+  }
+  return true;
+}
+
+// ---- drawing: a 277 x 160 BGRA picture, black = nothing in the HUD -----------------------------------------------------------------
+const int W = kHudW, H = kHudH;
+alignas(8) u8 g_hud[kHudW * kHudH * 4];
+struct Rgb {
+  u8 r, g, b;
+};
+alignas(8) const Rgb kWhite = { 240, 240, 240 }, kCyan = { 79, 214, 234 }, kAmber = { 242, 180, 60 }, kGrey = { 120, 120, 120 },
+          kRoad = { 70, 70, 70 }, kRed = { 229, 65, 61 }, kDark = { 20, 20, 20 };
+// v3.3: the neon theme's colours (synthwave: magenta and cyan)
+alignas(8) const Rgb kNeonPink = { 255, 60, 200 }, kNeonCyan = { 40, 240, 255 }, kNeonViolet = { 150, 70, 255 };
+// v3.44 (the driver: "a rich red, neon-like"): sport's neon red (the car and the close-up), its deeper glow; the other modes' cool halo
+alignas(8) const Rgb kSkyBlue = { 120, 198, 255 };  // v3.47: eco pro's colour
+alignas(8) const Rgb kNeonRed = { 236, 96, 112 }, kNeonRedDeep = { 196, 70, 88 }, kHaloCool = { 190, 220, 255 };  // v3.47 (the driver: "too red"): softer (was 255, 46, 84 / 220, 20, 60)
+// v3.7: the fighter-jet theme's green
+// v3.9: the colourful theme's
+alignas(8) u32 g_arrivedUntil = 0;  // v3.43: the arrival shown after the route ended at its destination
+alignas(8) u8 g_routeArrow = 0;  // v3.37: the route's arrows (menu 길안내 방식): 0 the carpet, 1 floating darts, 2 the cards' screen
+alignas(8) u8 g_theme = 0;  // nexthud_theme: 0 carpet (the default), 1 neon, 4 cards, 6 drive mode (2 classic, 3 fighter jet, 5 colourful: gone)
+void clear() {
+  memset(g_hud, 0, sizeof g_hud);
+  for (u32 i = 0; i < (u32)(W * H); i++)
+    g_hud[i * 4 + 3] = 255;
+}
+// cover 0..16: how much of the pixel the colour takes
+// v1.2: a horizontal clip (the scrolling lines draw only inside their box)
+alignas(8) int g_clipL = 0, g_clipR = 4096;
+void blend(int x, int y, Rgb c, u32 cover) {
+  if (x < 7 || y < 0 || x > 269 || y > 148 || !cover || x < g_clipL || x >= g_clipR)  // v3.23: the HUD's sight only (x 7 .. 269, rows .. 148)
+    return;
+  u8 *p = g_hud + (y * W + x) * 4;
+  if (cover >= 16) {
+    p[0] = c.b;
+    p[1] = c.g;
+    p[2] = c.r;
+    return;
+  }
+  p[0] = (u8)((p[0] * (16 - cover) + c.b * cover) >> 4);
+  p[1] = (u8)((p[1] * (16 - cover) + c.g * cover) >> 4);
+  p[2] = (u8)((p[2] * (16 - cover) + c.r * cover) >> 4);
+}
+void rect(int x0, int y0, int x1, int y1, Rgb c) {
+  for (int y = y0; y < y1; y++)
+    for (int x = x0; x < x1; x++)
+      blend(x, y, c, 16);
+}
+// a convex polygon, points in 1/8 px, 4 x 4 samples a pixel (either winding)
+struct P8 {
+  int x, y;
+};
+void fillConvex(const P8 *p, u32 k, Rgb c) {
+  if (k < 3)
+    return;
+  int x0 = p[0].x, x1 = p[0].x, y0 = p[0].y, y1 = p[0].y;
+  for (u32 i = 1; i < k; i++) {
+    x0 = p[i].x < x0 ? p[i].x : x0;
+    x1 = p[i].x > x1 ? p[i].x : x1;
+    y0 = p[i].y < y0 ? p[i].y : y0;
+    y1 = p[i].y > y1 ? p[i].y : y1;
+  }
+  int area = 0;
+  for (u32 i = 0; i < k; i++) {
+    const P8 &a = p[i], &b = p[i + 1 < k ? i + 1 : 0];
+    area += a.x * b.y - b.x * a.y;
+  }
+  if (!area)
+    return;
+  int sgn = area > 0 ? 1 : -1;
+  int px0 = x0 >> 3, px1 = (x1 >> 3) + 1, py0 = y0 >> 3, py1 = (y1 >> 3) + 1;
+  px0 = px0 < 0 ? 0 : px0;
+  py0 = py0 < 0 ? 0 : py0;
+  px1 = px1 > W ? W : px1;
+  py1 = py1 > H ? H : py1;
+  for (int py = py0; py < py1; py++)
+    for (int px = px0; px < px1; px++) {
+      u32 cover = 0;
+      for (int sy = 1; sy < 8; sy += 2)
+        for (int sx = 1; sx < 8; sx += 2) {
+          int x = px * 8 + sx, y = py * 8 + sy;
+          bool in = true;
+          for (u32 i = 0; i < k && in; i++) {
+            const P8 &a = p[i], &b = p[i + 1 < k ? i + 1 : 0];
+            in = sgn * ((b.x - a.x) * (y - a.y) - (b.y - a.y) * (x - a.x)) >= 0;
+          }
+          cover += in;
+        }
+      blend(px, py, c, cover);
+    }
+}
+// a line as a quad, width in 1/8 px (straight lines of the road only: horizontal offset is enough for them)
+void line8(int ax, int ay, int bx, int by, int w8, Rgb c) {
+  P8 q[4] = { { ax - w8 / 2, ay }, { ax + w8 / 2, ay }, { bx + w8 / 2, by }, { bx - w8 / 2, by } };
+  fillConvex(q, 4, c);
+}
+// v3.8: every picture in one colour while on (the fighter-jet theme: the cars green), its lamps keeping theirs
+alignas(8) bool g_tintOn = false;
+alignas(8) Rgb g_tint = { 255, 255, 255 };
+// v3.37 (the driver: "the brake and the turn signal hard to tell apart at the rear"; "the lights' effect in another colour"): a lamp's
+// colour by its kind, from the pictures' palettes (green to red: headlight yellow 0.83, turn signal amber 0.59, tail / brake red 0.16):
+// the headlights LED white-blue, the turn signal a yellow amber, the tail and the brake a deep red; at the palette entry's strength
+inline bool isLamp(const u8 *c) { return c[2] > 150 && c[2] > c[0] + 60; }
+inline Rgb lampCol(const u8 *c) {  // c: b, g, r
+  u32 r = c[2], q = (u32)c[1] * 256;
+  if (q >= r * 190)
+    return { (u8)(200 * r >> 8), (u8)(232 * r >> 8), (u8)(255 * r >> 8) };
+  if (q >= r * 100)  // v3.38: white; v3.62 (the driver: "the turn signals amber, all of them"): amber, as the car's own
+    return { 255, 150, 24 };
+  return { (u8)(255 * r >> 8), (u8)(18 * r >> 8), (u8)(30 * r >> 8) };
+}
+// v3.38 (the driver: "the same tones, richer"): the deep colour at the line's brightness, its brightest lines up to ~25 % towards white
+inline Rgb metalTint(Rgb t, u32 v) {
+  u32 w = v > 225 ? (v - 225) * 2 : 0;  // 0 .. 60 of 256
+  u32 r = t.r * v >> 8, g = t.g * v >> 8, b = t.b * v >> 8;
+  return { (u8)(r + ((255 - r) * w >> 8)), (u8)(g + ((255 - g) * w >> 8)), (u8)(b + ((255 - b) * w >> 8)) };
+}
+inline Rgb tinted(const u8 *c) {  // c: b, g, r
+  Rgb rgb = { c[2], c[1], c[0] };
+  if (isLamp(c))
+    return lampCol(c);
+  if (!g_tintOn)
+    return rgb;
+  u32 v = c[0] > c[1] ? (c[0] > c[2] ? c[0] : c[2]) : (c[1] > c[2] ? c[1] : c[2]);
+  return metalTint(g_tint, v);  // v3.38: as the close-up car (the neon entrance's cyan the same way)
+}
+// v3.27: the pictures are 4 bits a pixel (tools/nexthud_assets.py pack4): pixel i in byte i / 2, low nibble even, high odd
+inline u32 picIdx(const Pic &pc, u32 x, u32 y) {
+  u32 i = y * pc.w + x;
+  u32 b = pc.px[i >> 1];
+  return i & 1 ? b >> 4 : b & 15;
+}
+// v3.56 (the driver: "the headlights, the turn signals and the brake lights, all classier"): the lamps eased instead of switched, each
+// 0 .. 256 (set each frame in the loop, lampEnvelopes): the headlights fade up over 400 ms (LED lines lit, headSteady), the turn signal
+// comes on in 50 ms sweeping out from the car's middle over 150 ms and fades out over 150 ms, the brake comes on in 80 ms with a red
+// halo and goes out over 250 ms. The lit pictures (filled blobs, drawn rays) are no longer drawn: the unlit car and its lamps over it
+alignas(8) u32 g_headE = 0, g_blinkE = 0, g_blinkSweep = 256, g_brakeE = 0;
+alignas(8) u32 g_lampWake = 0;  // v3.71: the turn lamp's next change (0 none)
+alignas(8) u32 g_blinkT = 0;  // v3.60: the time in the turn signal's 700 ms cycle (the sequential arrows)
+alignas(8) u32 g_lampRed = 0;  // v3.60 (the driver: "the lights red at a speed camera"): during a warning the lamps red, pulsing (0 none)
+alignas(8) bool g_lampGreen = false;  // v3.61: under the limit green (over it, or no limit known, red)
+alignas(8) bool g_lampWarn = false;  // v3.61: a warning on (the lamps blink in its colour)
+alignas(8) u32 g_lampOnly = 0, g_lampA = 0;  // v3.56: pictureScaled: only these lamp kinds, at g_lampA (of 256)
+alignas(8) const Pic *g_lampMask = 0;  // v3.56: and only where this (the unlit car) has a line within 1 px: no drawn rays in the air
+// v3.56: the drawings' lit pictures have short rays drawn in the air round the lamps: a lamp pixel counts only on the car (the unlit
+// picture of the same size has a line at or next to it)
+inline bool onCar(const Pic *m, u32 x, u32 y) {
+  if (!m)
+    return true;
+  // v3.61 (the driver: "cleaner lines"): on the car's own line exactly (within 1 px the short rays by the mirror still passed)
+  return x < m->w && y < m->h && picIdx(*m, x, y) != 0;
+}
+// a lamp's kind by its palette colour: 1 headlight, 2 turn signal, 4 tail / brake (0 not a lamp)
+inline u32 lampKind(const u8 *c) {
+  if (!isLamp(c))
+    return 0;
+  u32 r = c[2], q = (u32)c[1] * 256;
+  return q >= r * 190 ? 1u : q >= r * 100 ? 2u : 4u;
+}
+void blend256(int x, int y, Rgb c, u32 a);
+// only the lamps of these kinds, at a (of 256), with a soft halo round them (5 x 3); sweep: only within r px of cx (r < 0: all)
+void lampEllipse(int cx, int cy, int rx, int ry, Rgb c, u32 a256, int yMax, bool soft);
+void lampOverlay(const Pic &pc, int x0, int y0, u32 kinds, u32 a, int scx = 0, int sr = -1, const Pic *mask = 0) {
+  if (!a)
+    return;
+  for (u32 y = 0; y < pc.h; y++)
+    for (u32 x = 0; x < pc.w; x++) {
+      u32 i = picIdx(pc, x, y);
+      if (!i)
+        continue;
+      const u8 *c = pc.pal + i * 4;
+      if (!(lampKind(c) & kinds) || !onCar(mask, x, y))
+        continue;
+      int px = x0 + (int)x, py = y0 + (int)y;
+      if (sr >= 0 && (px - scx > sr || scx - px > sr))
+        continue;
+      Rgb lc = lampCol(c);
+      if (kinds & 2)
+        lc = { 255, 150, 24 };  // v3.61: full white; v3.62: amber
+      // the halo: the turn signal's wider (white on the white lines it showed too little), 7 x 5 falling off; v3.60 (the driver: "the
+      // turn signal went from orange to white"): the turn signal's halo only over dark pixels (over the red tail light it was pink
+      // to orange), and its own pixels cleared first (white over the red tail, fading, was orange): white, grey, off
+      u32 h = a * (kinds & 2 ? 30u : 18u) >> 8;
+      for (int dy = -2; dy <= 2; dy++)
+        for (int dx = -3; dx <= 3; dx++) {
+          int dd = (dx < 0 ? -dx : dx) + (dy < 0 ? -dy : dy) * 2;
+          if (!dd || dd > 5)
+            continue;
+          int hx = px + dx, hy = py + dy;
+          if ((kinds & 2) && hx >= 0 && hy >= 0 && hx < W && hy < H) {
+            const u8 *q = g_hud + (hy * W + hx) * 4;
+            if (q[2] > 60 || q[1] > 60 || q[0] > 60)
+              continue;
+          }
+          blend256(hx, hy, lc, h * (u32)(6 - dd) >> 3);
+        }
+      if ((kinds & 2) && px >= 0 && py >= 0 && px < W && py < H) {
+        u8 *q = g_hud + (py * W + px) * 4;
+        q[0] = q[1] = q[2] = 0;
+      }
+      blend256(px, py, lc, a);
+    }
+}
+void picture(const Pic &pc, int x0, int y0) {
+  for (u32 y = 0; y < pc.h; y++)
+    for (u32 x = 0; x < pc.w; x++) {
+      u32 i = picIdx(pc, x, y);
+      if (!i)
+        continue;
+      blend(x0 + (int)x, y0 + (int)y, tinted(pc.pal + i * 4), 16);
+    }
+}
+// v1.0: a picture, mirrored left to right or not, at a16 / 16 (the greeting fades one drawing into the next)
+void pictureA(const Pic &pc, int x0, int y0, bool mirror, u32 a16) {
+  for (u32 y = 0; y < pc.h; y++)
+    for (u32 x = 0; x < pc.w; x++) {
+      u32 i = picIdx(pc, x, y);
+      if (!i)
+        continue;
+      blend(x0 + (int)(mirror ? pc.w - 1 - x : x), y0 + (int)y, tinted(pc.pal + i * 4), a16);
+    }
+}
+// v1.4: a picture in one colour, each pixel at its own brightness (the speed warning's red car)
+void pictureTint(const Pic &pc, int x0, int y0, Rgb tint) {
+  for (u32 y = 0; y < pc.h; y++)
+    for (u32 x = 0; x < pc.w; x++) {
+      u32 i = picIdx(pc, x, y);
+      if (!i)
+        continue;
+      const u8 *c = pc.pal + i * 4;  // b, g, r
+      if (isLamp(c)) {  // the lamps keep their colour: the headlights, the turn signal, v3.5 the red tail / brake (v3.37: lampCol)
+        Rgb lamp = lampCol(c);
+        blend(x0 + (int)x, y0 + (int)y, lamp, 16);
+        continue;
+      }
+      u32 v = c[0] > c[1] ? (c[0] > c[2] ? c[0] : c[2]) : (c[1] > c[2] ? c[1] : c[2]);  // its brightness 0..255
+      Rgb rgb = { (u8)(tint.r * v >> 8), (u8)(tint.g * v >> 8), (u8)(tint.b * v >> 8) };
+      blend(x0 + (int)x, y0 + (int)y, rgb, 16);
+    }
+}
+// v3.44: a picture during the mode colour's change: each line in the colour by its column (sweepMix), its lamps their own
+void pictureSweep(const Pic &pc, int x0, int y0, Rgb nw, Rgb old, int R);
+// UTF-8 -> code point; s moves on
+u32 utf8(const char *&s) {
+  const u8 *u = (const u8 *)s;
+  u32 c = *u;
+  if (c < 0x80) {
+    s += 1;
+    return c;
+  }
+  if ((c & 0xe0) == 0xc0 && (u[1] & 0xc0) == 0x80) {
+    s += 2;
+    return (c & 0x1f) << 6 | (u[1] & 0x3f);
+  }
+  if ((c & 0xf0) == 0xe0 && (u[1] & 0xc0) == 0x80 && (u[2] & 0xc0) == 0x80) {
+    s += 3;
+    return (c & 0x0f) << 12 | (u[1] & 0x3f) << 6 | (u[2] & 0x3f);
+  }
+  if ((c & 0xf8) == 0xf0 && u[1] && u[2] && u[3]) {
+    s += 4;
+    return 0xfffd;  // no glyphs beyond the BMP (emoji): skipped
+  }
+  s += 1;
+  return 0xfffd;
+}
+const Glyph *glyph(const Font &f, u32 cp) {
+  u32 lo = 0, hi = f.n;
+  while (lo < hi) {
+    u32 mid = (lo + hi) >> 1;
+    if (f.g[mid].cp < cp)
+      lo = mid + 1;
+    else
+      hi = mid;
+  }
+  return lo < f.n && f.g[lo].cp == cp ? &f.g[lo] : 0;
+}
+int textWidth(const Font &f, const char *s) {
+  int w = 0;
+  while (*s) {
+    const Glyph *g = glyph(f, utf8(s));
+    if (g)
+      w += g->adv;
+  }
+  return w;
+}
+int drawGlyph(const Font &f, const Glyph *g, int x, int y, Rgb c) {
+  static const u32 kLv[4] = { 0, 5, 11, 16 };
+  for (u32 r = 0; r < g->h; r++)
+    for (u32 q = 0; q < g->w; q++) {
+      u32 i = r * g->w + q;
+      u32 lv = f.data[g->off + (i >> 2)] >> ((i & 3) * 2) & 3;
+      if (lv)
+        blend(x + g->x + (int)q, y + g->y + (int)r, c, kLv[lv]);
+    }
+  return g->adv;
+}
+// the text from (x, top y); cut with ".." to maxW (0 = no limit); its width
+int text(const Font &f, int x, int y, const char *s, Rgb c, int maxW = 0) {
+  if (maxW && textWidth(f, s) > maxW) {
+    const Glyph *dot = glyph(f, '.');
+    int dots = dot ? dot->adv * 2 : 0, w = 0;
+    const char *p = s;
+    while (*p) {
+      const char *q = p;
+      const Glyph *g = glyph(f, utf8(q));
+      int a = g ? g->adv : 0;
+      if (w + a + dots > maxW)
+        break;
+      if (g)
+        drawGlyph(f, g, x + w, y, c);
+      w += a;
+      p = q;
+    }
+    if (dot) {
+      w += drawGlyph(f, dot, x + w, y, c);
+      w += drawGlyph(f, dot, x + w, y, c);
+    }
+    return w;
+  }
+  int w = 0;
+  while (*s) {
+    const Glyph *g = glyph(f, utf8(s));
+    if (g)
+      w += drawGlyph(f, g, x + w, y, c);
+  }
+  return w;
+}
+// v1.2: a text too long for its box scrolls to the left (it was cut with ".."): 1.5 s still at its start, then 20 px a second,
+// round again with a 40 px gap. Each text keeps its own start time (4 at a time, by a hash of the text); g_scrolling tells run()
+// to post every 250 ms while one moves. Divisions by constants only.
+alignas(8) u32 g_now, g_scrollHash[4], g_scrollT[4], g_scrollNext;
+// v2.8: the gear letter/number shown in the gear row ('-' until a source gives it: the CDS, or reverse from the camera)
+alignas(8) char g_gear = '-';
+// v2.9: the greeting phrase picked at random (1..8) when the greeting starts, used when the menu is set to random (0)
+alignas(8) u32 g_greetPick = 1;
+alignas(8) int g_turnNow = 0;      // v3.2: the turn signal now: 0 off, 1 left, 2 right, 3 hazard (cdsTurnState, before the screens)
+alignas(8) bool g_blinkLit = false;  // v3.2: its lamp lit in this frame (350 ms on, 350 ms off)
+alignas(8) bool g_carSignal = false; // v3.2: this frame's front car showed it
+alignas(8) bool g_rotRear = false;   // v3.5: the front car is turned to its rear now (the turn signal)
+// v3.2: the phrases that fit the HUD's line (263 px) at once: 1, 3, 5, 6, 7 (2, 4 and 8 were 268 .. 339 px with a name and scrolled)
+alignas(8) const u8 kGreetShort[9] = { 0, 1, 0, 1, 0, 1, 1, 1, 0 };
+alignas(8) const u8 kGreetPicks[5] = { 1, 3, 5, 6, 7 };
+u32 greetRandom(u32 now) {
+  return kGreetPicks[((now ^ (now >> 13)) & 0xffff) % 5u];
+}
+// v2.9: the car's headlights are on, so the front car shows lit (kCarOn140). No head-unit source yet: set when the CDS gives it
+alignas(8) bool g_lights = false;
+alignas(8) bool g_brake = false;  // v3.5: the brake pressed (driving.brakeContact, CarPlayMenu -> nexthud.car)
+alignas(8) bool g_scrolling;
+extern u32 g_fastUntil;
+// the offset of a scrolling text of width w, kept by its hash h (v1.7: apart, for the joined line too)
+int scrollOff(u32 h, int w) {
+  u32 k = 0;
+  while (k < 4 && g_scrollHash[k] != h)
+    k++;
+  if (k == 4) {
+    k = g_scrollNext;
+    g_scrollNext = (g_scrollNext + 1) & 3;
+    g_scrollHash[k] = h;
+    g_scrollT[k] = g_now;
+  }
+  const int gap = 40;
+  u32 el = g_now - g_scrollT[k];
+  int off = el < 1500 ? 0 : (int)((el - 1500) / 50);  // 20 px a second
+  if (off >= w + gap) {  // once round: still again at the start
+    g_scrollT[k] = g_now;
+    off = 0;
+  }
+  g_scrolling = true;
+  if (off > 0)
+    g_fastUntil = g_now + 300;  // v3.54 (the driver: "smoother"): moving, a frame every 40 .. 80 ms (was 250 ms: 5 px jumps)
+  return off;
+}
+u32 strHash(u32 h, const char *s) {
+  for (const char *p = s; *p; p++)
+    h = (h ^ (u8)*p) * 16777619u;
+  return h;
+}
+int textFit(const Font &f, int x, int y, const char *s, Rgb c, int maxW) {
+  int w = textWidth(f, s);
+  if (!maxW || w <= maxW)
+    return text(f, x, y, s, c);
+  const int gap = 40;
+  int off = scrollOff(strHash(2166136261u, s), w);
+  int l = g_clipL, r = g_clipR;
+  g_clipL = x;
+  g_clipR = x + maxW;
+  text(f, x - off, y, s, c);
+  if (x - off + w + gap < x + maxW)
+    text(f, x - off + w + gap, y, s, c);
+  g_clipL = l;
+  g_clipR = r;
+  // v3.54 (the driver: "anything that jars"): the ends faded over 12 px (the line cut off as with a knife): the right always, the left
+  // once it moves
+  for (int yy = y < 0 ? 0 : y; yy < y + (int)f.height && yy < H; yy++)
+    for (int k = 0; k < 12; k++) {
+      u32 m = (u32)(k + 1) * 21;  // of 256: 21 .. 252
+      for (int side = 0; side < 2; side++) {
+        if (!side && !off)
+          continue;
+        int xx = side ? x + maxW - 1 - k : x + k;
+        if (xx < 0 || xx >= W)
+          continue;
+        u8 *p = g_hud + (yy * W + xx) * 4;
+        p[0] = (u8)(p[0] * m >> 8), p[1] = (u8)(p[1] * m >> 8), p[2] = (u8)(p[2] * m >> 8);
+      }
+    }
+  return maxW;
+}
+void textCentre(const Font &f, int cx, int y, const char *s, Rgb c, int maxW) {
+  int w = textWidth(f, s);
+  if (w > maxW)
+    w = maxW;
+  textFit(f, cx - w / 2, y, s, c, maxW);
+}
+
+// ---- the screens ------------------------------------------------------------------------------------------------------------------
+// G30-3.10, the safe area (the driver's photos of G30-3.9): the HUD shows rows 4.., and from about row 123 down the car's own speed
+// line runs through the picture (the song and the date there were hidden). So: a top line 4..20, the middle 22..107, a bottom line
+// 108..122, nothing below.
+// v1.2 (the driver's photo of v1.1's test mark): the red speed line stays at about row 155 and curves up only at the right edge, so
+// the safe area goes down to row 148, and the song can have a line of its own there (rows 121..148, x 12..255).
+const int kTop = 4, kMidTop = 22, kLineY = 108, kSafeBottom = 148, kLeft = 7, kRight = 270;
+const int kSongY = 121, kSongL = 12, kSongR = 255;
+
+// the local date and time (the plugin's own clock setting, kombi_clock_utc, rgkombi.cpp): "12.16 (수)", "17:11"
+void dateTime(char *date, u32 dcap, char *tm, u32 tcap) {
+  u32 tz = cfgNum("kombi_clock_utc", 9, 14);
+  u32 t = epochSec() + tz * 3600;
+  u32 days = t / 86400, sec = t % 86400;
+  // the civil date from the days since 1970-01-01 (Howard Hinnant's days_from_civil, inverted), divisions by constants only
+  u32 z = days + 719468, era = z / 146097, doe = z - era * 146097;
+  u32 yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+  u32 doy = doe - (365 * yoe + yoe / 4 - yoe / 100), mp = (5 * doy + 2) / 153;
+  u32 d = doy - (153 * mp + 2) / 5 + 1, m = mp < 10 ? mp + 3 : mp - 9;
+  u32 y = yoe + era * 400 + (m <= 2 ? 1 : 0);
+  alignas(8) static const char *const kDay[7] = { "목", "금", "토", "일", "월", "화", "수" };  // 1970-01-01 was a Thursday
+  snprintf(date, dcap, "%u.%u.%u.(%s)", y, m, d, kDay[days % 7]);  // v1.0: 2026.12.16.(수)
+  snprintf(tm, tcap, "%02u:%02u", sec / 3600, sec / 60 % 60);
+}
+
+// v1.7: the info lines. Seven items, each on the top line (under the car; top right during a route), the bottom line (under it;
+// under the route) or off (the menu's "Top line info" / "Bottom line info" pages); each line shows its items in turn every 4 s or
+// joined in one line that scrolls on (its colours kept).
+enum { kItDate, kItTime, kItSong, kItArtist, kItPlace, kItDrive, kItDist, kItN };
+alignas(8) static const char *const kItFile[kItN] = { "nexthud_line_date",  "nexthud_line_time",  "nexthud_line_song", "nexthud_line_artist",
+                                                      "nexthud_line_place", "nexthud_line_drive", "nexthud_line_dist" };
+alignas(8) static const u8 kItDef[kItN] = { 1, 1, 2, 2, 1, 1, 1 };  // the date, the time, the place and the drive on top; the song below
+struct Info {
+  u8 line[kItN];       // v1.7: 0 off, 1 the top line, 2 the bottom line
+  u8 mode[2];          // v1.7: the top / bottom line: 0 in turn, 1 joined and scrolling
+  bool side, wheels;   // v1.0: the side view, its wheels turning (v2.9: one menu page, "인트로")
+  bool rear, turnRear; // v3.5: the rear view (its lamps, the brake); the front car turns to its rear for the turn signal
+  bool close;          // v3.34: the car picture's close-up (정면 + 클로즈업, 뒷모습 + 클로즈업)
+  u8 gearLine;         // v2.9: the gear row on 0 off, 1 the top line, 2 the bottom line; v3.3: 3 a column left (also during a route)
+  u8 theme;            // v3.3: 0 AR carpet, 1 neon; v3.4: 2 classic (the v3.2 look, with v3.3's fixes)
+  u32 wheel;           // the wheels' frame (run() turns it with the car's speed)
+  const char *placeName;  // run(): the place found (nullptr: none yet)
+  u32 driveMin, distM;    // run(): minutes since the head unit started, metres driven
+  const char *greet;      // run(): for a few seconds after the start, in the date's place
+  // v2.1: during a route its own items: the street, what is left of the route and the seven, each top (right of the distance), bottom
+  // (under the route) or off; and the two lines' modes (until v2.0 the no-route lines' items, with "top line info during a route")
+  u8 rline[9];
+  u8 rmode[2];
+  u8 speedSrc;  // v2.1: the speed warning from 0 the car (its own warning box, read), 1 the police's cameras, 2 the car's, else the cameras
+  bool learn;   // v2.1: where the car's warnings come, kept (nexthud_learned) and used with the cameras
+  u8 greetId;   // v2.9: the greeting phrase chosen in the menu (0 random, 1..8 a fixed phrase)
+  bool songOnce;     // v3.14: the song only for 5 s after it changes (nexthud_song_once)
+  u8 routeArrow;     // v3.37: 0 the carpet, 1 floating darts, 2 the cards' screen, 255 the theme's
+  bool legacyRoute;  // v2.9: route guidance as the flat maneuver arrow (the "기존 경로 안내") instead of the AR road
+};
+enum { kRtStreet, kRtRem };  // rline[0], [1]; rline[2 ..] as kIt*
+alignas(8) static const char *const kRtFile[9] = { "nexthud_rline_street", "nexthud_rline_rem",   "nexthud_rline_date",
+                                                   "nexthud_rline_time",   "nexthud_rline_song",  "nexthud_rline_artist",
+                                                   "nexthud_rline_place",  "nexthud_rline_drive", "nexthud_rline_dist" };
+alignas(8) static const u8 kRtDef[9] = { 1, 0, 0, 0, 2, 2, 0, 0, 0 };  // the street on top, the song under the route (as v2.0's defaults)
+// the items of a line now (line 1 top, 2 bottom): their texts and colours; first: one more item before them (the route's street,
+// white), last: one more after (what is left of the route); their count
+alignas(8) static char g_itText[10][200];
+alignas(8) bool g_songVisible = true;  // v3.14: false: the song is hidden (shown only 5 s after it changes)
+alignas(8) u32 g_songUntil = 0, g_songKey = 0;
+alignas(8) static Rgb g_itCol[10];
+u32 lineItemsCfg(const State &st, const Info &in, const u8 *cfg, int line, const char *first, const char *last) {
+  alignas(8) static char dt[32], tm[16];
+  u32 n = 0;
+  bool playing = st.play == 1 || st.play == 3 || st.play == 4 || st.play == 255;
+  if (first && first[0])
+    snprintf(g_itText[n], sizeof g_itText[0], "%s", first), g_itCol[n++] = kWhite;
+  if (cfg[kItDate] == line || cfg[kItTime] == line)
+    dateTime(dt, sizeof dt, tm, sizeof tm);
+  bool songHere = cfg[kItSong] == line && playing && st.song[0] && g_songVisible;
+  for (int it = 0; it < kItN; it++) {
+    if (cfg[it] != line)
+      continue;
+    char *d = g_itText[n];
+    const u32 cap = sizeof g_itText[0];
+    Rgb c = kCyan;
+    if (it == kItDate)
+      snprintf(d, cap, "%s", dt), c = kWhite;
+    else if (it == kItTime)
+      snprintf(d, cap, "%s", tm), c = kWhite;
+    else if (it == kItSong) {
+      if (!songHere)
+        continue;
+      snprintf(d, cap, "♪ %s", st.song), c = kAmber;
+    } else if (it == kItArtist) {
+      if (!playing || !st.artist[0] || !g_songVisible)
+        continue;
+      snprintf(d, cap, songHere ? "%s" : "♪ %s", st.artist), c = kAmber;  // after the song on its line: no second note
+    } else if (it == kItPlace) {
+      if (!in.placeName)
+        continue;
+      snprintf(d, cap, "%s", in.placeName);
+    } else if (it == kItDrive)
+      snprintf(d, cap, "주행시간 %u:%02u", in.driveMin / 60, in.driveMin % 60);
+    else
+      snprintf(d, cap, "주행거리 %u.%ukm", in.distM / 1000, in.distM / 100 % 10);
+    g_itCol[n++] = c;
+  }
+  if (last && last[0] && n < 10)
+    snprintf(g_itText[n], sizeof g_itText[0], "%s", last), g_itCol[n++] = kAmber;
+  return n;
+}
+u32 lineItems(const State &st, const Info &in, int line, const char *first, const char *last) {
+  return lineItemsCfg(st, in, in.line, line, first, last);
+}
+// v2.1: a route's line (1 top, 2 bottom): the street first and what is left last where they are set to be
+u32 routeItems(const State &st, const Info &in, int line, const char *street, const char *rem) {
+  return lineItemsCfg(st, in, in.rline + 2, line, in.rline[kRtStreet] == line ? street : nullptr, in.rline[kRtRem] == line ? rem : nullptr);
+}
+// a line's items in the box x .. x + maxW at row y (align 0 centred, 1 to the right): in turn (one every 4 s, a long one scrolling
+// on its own) or joined with " · " and scrolling as one when too long. key: what keeps the scroll going while the line's texts change
+// (the clock): the song and the place, not the time
+// v3.3 neon: the info lines' white in cyan, their amber in pink
+inline Rgb themeCol(Rgb c) {
+  if (g_theme != 1)
+    return c;
+  if (c.r == kWhite.r && c.g == kWhite.g && c.b == kWhite.b)
+    return kNeonCyan;
+  if (c.r == kAmber.r && c.g == kAmber.g && c.b == kAmber.b)
+    return kNeonPink;
+  return c;
+}
+void drawItems(u32 n, int mode, int x, int maxW, int y, int align, u32 key, u32 now) {
+  if (!n)
+    return;
+  if (!mode || n == 1) {
+    u32 slot = now / 4000, i = slot - (u32)hud::udiv((int)slot, (int)n) * n;  // slot mod n (no division by a variable)
+    const char *t = g_itText[i];
+    int w = textWidth(kSmall, t);
+    w = w > maxW ? maxW : w;
+    textFit(kSmall, align ? x + maxW - w : x + (maxW - w) / 2, y, t, themeCol(g_itCol[i]), maxW);
+    return;
+  }
+  const char *sep = " · ";
+  int sw = textWidth(kSmall, sep), w = 0;
+  for (u32 i = 0; i < n; i++)
+    w += textWidth(kSmall, g_itText[i]) + (i ? sw : 0);
+  int l = g_clipL, r = g_clipR;
+  g_clipL = x;
+  g_clipR = x + maxW;
+  int x0 = align ? x + maxW - w : x + (maxW - w) / 2, rounds = 1;
+  if (w > maxW) {
+    x0 = x - scrollOff(key, w);
+    rounds = 2;  // and again after a 40 px gap
+  }
+  for (int k = 0; k < rounds; k++) {
+    int px = x0 + k * (w + 40);
+    for (u32 i = 0; i < n && px < x + maxW; i++) {
+      if (i)
+        px += text(kSmall, px, y, sep, kGrey);
+      px += text(kSmall, px, y, g_itText[i], themeCol(g_itCol[i]));
+    }
+  }
+  g_clipL = l;
+  g_clipR = r;
+}
+u32 lineKey(const State &st, const Info &in, int line) {
+  u32 h = strHash(2166136261u + (u32)line, st.song);
+  h = strHash(h, st.artist);
+  return in.placeName ? strHash(h, in.placeName) : h;
+}
+// v1.0: the greeting from the iPhone's name ("홍길동"; "홍길동의 iPhone", "Kim's iPhone": the name part); no name: without
+// v2.7: the phrase is chosen in the menu (nexthud_greet 0..3). 0 safe-driving, 1 safe-driving without the name, 2 welcome, 3 good day
+void greetText(char *d, u32 cap, const char *who, int mode) {
+  alignas(8) static char nm[64];
+  snprintf(nm, sizeof nm, "%s", who);
+  u32 n = 0;
+  while (nm[n])
+    n++;
+  alignas(8) static const char *const kTail[6] = { "의 iPhone", "의 iPad", "'s iPhone", "\xe2\x80\x99s iPhone", " iPhone", "의 아이폰" };
+  for (u32 t = 0; t < 6; t++) {
+    u32 k = 0;
+    while (kTail[t][k])
+      k++;
+    if (n > k && startsWith(nm + n - k, kTail[t])) {
+      n -= k;
+      nm[n] = 0;
+      break;
+    }
+  }
+  while (n && nm[n - 1] == ' ')
+    nm[--n] = 0;
+  // v2.9: eight phrases; mode 0 is random (g_greetPick, set when the greeting starts), 1..8 pick one. The ones with a name take it,
+  // and drop the name politely when the iPhone gave none
+  alignas(8) static const char *const kBody[9] = {
+    "", "오늘도 행복한 하루!", "오늘도 좋은 하루 되세요!", "좋은 에너지를 가득 싣고 출발~", "오늘도 무사히, 멋지게!",
+    "기분은 풀악셀, 운전은 안전하게!", "TODAY IS YOUR DAY!", "GOOD VIBES ONLY!", "오늘도 좋은 하루가 시작됩니다!"
+  };
+  alignas(8) static const u8 kNameP[9] = { 0, 1, 1, 0, 1, 0, 0, 0, 1 };  // which phrases take the name
+  int m = mode == 0 ? (int)g_greetPick : mode;
+  if (m < 1 || m > 8 || !kGreetShort[m])  // v3.2: the three long phrases (2, 4, 8: wider than the line, they scrolled) are gone
+    m = 1;
+  if (kNameP[m] && n)
+    snprintf(d, cap, "%s님, %s", nm, kBody[m]);
+  else
+    snprintf(d, cap, "%s", kBody[m]);
+}
+
+// v1.0 no route (made larger after the first drive: 13 px text and a 104 px car were too small in the HUD): the car large (140 px from
+// the front, rows 2..90; 233 px from the side), and under it one line in 20 px text (rows 92..121): first "<name>님 안전운전하세요."
+// alone for 4 s, then in turn every 4 s the chosen ones of: the date and the time, the song and the artist (while playing), the
+// place, the drive time, the distance.
+const int kCarY = 2, kCarBottom = 90, kInfoY = 92;
+
+// v2.9: a P R N D gear row centred in [x, x+maxW] at row y; the current gear bright cyan, the rest grey. A manual number (D2) after D.
+// Shown on the top or bottom info line when the menu puts the gear there (g_gear is '-' until a gear source gives it)
+Rgb modeGlow();
+inline Rgb accent() { return g_theme == 1 ? kNeonCyan : g_theme == 6 ? modeGlow() : kCyan; }  // v3.3: the theme's bright colour
+// v3.79 (the driver: "the gear: not S, only M"): M in D's place while manual is known. The car's values never tell S or M (the
+// 2026-12-19 tests); M shows itself only by a gear change at a standstill (D stays in 1st when stopped, M changes with + / -): from such
+// a change until P, R or N, or 1st again at a standstill for 3 s
+alignas(8) bool g_manual = false;
+void drawGearRow(int x, int maxW, int y) {
+  alignas(8) static const char *const gD[4] = { "P", "R", "N", "D" }, *const gM[4] = { "P", "R", "N", "M" };
+  const char *const *g = g_manual ? gM : gD;
+  bool digit = g_gear >= '1' && g_gear <= '8';
+  const int gap = 14;
+  int total = 0;
+  for (int i = 0; i < 4; i++)
+    total += textWidth(kSmall, g[i]) + (i ? gap : 0);
+  if (digit)
+    total += textWidth(kSmall, "8") + 2;
+  int px = x + (maxW - total) / 2;
+  for (int i = 0; i < 4; i++) {
+    bool on = (g_gear == g[i][0]) || (digit && i == 3);
+    px += text(kSmall, px, y, g[i], on ? accent() : kGrey);
+    if (digit && i == 3) {
+      alignas(8) char d[2] = { g_gear, 0 };
+      px += 2 + text(kSmall, px, y, d, accent());
+    }
+    px += gap;
+  }
+}
+// v3.3: the gear as a column, P R N D top to bottom from row y at x (the current one bright, D with its number: D3), dy rows apart
+void drawGearCol(int x, int y, int dy) {
+  alignas(8) static const char *const gD[4] = { "P", "R", "N", "D" }, *const gM[4] = { "P", "R", "N", "M" };
+  const char *const *g = g_manual ? gM : gD;
+  bool digit = g_gear >= '1' && g_gear <= '8';
+  // v3.22: a black plate behind it first: on the HUD black is no light, so whatever was drawn there (the road, the picture) goes and
+  // the letters stand clear (the driver: the column was lost in the picture)
+  alignas(8) const Rgb black = { 0, 0, 0 };
+  for (int yy = y + 2; yy < y + 3 * dy + 26; yy++)
+    for (int xx = x - 4; xx < x + 20; xx++)
+      blend(xx, yy, black, 16);
+  for (int i = 0; i < 4; i++) {
+    bool on = (g_gear == g[i][0]) || (digit && i == 3);
+    text(kSmall, x, y + i * dy, g[i], on ? accent() : kGrey);  // v3.5: D alone in the column (no gear number)
+  }
+}
+
+// v1.2, "the song on its own line": the song alone on a line under the date (rows 121..148, clear of the car's red speed line), the
+// car as large as without it; the date and the rest in turn under the car; not during the greeting.
+void boxLine(int x0, int y0, int x1, int y1, Rgb c, u32 a = 16);  // v3.7: below, with the themes' route screens
+void boxFill(int x0, int y0, int x1, int y1, Rgb c, u32 a);
+// v3.37 (the driver: "the cards look like borders left undeleted"): a card is a panel: a faint blue glass face, a bright top edge
+// fading out to its ends, a cyan bar down its left and a soft rim
+void blend256(int x, int y, Rgb c, u32 a);
+// v3.38 (the driver: "more like cards"): a solid card: a brighter glass face (twice v3.37's), rounded corners, a pale rim with a white
+// top edge, and a coloured tab down its left (tab > 0: its width, a glyph in it when given)
+void cardPanel(int x0, int y0, int x1, int y1, Rgb ac, int tab = 0, const char *glyph = nullptr) {
+  alignas(8) const Rgb face = { 80, 130, 200 }, rim = { 170, 195, 230 }, white = { 255, 255, 255 };
+  for (int y = y0; y <= y1; y++) {
+    int dy = y - y0 < y1 - y ? y - y0 : y1 - y;
+    int in = dy == 0 ? 4 : dy == 1 ? 2 : dy == 2 ? 1 : dy == 3 ? 1 : 0;  // corners of radius 4
+    u32 a = 120 - (u32)((y - y0) * 40 / 54);  // 120 .. ~80 of 256
+    for (int x = x0 + in; x <= x1 - in; x++) {
+      bool inTab = tab > 0 && x < x0 + tab;
+      blend256(x, y, inTab ? ac : face, inTab ? a + 40 : a);
+    }
+  }
+  boxLine(x0, y0, x1, y1, rim, 11);
+  for (int x = x0 + 4; x <= x1 - 4; x++)  // the top edge, white
+    blend256(x, y0 + 1, white, 110);
+  if (tab > 0) {
+    for (int y = y0 + 3; y <= y1 - 3; y++)  // the tab's edge
+      blend256(x0 + tab, y, white, 90);
+    if (glyph)
+      textCentre(kSmall, x0 + tab / 2 + 1, y0 + (y1 - y0) / 2 - 15, glyph, white, tab);
+  }
+}
+void idleCards(const State &st, const Info &in, u32 now, int carL) {
+  alignas(8) const Rgb green = { 255, 150, 24 };  // v3.62: amber (the name kept)
+  if (in.gearLine && g_gear != '-' && carL > 60) {  // the gear, a small card left of the car: D small, its number large
+    cardPanel(10, 22, 60, 70, kCyan);  // v3.37 (v3.38: the solid card)
+    bool dn = g_gear >= '1' && g_gear <= '8';
+    alignas(8) char big[2] = { dn ? g_gear : 0, 0 }, sm[2] = { dn ? 'D' : g_gear, 0 };
+    if (dn) {
+      text(kSmall, 12, 36, sm, kCyan);
+      text(kBig, 26, 20, big, kCyan);
+    } else
+      textCentre(kSmall, 32, 36, sm, kCyan, 50);
+  }
+  // two cards across under the car, one a line: the top line's items, the bottom line's (v3.8; the greeting in the first)
+  alignas(8) const Rgb amberT = { 255, 170, 40 };
+  cardPanel(10, 93, 266, 118, in.greet ? kWhite : kCyan, in.greet ? 0 : 18);  // v3.23: inside the HUD's sight (x 10 .. 266, to row 146); v3.37: panels; v3.38: tabs
+  cardPanel(10, 121, 266, 146, amberT, 18, "♪");
+  if (g_turnNow && g_blinkLit) {  // the turn signal: a bar inside the cards on its side (v3.62: amber)
+    for (int y = 94; y <= 145; y++)
+      for (int k = 0; k < 3; k++) {
+        if (g_turnNow == 1 || g_turnNow == 3)
+          blend(12 + k, y, green, 16);
+        if (g_turnNow == 2 || g_turnNow == 3)
+          blend(W - 14 - k, y, green, 16);
+      }
+  }
+  if (in.greet) {
+    textCentre(kSmall, W / 2, 95, in.greet, kWhite, 250);
+    return;
+  }
+  u32 n = lineItems(st, in, 1, nullptr, nullptr);
+  drawItems(n, in.mode[0], 32, 230, 95, 0, lineKey(st, in, 1), now);  // v3.38: right of the tab
+  n = lineItems(st, in, 2, nullptr, nullptr);
+  drawItems(n, in.mode[1], 32, 230, 123, 0, lineKey(st, in, 2), now);
+}
+// v3.9: the colourful theme's plain screen, full of information: the time (cyan), the gear (magenta), the speed (orange) big on top;
+// the date (white) and the place (lime); the song (yellow) and its artist (pink); under them the front bumper close up, its lines
+// shading from cyan to pink across, its lamps lit as the car's (the headlights, the turn signal)
+void pictureGrad(const Pic &pc, int x0, int y0, Rgb a, Rgb b) {
+  u32 step = hud::udiv(256u << 8, pc.w ? pc.w : 1);  // the share across, x256 per column x256
+  for (u32 y = 0; y < pc.h; y++) {
+    u32 t = 0;
+    for (u32 x = 0; x < pc.w; x++, t += step) {
+      u32 i = picIdx(pc, x, y);
+      if (!i)
+        continue;
+      const u8 *c = pc.pal + i * 4;  // b, g, r
+      if (isLamp(c)) {  // a lamp: its own colour (v3.37: lampCol)
+        Rgb lamp = lampCol(c);
+        blend(x0 + (int)x, y0 + (int)y, lamp, 16);
+        continue;
+      }
+      u32 k = t >> 8, v = c[0] > c[1] ? (c[0] > c[2] ? c[0] : c[2]) : (c[1] > c[2] ? c[1] : c[2]);
+      Rgb m = { (u8)((a.r * (256 - k) + b.r * k) >> 8), (u8)((a.g * (256 - k) + b.g * k) >> 8), (u8)((a.b * (256 - k) + b.b * k) >> 8) };
+      Rgb o = { (u8)(m.r * v >> 8), (u8)(m.g * v >> 8), (u8)(m.b * v >> 8) };
+      blend(x0 + (int)x, y0 + (int)y, o, 16);
+    }
+  }
+}
+// v3.11: the drive theme (6): the front bumper close up instead of the car, its lines and the glow round it shaded by the drive mode
+// (the CDS driving.mode: 2 Comfort, 3 basic, 4 Sport, 5 Sport+, 6 Race, 7 Eco Pro, 8 Eco Pro+, 9 Comfort+), only slightly: cool white
+// (comfort), red (sport), teal (eco). During a route: the road as the carpet theme's, and from 300 m upright chevrons at the turn.
+alignas(8) int g_driveMode = -1;  // nexthudcds.h carRead: the CDS driving.mode, -1 not known
+struct ModeLook {
+  Rgb a, b, glow;
+  const char *name;
+};
+// v3.34: the drive mode's kind from the car's number: 1 sport (2, 3), 2 eco pro (9), 0 comfort and the rest
+inline int modeKind(int m) { return m == 2 || m == 3 ? 1 : m == 9 ? 2 : 0; }
+ModeLook modeLook() {
+  int m = g_driveMode;
+  alignas(8) const Rgb cA = { 205, 230, 255 }, cB = { 150, 200, 255 }, cG = { 110, 170, 255 };
+  alignas(8) const Rgb sA = { 255, 185, 160 }, sB = { 255, 95, 80 }, sG = { 255, 60, 40 };
+  alignas(8) const Rgb eA = { 165, 235, 255 }, eB = { 100, 235, 195 }, eG = { 40, 205, 200 };
+  // v3.34 (the driver, 2026-12-18: comfort showed SPORT, sport COMFORT, eco COMFORT+); v3.36 by the log of that drive (comfort
+  // 4 at the start, then 3, 4, 9, 4 as the driver went through them): 4 comfort, 3 sport, 9 eco pro; 2 sport plus, 5 comfort plus,
+  // 6 adaptive by their places
+  int k = modeKind(m);
+  if (k == 1)
+    return { sA, sB, sG, m == 2 ? "SPORT+" : "SPORT" };
+  if (k == 2)
+    return { eA, eB, eG, "ECO PRO" };
+  return { cA, cB, cG, m == 4 ? "COMFORT" : m == 5 ? "COMFORT+" : m == 6 ? "ADAPTIVE" : "" };
+}
+void blend256(int x, int y, Rgb c, u32 a);  // below, with the layer
+// v3.13: a soft light on the floor under the car / the bumper (row cy, half width hw px, strength 0..256 at its middle)
+void floorGlow(int cy, int hw, Rgb c, int strength) {
+  int hw2 = hw * hw;
+  u32 inv = hud::udiv(1u << 20, (u32)hw2);  // 2^20 / hw2: no division by a variable in the loop
+  for (int y = cy - 10; y <= cy + 3; y++) {
+    int dy = y - cy, fy = 16 - (dy < 0 ? -dy * 16 / 10 : dy * 16 / 3);
+    if (fy <= 0)
+      continue;
+    for (int x = W / 2 - hw; x < W / 2 + hw; x++) {
+      int dx = x - W / 2, f = hw2 - dx * dx;
+      if (f > 0)
+        blend256(x, y, c, (u32)(((hud::u64)f * inv >> 12) * (u32)strength >> 8) * (u32)fy >> 4);  // f / hw2 * 256
+    }
+  }
+}
+alignas(8) bool g_gearColOn = false;  // v3.22: the gear column is on (the intro's bumper narrows to its final size)
+void idleBumper(bool narrow) {
+  // v3.22 narrow: the gear column at the left (the full-width bumper ran under it): the bumper 214 px wide, right of the column
+  ModeLook ml = modeLook();
+  const Pic &pc0 = narrow ? *kBumpPicN[0][0] : kBumpOff;
+  const int cx = narrow ? W - 6 - (int)pc0.w / 2 : W / 2;
+  const int by = kCarBottom - (int)pc0.h - 1;  // standing on row 90 as the front car
+  // the glow round it: a soft floor light under it and a faint halo behind it, in the mode's colour
+  for (int y = by + 40; y <= kCarBottom + 2; y++) {
+    int dy = y - (kCarBottom - 4), fy = 16 - (dy < 0 ? -dy : dy) * 16 / 10;
+    if (fy <= 0)
+      continue;
+    for (int x = 4; x < W - 4; x++) {
+      int dx = x - cx;
+      int f = 18225 - dx * dx;  // 135 px
+      if (f <= 0)
+        continue;
+      blend256(x, y, ml.glow, (u32)(f * 90 / 18225 * fy >> 4));
+    }
+  }
+  for (int y = by - 6; y < by + (int)pc0.h; y++)
+    for (int x = cx - 130; x < cx + 130; x++) {
+      int dx = x - cx, dy = (y - (by + 30)) * 2;
+      int f = 16900 - dx * dx - dy * dy;  // 130 px
+      if (f > 0)
+        blend256(x, y, ml.glow, (u32)(f * 26 / 16900));
+    }
+  int sig = g_turnNow && g_blinkLit ? g_turnNow : 0;
+  const Pic *const(*set)[4] = narrow ? kBumpPicN : kBumpPic;
+  pictureGrad(*set[g_lights ? 1 : 0][sig < 0 || sig > 3 ? 0 : sig], cx - (int)pc0.w / 2, by, ml.a, ml.b);
+  if (ml.name[0])
+    textCentre(kSmall, cx, -3, ml.name, ml.b, 120);
+  g_carSignal = true;
+}
+void drawRear(int sig, u32 a16 = 16);  // v3.5: below, with the greeting's pictures
+// v3.25 (the driver: "the car further forward, as the sport mode, and backing away as it changes for the turn signal and reverse"):
+// the close-up theme (7). The front car comes forward, 1.3 x larger (kClosePic, 182 px, drawn from the driver's drawings at that
+// size), its top at row -2, its lower front fading out over rows 68 .. 91 so both info lines keep their place. For the turn signal
+// (and the turn to its rear) it backs away to the plain car's size and place (0.4 s) and shows the signal there; after, it comes
+// forward again. Reverse: it backs away first (playCloseBack), then turns up to the top view as before. g_closeK 0 back .. 256 close.
+// v3.26 (the driver chose it from the drafts): 1.7 x (238 px), its top at row -24, and the info lines 10 px higher (rows 82 and
+// 111) while it is close: car and lines rise together as it comes forward and sink back as it backs away (g_closeUp)
+alignas(8) int g_closeK = 0;
+alignas(8) u32 g_closeT = 0;
+alignas(8) int g_closeUp = 0;  // px the info lines rise now: 0 .. 10
+alignas(8) u32 g_smoothUntil = 0;  // v3.26: 40 ms frames while the close-up car moves (80 ms looked steppy: 20 px a frame)
+extern u32 g_fastUntil;
+const Pic *frontPic140(int sig) {
+  if (sig == 1)
+    return g_lights ? &kCarSigLOn140 : &kCarSigL140;
+  if (sig == 2)
+    return g_lights ? &kCarSigROn140 : &kCarSigR140;
+  if (sig == 3)
+    return g_lights ? &kCarHazOn140 : &kCarHaz140;
+  return g_lights ? &kCarOn140 : &kCarOff140;
+}
+void pictureScaled(const Pic &pc, int cx, int bottom, int dw, int tintMode, Rgb tint, bool mirror);
+// v3.34 (the driver: "the close-up belongs to the car picture, not the theme"; "the rear close-up enlarged as the front"; "in that
+// state the colour changes with the drive mode"): g_closeOn from the car picture (정면 + 클로즈업, 뒷모습 + 클로즈업), any theme but
+// AR (its bumper). The rear one grows from the rear drawing to kCloseRearPic (1.7 x, 151 rows) as the front does and keeps its
+// lamps (tail, brake, the turn signal) close: it backs away only for reverse. The car in the drive mode's colour (comfort pale
+// blue, sport red, eco teal; its lamps keep theirs), easing into a new mode's in about half a second, its light on the floor too.
+alignas(8) bool g_closeOn = false;
+alignas(8) bool g_closeRear = false;  // the rear close-up (the car picture 뒷모습 + 클로즈업)
+alignas(8) Rgb g_closeTint = { 205, 230, 255 };
+alignas(8) Rgb g_swOld = { 238, 242, 248 };  // v3.38: the colour sweep: the old colour outside its edge, on while g_swOn
+alignas(8) u32 g_swT = 0;
+alignas(8) int g_swX = 0;  // v3.44: the new colour's reach from the middle (px), both ways
+alignas(8) bool g_swOn = false;
+// v3.44 (the driver: "the colour change on a drive mode change more premium"): the new colour opens out from the car's middle to both
+// sides (1.4 s, eased in and out), its edge a soft 48 px blend with a fine glint of light along it, while the car's halo swells and
+// settles; the old colour stays outside the edge. sx: the pixel's column, R: the reach, v: the line's brightness
+inline Rgb sweepMix(int sx, Rgb nw, Rgb old, int R, u32 v) {
+  int d = sx - W / 2;
+  d = d < 0 ? -d : d;
+  int f = R - d;
+  Rgb t = nw;
+  if (f <= -24)
+    t = old;
+  else if (f < 24) {
+    u32 k = (u32)(f + 24) * 16 / 3;  // 0 .. 256 over the 48 px
+    t = { (u8)((old.r * (256 - k) + nw.r * k) >> 8), (u8)((old.g * (256 - k) + nw.g * k) >> 8), (u8)((old.b * (256 - k) + nw.b * k) >> 8) };
+  }
+  Rgb m = metalTint(t, v);
+  int af = f < 0 ? -f : f;
+  if (af < 10) {
+    u32 w = (u32)(10 - af) * 14;  // up to 140 of 256 towards white
+    m = { (u8)(m.r + ((255 - m.r) * w >> 8)), (u8)(m.g + ((255 - m.g) * w >> 8)), (u8)(m.b + ((255 - m.b) * w >> 8)) };
+  }
+  return m;
+}
+void pictureSweep(const Pic &pc, int x0, int y0, Rgb nw, Rgb old, int R) {
+  for (u32 y = 0; y < pc.h; y++)
+    for (u32 x = 0; x < pc.w; x++) {
+      u32 i = picIdx(pc, x, y);
+      if (!i)
+        continue;
+      const u8 *c = pc.pal + i * 4;  // b, g, r
+      if (isLamp(c)) {
+        blend(x0 + (int)x, y0 + (int)y, lampCol(c), 16);
+        continue;
+      }
+      u32 v = c[0] > c[1] ? (c[0] > c[2] ? c[0] : c[2]) : (c[1] > c[2] ? c[1] : c[2]);
+      blend(x0 + (int)x, y0 + (int)y, sweepMix(x0 + (int)x, nw, old, R, v), 16);
+    }
+}
+inline int sweepReach(u32 el) {  // eased 0 .. 1400 ms -> -24 .. the half width + 48
+  u32 t = el * 256 / 1400;
+  t = t > 256 ? 256 : t;
+  u32 e = t * t * (768 - 2 * t) >> 16;
+  return -24 + (int)(e * (u32)(W / 2 + 72) >> 8);
+}
+extern u32 g_smoothUntil;
+ModeLook modeLook();
+Rgb closeTint(u32 now) {  // the drive mode's colour, eased
+  // v3.37 (the driver): comfort white, eco blue, sport red
+  // v3.38 (the driver: "sport and eco in richer colours, the same tones"): sport a deep ruby red, eco a sapphire blue, drawn as metal
+  // (g_metal: the bright lines go towards white, a sheen)
+  alignas(8) static const Rgb kCT[3] = { { 238, 242, 248 }, { 236, 96, 112 }, { 120, 198, 255 } };  // v3.44: sport the neon red (kNeonRed); v3.47: softer; eco sky blue (kSkyBlue, the driver: "sky blue, not blue")
+  Rgb t = kCT[modeKind(g_driveMode)];
+  Rgb &c = g_closeTint;
+  // v3.38 (the driver: "the colour should change elegantly"): a new mode's colour sweeps across the car from the left in 1.2 s, a
+  // soft band of light at its edge (pictureScaled's metal: g_sw*), instead of the whole car fading at once
+  alignas(8) static bool init = false;
+  alignas(8) static bool known = false;
+  if (!init || (!known && g_driveMode >= 0)) {  // v3.80: and at once when the mode first becomes known (no sweep from white)
+    init = true;
+    known = g_driveMode >= 0;
+    c = t;
+  }
+  if (c.r != t.r || c.g != t.g || c.b != t.b) {
+    g_swOld = c, g_swT = now ? now : 1;
+    c = t;
+  }
+  u32 el = g_swT ? now - g_swT : 99999u;
+  g_swOn = el < 1400;
+  if (g_swOn) {
+    g_swX = sweepReach(el);
+    g_fastUntil = g_smoothUntil = now + 200;
+  }
+  g_tint = c;  // v3.38: the turn round, backing away and the rear in the same colour (tinted, g_tintOn in the close-up theme)
+  return c;
+}
+// v3.37 (the driver: "once it has come and stopped, the headlights"): when the front close-up arrives, its headlights flash twice
+// (lit 0 .. 180 and 380 .. 560 ms) with a bloom round each lamp and a streak of light across, then the glow fades out by 1.6 s
+alignas(8) u32 g_closeFlashT = 0;
+alignas(8) bool g_metal = false;  // v3.38: pictureScaled's tint as metal (the close-up car)
+void lampBloom(int cx, int cy, int r, Rgb c, u32 a256) {  // a soft round glow, strongest in the middle, rows above the info lines only
+  int r2 = r * r;
+  u32 inv = hud::udiv(1u << 16, (u32)(r2 ? r2 : 1));
+  int yMax = 91 - g_closeUp;
+  for (int y = cy - r; y <= cy + r && y < yMax; y++)
+    for (int x = cx - r; x <= cx + r; x++) {
+      int d2 = (x - cx) * (x - cx) + (y - cy) * (y - cy);
+      if (d2 >= r2)
+        continue;
+      u32 f = 256 - (u32)((u32)d2 * inv >> 8);  // 256 in the middle .. 0 at r
+      blend256(x, y, c, a256 * (f * f >> 8) >> 8);
+    }
+}
+void lampStreak(int cx, int cy, int hw, Rgb c, u32 a256) {  // a thin streak across, brightest in the middle
+  u32 inv = hud::udiv(1u << 16, (u32)(hw ? hw : 1));
+  for (int dy = -1; dy <= 1; dy++)
+    for (int x = cx - hw; x <= cx + hw; x++) {
+      int dx = x - cx;
+      u32 f = 256 - (u32)((u32)(dx < 0 ? -dx : dx) * inv >> 8);
+      blend256(x, cy + dy, c, (a256 * f >> 8) >> (dy ? 1 : 0));
+    }
+}
+// v3.55 (the driver: "the headlights' effect, classier"): a flash with a shape in time and in space. In time: each pulse comes on in
+// 60 ms (eased), holds 120 ms and dies away over 300 ms (squared), two pulses 500 ms apart, then a faint afterglow to 1.6 s (was: on /
+// off in steps). In space: each lamp an LED's light, wider than tall as the G30's lamps: a cool blue haze, a white-blue glow, a white
+// core, and one fine anamorphic streak across both lamps (thinning to its ends), all by the flash's strength
+u32 flashPulse(int t) {
+  if (t < 0 || t >= 480)
+    return 0;
+  if (t < 60) {
+    u32 r = (u32)(60 - t) * 256 / 60;
+    return 256 - (r * r >> 8);
+  }
+  if (t < 180)
+    return 256;
+  u32 r = (u32)(480 - t) * 256 / 300;
+  return r * r >> 8;
+}
+u32 flashEnv(u32 ft) {
+  if (ft >= 1600)
+    return 0;
+  u32 a = flashPulse((int)ft - 100), b = flashPulse((int)ft - 600);
+  u32 p = a > b ? a : b;
+  u32 g = ft < 100 ? 0 : (1600 - ft) * 256 / 1500;
+  g = (g * g >> 8) * 60 >> 8;  // the afterglow, up to 60
+  return p > g ? p : g;
+}
+void lampEllipse(int cx, int cy, int rx, int ry, Rgb c, u32 a256, int yMax, bool soft = false) {
+  if (rx < 1 || ry < 1 || !a256)
+    return;
+  u32 ix = hud::udiv(1u << 16, (u32)(rx * rx)), iy = hud::udiv(1u << 16, (u32)(ry * ry));
+  for (int y = cy - ry; y <= cy + ry && y < yMax; y++)
+    for (int x = cx - rx; x <= cx + rx; x++) {
+      u32 d = ((u32)((x - cx) * (x - cx)) * ix + (u32)((y - cy) * (y - cy)) * iy) >> 8;  // 0 .. 256 at the rim
+      if (d >= 256)
+        continue;
+      u32 f = 256 - d;
+      blend256(x, y, c, a256 * (soft ? f : f * f >> 8) >> 8);  // soft: falling off straight (a wide haze)
+    }
+}
+// v3.55: the lamps' own LED lines lit: inside each lamp's ellipse the drawing's lines turn white-blue and brighter by e (the unlit
+// picture is drawn: its lamp contours, not the lit picture's filled blobs and drawn rays)
+void lampLines(int cx, int lx, int ly, int rx, int ry, u32 e, int yMax, bool one = false, int red = 0) {  // one: only the lamp at cx (v3.56); red 1 red, 2 green (v3.61)
+  if (!e || rx < 1 || ry < 1)
+    return;
+  u32 ix = hud::udiv(1u << 16, (u32)(rx * rx)), iy = hud::udiv(1u << 16, (u32)(ry * ry));
+  for (int sd = -1; sd <= 1; sd += one ? 4 : 2) {
+    int x0 = cx + sd * lx;
+    for (int y = ly - ry; y <= ly + ry && y < yMax; y++) {
+      if (y < 0)
+        continue;
+      for (int x = x0 - rx; x <= x0 + rx; x++) {
+        if (x < 7 || x > 269)
+          continue;
+        u32 d = ((u32)((x - x0) * (x - x0)) * ix + (u32)((y - ly) * (y - ly)) * iy) >> 8;
+        if (d >= 256)
+          continue;
+        u8 *p = g_hud + (y * W + x) * 4;
+        u32 l = p[0] > p[1] ? p[0] : p[1];
+        l = l > p[2] ? l : p[2];
+        if (l < 40)
+          continue;
+        u32 v = l * 3 >> 1;
+        v = v > 255 ? 255 : v;
+        u32 k = e * (256 - (d >> 1)) >> 8;  // a little less towards the ellipse's rim
+        u32 cb = red == 1 ? v * 60 >> 8 : red == 2 ? v * 110 >> 8 : v, cg = red == 1 ? v * 50 >> 8 : red == 2 ? v : v * 232 >> 8,
+            cr = red == 1 ? v : red == 2 ? v * 70 >> 8 : v * 205 >> 8;  // v3.60: red at a warning; v3.61: green under its limit
+        p[0] = (u8)((p[0] * (256 - k) + cb * k) >> 8);                // b
+        p[1] = (u8)((p[1] * (256 - k) + cg * k) >> 8);                // g
+        p[2] = (u8)((p[2] * (256 - k) + cr * k) >> 8);                // r
+      }
+    }
+  }
+}
+// both lamps at (cx -+ lx, ly), sized by s (x256: 256 the close-up's size), strength e (0 .. 256)
+// v3.81: a light mask (the G30's own pictures, nexthudart.h FxMask) drawn as light, dw x dh px round (cx, cy), strength a256
+void blend256(int x, int y, Rgb c, u32 a);  // below, with the layer
+void fxDraw(const FxMask &m, int cx, int cy, int dw, int dh, Rgb c, u32 a256, int yMax = H) {
+  if (dw < 2 || dh < 2 || !a256)
+    return;
+  u32 sx = hud::udiv(m.w << 16, (u32)dw), sy = hud::udiv(m.h << 16, (u32)dh);
+  int x0 = cx - dw / 2, y0 = cy - dh / 2;
+  for (int dy = 0; dy < dh; dy++) {
+    int y = y0 + dy;
+    if (y < 0 || y >= H || y > yMax)
+      continue;
+    const unsigned char *row = m.px + ((u32)dy * sy >> 16) * m.w;
+    for (int dx = 0; dx < dw; dx++) {
+      int x = x0 + dx;
+      if (x < 0 || x >= W)
+        continue;
+      u32 v = row[(u32)dx * sx >> 16];
+      if (v)
+        blend256(x, y, c, v * a256 >> 8);
+    }
+  }
+}
+void headFlash(int cx, int lx, int ly, int s, u32 e, int yMax) {
+  if (!e)
+    return;
+  alignas(8) const Rgb haze = { 90, 150, 255 }, led = { 205, 232, 255 }, white = { 255, 255, 255 };
+  lampLines(cx, lx, ly, 26 * s >> 8, 11 * s >> 8, e, yMax);
+  for (int sd = -1; sd <= 1; sd += 2) {
+    int x = cx + sd * lx;
+    lampEllipse(x, ly, 40 * s >> 8, 15 * s >> 8, haze, e * 120 >> 8, yMax, true);
+    lampEllipse(x, ly, 18 * s >> 8, 7 * s >> 8, led, e * 120 >> 8, yMax, true);
+    lampEllipse(x + sd * (8 * s >> 8), ly, (5 * s >> 8) + 1, (2 * s >> 8) + 1, white, e * 230 >> 8, yMax);  // the hot spot, outboard
+  }
+  // v3.61 (the driver: "a white line at the start"): no streak across the lamps (it read as a line over the picture)
+  // v3.81 (the driver chose B and C): the G30's own lens flare on each lamp, and its welcome light carpet on the floor under the car,
+  // both with the flash
+  alignas(8) const Rgb flare = { 200, 225, 255 }, carpet = { 175, 220, 255 };
+  int fw = s * 100 >> 8;
+  for (int sd = -1; sd <= 1; sd += 2)
+    fxDraw(kFxFlare, cx + sd * lx, ly, fw, fw, flare, e * 210 >> 8);
+  int cyc = ly + (s * 73 >> 8) - 2;
+  cyc = cyc > 84 ? 84 : cyc;  // above the line of text under the car (row 92), also in the close-up
+  int cw = s * 392 >> 8;
+  cw = cw > 250 ? 250 : cw;
+  fxDraw(kFxCarpet, cx, cyc, cw, (s * 27 >> 8) + 2, carpet, e * 190 >> 8);
+}
+// v3.56: the headlights on: the LED lines lit and a faint haze, by g_headE (no streak, no hot spot: those are the flash's)
+// dimL / dimR (of 256): v3.56 a side's LED dimmed while its turn signal is lit (as the car's own daytime lights do), so the signal reads
+void headSteady(int cx, int lx, int ly, int s, u32 e, int yMax, u32 dimL = 256, u32 dimR = 256) {
+  int red = g_lampWarn ? (g_lampGreen ? 2 : 1) : 0;  // v3.60: at a speed camera's warning the headlights red (v3.61: green under the limit), blinking, lit even by day
+  if (red)
+    e = g_lampRed;
+  if (!e)
+    return;
+  alignas(8) const Rgb haze0 = { 90, 150, 255 }, led0 = { 205, 232, 255 }, hazeR = { 255, 40, 40 }, ledR = { 255, 80, 80 }, hazeG = { 40, 230, 110 },
+                       ledG = { 110, 255, 160 };
+  const Rgb &haze = red == 1 ? hazeR : red == 2 ? hazeG : haze0, &led = red == 1 ? ledR : red == 2 ? ledG : led0;
+  for (int sd = -1; sd <= 1; sd += 2) {
+    u32 es = e * (sd < 0 ? dimL : dimR) >> 8;
+    lampLines(cx + sd * lx, 0, ly, 26 * s >> 8, 11 * s >> 8, es * 220 >> 8, yMax, true, red);
+    lampEllipse(cx + sd * lx, ly, 34 * s >> 8, 13 * s >> 8, haze, es * 55 >> 8, yMax, true);
+    lampEllipse(cx + sd * lx, ly, 14 * s >> 8, 5 * s >> 8, led, es * 60 >> 8, yMax, true);
+  }
+}
+// v3.56: the front car (unlit picture already drawn at x0, y0, w x h) with its lamps: the headlights and the turn signal (sig picture
+// of the same size: its turn lamps over, swept out from the middle)
+// v3.62 (the driver: "the rear, clean"): a lamp drawn as a clean shape: its pixels into the layer, then a bright rim (the shape's edge),
+// a faint glass inside and a soft glow outside, in its colour at strength e (below, with the layer)
+void lampLayer(const Pic &pc, int x0, int y0, u32 kinds, int scx, int sr, const Pic *mask);
+void layerLamp(Rgb c, u32 e, u32 minPx = 24);
+void layerBegin();
+alignas(8) const Rgb kLampAmber = { 255, 150, 24 }, kLampRed = { 255, 34, 40 };
+void frontLamps(const Pic *sigPic, int x0, int y0, int w, int h, int yMax) {
+  int cx = x0 + (w >> 1);
+  int sg = sigPic == &kCarSigL140 ? 1 : sigPic == &kCarSigR140 ? 2 : sigPic == &kCarHaz140 ? 3 : 0;
+  u32 dim = g_lampWarn ? 256 - (g_blinkE >= 256 ? 256u : g_blinkE) : 256 - (g_blinkE * 200 >> 8);  // v3.68: a warning's red off there
+  headSteady(cx, w * 86 >> 8, y0 + h - (h * 124 >> 8), w * 256 / 238, g_headE, yMax, sg & 1 ? dim : 256u, sg & 2 ? dim : 256u);
+  if (sigPic && g_blinkE) {  // v3.62: amber, a clean shape
+    lampLayer(*sigPic, x0, y0, 2u, cx, (int)((w >> 1) * g_blinkSweep >> 8) + 2, &kCarOff140);
+    layerLamp(kLampAmber, g_blinkE);
+  }
+}
+const Pic *sigPic140(int sig) {
+  return sig == 1 ? &kCarSigL140 : sig == 2 ? &kCarSigR140 : sig == 3 ? &kCarHaz140 : 0;
+}
+// v3.56: the rear car: the tail lights with the headlights (as before), the brake eased over them with a halo, the turn signal swept
+void rearLamps(int sig, int x0, int y0) {
+  int w = (int)kRearPic[0][0]->w;
+  // v3.64 (the driver: "the brake lights came on while driving"): the warning's red no longer on the tail lights (it blinked them
+  // red during a speed warning, as the brake): the headlights alone show the warning
+  u32 be = g_brakeE;
+  // v3.62 (the driver: "the rear, clean"): over the unlit rear car (drawRear) the lamps as clean shapes: the tail lights at 55 % with
+  // the headlights, the brake (and the warning) up to full; the turn signal amber, swept out
+  u32 tail = g_headE * 140 >> 8;
+  u32 red = be > tail ? be : tail;
+  if (red) {
+    lampLayer(be ? *kRearPic[2][0] : *kRearPic[1][0], x0, y0, 4u, 0, -1, 0);
+    layerLamp(kLampRed, red);
+  }
+  if (sig >= 1 && sig <= 3 && g_blinkE) {
+    lampLayer(*kRearPic[0][sig], x0, y0, 2u, x0 + (w >> 1), (int)((w >> 1) * g_blinkSweep >> 8) + 2, 0);
+    layerLamp(kLampAmber, g_blinkE);
+  }
+}
+void drawClose(int k, u32 now) {
+  int sig = g_turnNow && g_blinkLit ? g_turnNow : 0;
+  sig = sig < 0 || sig > 3 ? 0 : sig;
+  // v3.42 (the driver: "the lights flash after the zoom has ended, in the close-up"): arrived, the headlights flash twice (no hazards;
+  // the entrance's own flash is left out in this theme, so it comes only now)
+  u32 ft0 = g_closeFlashT && !g_closeRear && k >= 256 ? now - g_closeFlashT : 99999u;
+  int e = k * k * (768 - 2 * k) >> 16;  // eased, 0 .. 256
+  g_closeUp = 10 * e >> 8;
+  Rgb tint = closeTint(now);
+  ModeLook ml = modeLook();
+  if (256 - e > 0)
+    floorGlow(kCarBottom - 1, 90, tint, 90 * (256 - e) >> 8);
+  (void)ml;
+  u32 ft = ft0;
+  u32 fe = flashEnv(ft);  // v3.55
+  (void)fe;
+  int lamps = 0;  // v3.56: the brake and the turn signal over it (rearLamps, frontLamps); v3.62: the rear unlit too
+  const Pic &still = g_closeRear ? *kRearPic[lamps][0] : kCarOff140;
+  if (e <= 0) {
+    int sx = (W - (int)still.w) / 2;
+    pictureTint(still, sx, kCarY, tint);
+    if (g_closeRear)
+      rearLamps(sig, sx, kCarY);
+    else
+      frontLamps(sigPic140(sig), sx, kCarY, (int)still.w, (int)still.h, 91);
+    return;
+  }
+  const Pic &pc = g_closeRear ? *kCloseRearPic[lamps][0] : *kClosePic[0][0];  // v3.55 / v3.56: the lamps over it
+  int w0 = (int)still.w, dw = w0 + (((int)pc.w - w0) * e >> 8), bottom = 91 + (36 * e >> 8);  // the still at row 2 .. 1.7 x at row -24
+  g_metal = true;
+  pictureScaled(pc, W / 2, bottom, dw, 1, tint, false);
+  g_metal = false;
+  {  // v3.56: the lamps over the close-up (scaled: the lamp pixels alone, at their strength)
+    g_lampMask = g_closeRear ? 0 : kClosePic[0][0];
+    u32 tail = g_headE * 140 >> 8, be = g_brakeE, red = be > tail ? be : tail;  // v3.64: no warning red on the tail lights
+    if (g_closeRear && red) {  // v3.62: the lamps as clean shapes (layer: rim, glass, glow)
+      layerBegin();
+      g_lampOnly = 4u, g_lampA = 256;
+      pictureScaled(be ? *kCloseRearPic[2][0] : *kCloseRearPic[1][0], W / 2, bottom, dw, 0, tint, false);
+      layerLamp(kLampRed, red, 80);  // the close-up's rays bigger
+    }
+    if (sig && g_blinkE) {
+      layerBegin();
+      g_lampOnly = 2u, g_lampA = 256;
+      pictureScaled(g_closeRear ? *kCloseRearPic[0][sig] : *kClosePic[0][sig], W / 2, bottom, dw, 0, tint, false);
+      layerLamp(kLampAmber, g_blinkE, g_closeRear ? 80u : 10u);  // v3.66: the front's rays are gone by its mask: its mirror's small lamp kept
+    }
+    g_lampOnly = 0, g_lampMask = 0;
+    if (!g_closeRear) {
+      int dh0 = (int)hud::udiv(pc.h * (u32)dw, pc.w);
+      u32 dim = 256 - (g_blinkE * 200 >> 8);
+      headSteady(W / 2, dw * 88 >> 8, bottom - (dh0 * 124 >> 8), (int)hud::udiv((u32)dw * 256, 238), g_headE, 91 - g_closeUp, sig & 1 ? dim : 256u,
+                 sig & 2 ? dim : 256u);
+    }
+  }
+  int x0 = W / 2 - dw / 2 - 1, x1 = W / 2 + dw / 2 + 1;
+  x0 = x0 < 0 ? 0 : x0, x1 = x1 > W ? W : x1;
+  int L = 92 - g_closeUp;  // the top line's row
+  for (int y = L - 24; y <= bottom && y < H; y++) {  // the near part fades out, above the info lines
+    int keep = y >= L ? 0 : (L - y) * 256 / 24;  // under the top line's row: nothing of the car, ever (v3.26: it showed through the text)
+    int fs = e * 4 > 256 ? 256 : e * 4;  // the fade comes in over the first quarter of the way
+    keep = y >= L ? 0 : 256 - ((256 - keep) * fs >> 8);
+    for (int x = x0; x < x1; x++) {
+      u8 *q = g_hud + (y * W + x) * 4;
+      q[0] = (u8)(q[0] * keep >> 8), q[1] = (u8)(q[1] * keep >> 8), q[2] = (u8)(q[2] * keep >> 8);
+    }
+  }
+  if (ft < 1600) {  // the headlights' flash: the lamps at 0.345 of the width out from the middle, 0.483 of the height up (kCloseOn)
+    int dh = (int)hud::udiv(pc.h * (u32)dw, pc.w);
+    int ly = bottom - (dh * 124 >> 8), lx = dw * 88 >> 8;
+    headFlash(W / 2, lx, ly, 256, fe, 91 - g_closeUp);  // v3.55
+    g_fastUntil = g_smoothUntil = now + 200;
+  }
+}
+void closeCar(u32 now) {
+  int target = 256;  // v3.36: close for the signal too (the pictures show it), front or rear (turned round for the signal)
+  u32 dt = g_closeT ? now - g_closeT : 0;
+  g_closeT = now;
+  dt = dt > 200 ? 200 : dt;
+  int st = (int)(dt * 256 / 1000);  // v3.26: 0.5 s the whole way; v3.37 (the driver: "slower"): 1 s
+  bool coming = g_closeK < target;
+  if (g_closeK < target)
+    g_closeK = g_closeK + st > target ? target : g_closeK + st;
+  else if (g_closeK > target)
+    g_closeK = g_closeK - st < target ? target : g_closeK - st;
+  if (g_closeK != target)
+    g_fastUntil = g_smoothUntil = now + 200;  // 40 ms frames while it moves
+  else if (coming && !g_closeRear)
+    g_closeFlashT = now ? now : 1;  // v3.37: arrived: the headlights flash
+  drawClose(g_closeK, now);
+}
+void sportPanel(u32 now);               // v3.21: below
+// v3.37 (the driver: "the neon theme: a halo round the car"): the car's lines blurred (11 x 11 box, made once for its place) as a glow
+// under them, pink fading to cyan across and breathing slowly (3 s)
+alignas(8) static u8 g_haloMap[W * H], g_haloTmp[W * H];
+alignas(8) static const Pic *g_haloPic = nullptr;
+alignas(8) static int g_haloX = -9999, g_haloY = -9999;
+void neonHaloC(const Pic &pc, int x0, int y0, u32 now, Rgb ca, Rgb cb, u32 k256);
+void neonHalo(const Pic &pc, int x0, int y0, u32 now) { neonHaloC(pc, x0, y0, now, kNeonPink, kNeonCyan, 256); }
+// v3.44: the halo in any two colours (left to right) at k256 of its strength
+void neonHaloC(const Pic &pc, int x0, int y0, u32 now, Rgb ca, Rgb cb, u32 k256) {
+  if (g_haloPic != &pc || g_haloX != x0 || g_haloY != y0) {
+    g_haloPic = &pc, g_haloX = x0, g_haloY = y0;
+    memset(g_haloTmp, 0, sizeof g_haloTmp);
+    for (int y = 0; y < H; y++) {  // across: how many of the 11 around are the car's
+      int run = 0;
+      for (int x = -5; x < W + 5; x++) {
+        int xa = x + 5, xb = x - 6;  // in, out
+        int pa = xa - x0, pb = xb - x0, py = y - y0;
+        bool ia = py >= 0 && py < (int)pc.h && pa >= 0 && pa < (int)pc.w && picIdx(pc, (u32)pa, (u32)py) > 1;
+        bool ib = py >= 0 && py < (int)pc.h && pb >= 0 && pb < (int)pc.w && picIdx(pc, (u32)pb, (u32)py) > 1;
+        run += (ia ? 1 : 0) - (ib ? 1 : 0);
+        if (x >= 0 && x < W)
+          g_haloTmp[y * W + x] = (u8)run;
+      }
+    }
+    for (int x = 0; x < W; x++) {  // down: the 11 rows' sums (at most 121)
+      int run = 0;
+      for (int y = -5; y < H + 5; y++) {
+        int ya = y + 5, yb = y - 6;
+        run += (ya >= 0 && ya < H ? g_haloTmp[ya * W + x] : 0) - (yb >= 0 && yb < H ? g_haloTmp[yb * W + x] : 0);
+        if (y >= 0 && y < H)
+          g_haloMap[y * W + x] = (u8)(run > 60 ? 255 : run * 17 >> 2);  // a quarter covered: full
+      }
+    }
+  }
+  u32 br = 150 + (u32)((hud::isin((int)(now % 3000u) * 360 / 3000) + 1024) * 60 >> 11);  // 150 .. 210 of 256
+  for (int y = 0; y < H; y++)
+    for (int x = 0; x < W; x++) {
+      u32 m = g_haloMap[y * W + x];
+      if (!m)
+        continue;
+      u32 t = (u32)x * 256 / W;
+      Rgb c = { (u8)((ca.r * (256 - t) + cb.r * t) >> 8), (u8)((ca.g * (256 - t) + cb.g * t) >> 8), (u8)((ca.b * (256 - t) + cb.b * t) >> 8) };
+      u32 v = m * br >> 8 > 200 ? 200 : m * br >> 8;
+      blend256(x, y, c, v * k256 >> 8);
+    }
+  g_fastUntil = now + 200;
+}
+void screenIdle(const State &st, const Info &in, u32 now) {
+  g_closeUp = 0;
+  if (g_theme == 6)  // v3.11: the drive theme: the bumper (whatever the car picture setting), the lines under it as the carpet's
+    idleBumper(in.gearLine == 3);  // v3.22: narrower beside the gear column
+  else if (g_closeOn) {  // v3.36: the close-up theme: the front close, and the rear close while turned round for the signal
+    g_closeRear = g_rotRear;
+    closeCar(now);
+    g_carSignal = true;
+  } else if (in.side) {
+    // v2.3: mirrored, facing left as the greeting's car that drove in from the right. The drive-in is a smooth blocking animation
+    // (playSideEntry) at connect / on a menu change, so here the resting car is enough
+    const Pic &pc = *kSide[in.wheel & 3];
+    pictureA(pc, (W - (int)pc.w) / 2, kCarBottom - 78, true, 16);  // its wheels on row 90
+  } else if (in.rear || g_rotRear) {
+    // v3.5: the rear car (chosen, or the front car turned round for the turn signal): its turn signal on the side it really is, the
+    // tail lights with the headlights, the brake lights with the brake
+    drawRear(g_turnNow && g_blinkLit ? g_turnNow : 0);
+    g_carSignal = true;
+  } else {
+    // v3.2: the turn signal on the car itself (the driver's drawings: left, right, hazard), lit / not every 350 ms; with the headlights
+    // on, the lit car with the amber over it
+    const Pic *pc = &kCarOff140;  // v3.56: unlit; its lamps over it (frontLamps)
+    if (g_theme == 1) {  // v3.13 neon: a pink floor light under it and a cyan one nearer
+      floorGlow(kCarBottom - 1, 96, kNeonPink, 150);
+      floorGlow(kCarBottom - 2, 60, kNeonCyan, 70);
+    } else if (g_theme == 0)
+      floorGlow(kCarBottom - 1, 90, modeKind(g_driveMode) == 1 ? kNeonRedDeep : modeKind(g_driveMode) == 2 ? kSkyBlue : kCyan, 90);  // v3.13 carpet: a soft cyan floor light (v3.44: red in sport)
+    if (g_theme == 1)
+    {
+      neonHalo(kCarOff140, (W - (int)kCarOff140.w) / 2, kCarY, now);  // v3.37: its halo under it
+      pictureTint(*pc, (W - (int)kCarOff140.w) / 2, kCarY, kNeonCyan);  // v3.3 neon: the car in cyan (its lamps keep their colour)
+    } else {
+      // v3.44 (the driver: "the basic theme's car a rich neon red in sport; in the other modes its colour as it is with a slight
+      // neon-like halo"): sport the neon red with a red halo, else white with a faint cool halo
+      bool sport = modeKind(g_driveMode) == 1;
+      int cx0 = (W - (int)kCarOff140.w) / 2;
+      // v3.44: a mode change opens out from the middle as the close-up's, the halo swelling and settling
+      alignas(8) static const Rgb white = { 245, 245, 245 };
+      alignas(8) static Rgb bc = { 245, 245, 245 }, bo = { 245, 245, 245 };
+      alignas(8) static u32 bt = 0;
+      alignas(8) static bool binit = false;
+      bool eco = modeKind(g_driveMode) == 2;
+      Rgb want = sport ? kNeonRed : eco ? kSkyBlue : white;  // v3.47: eco pro sky blue
+      if (!binit)
+        binit = true, bc = want;
+      if (want.r != bc.r || want.g != bc.g || want.b != bc.b)
+        bo = bc, bc = want, bt = now ? now : 1;
+      u32 el = bt ? now - bt : 99999u;
+      // v3.45 (the driver: "remove the neon effect"): no halo round the basic theme's car (v3.44's), the colours and the change stay
+      if (el < 1400) {
+        pictureSweep(*pc, cx0, kCarY, bc, bo, sweepReach(el));
+        g_fastUntil = g_smoothUntil = now + 200;
+      } else if (sport || eco)
+        pictureTint(*pc, cx0, kCarY, sport ? kNeonRed : kSkyBlue);
+      else
+        picture(*pc, cx0, kCarY);
+    }
+    frontLamps(sigPic140(g_turnNow && g_blinkLit ? g_turnNow : 0), (W - (int)kCarOff140.w) / 2, kCarY, (int)kCarOff140.w, (int)kCarOff140.h, 91);  // v3.56
+    g_carSignal = true;  // the car shows the turn signal: no arrows at the edges
+  }
+  // v3.44 (the driver: "in sport, the rpm and the torque in every theme"): the sport panel in the info lines' place
+  if (!in.greet && modeKind(g_driveMode) == 1) {
+    sportPanel(now);
+    return;
+  }
+  if (g_theme == 4) {  // v3.8: the cards theme's own plain screen (v3.10: the fighter jet's gone)
+    int cw = in.side ? (int)kSide[0]->w : (in.rear || g_rotRear) ? (int)kRearPic[0][0]->w : (int)kCarOff140.w;
+    idleCards(st, in, now, (W - cw) / 2);
+    return;
+  }
+  if (in.greet) {
+    textCentre(kSmall, W / 2, kInfoY - g_closeUp, in.greet, kWhite, kRight - kLeft);
+    return;
+  }
+  // v1.7: the top line under the car (rows 92..121), the bottom line under it (rows 121..148, clear of the car's red speed line)
+  // v2.9: the gear row (P R N D) owns the top or bottom line when the menu puts it there (nexthud_gear_line)
+  if (in.gearLine == 3)
+    drawGearCol(in.side ? 2 : 22, 6, 21);  // v3.3: left of the front car (x 68 ..), over the side view's tail
+  if (in.gearLine == 1)
+    drawGearRow(kLeft, kRight - kLeft, kInfoY - g_closeUp);  // v3.26: the close-up's lines rise with the car
+  else {
+    u32 n = lineItems(st, in, 1, nullptr, nullptr);
+    drawItems(n, in.mode[0], kLeft, kRight - kLeft, kInfoY - g_closeUp, 0, lineKey(st, in, 1), now);
+  }
+  if (in.gearLine == 2)
+    drawGearRow(kSongL, kSongR - kSongL, kSongY - g_closeUp);
+  else {
+    u32 n = lineItems(st, in, 2, nullptr, nullptr);
+    drawItems(n, in.mode[1], kSongL, kSongR - kSongL, kSongY - g_closeUp, 0, lineKey(st, in, 2), now);
+  }
+}
+
+// v1.0: the place: the municipality whose boundary holds the point (1e-5 degree in); -1 none. Even-odd crossings, no division
+int geoFind(int lat5, int lon5) {
+  int x = lon5 / 10, y = lat5 / 10;  // to 1e-4 degree
+  for (u32 r = 0; r < kGeoRings; r++) {
+    const GeoRing &g = kGeoRing[r];
+    if (x < g.x0 || x > g.x1 || y < g.y0 || y > g.y1)
+      continue;
+    const unsigned short *p = kGeoPt + g.off * 2;
+    int px = x - g.x0, py = y - g.y0;
+    bool in = false;
+    for (u32 i = 0, j = g.n - 1; i < g.n; j = i++) {
+      int xi = p[i * 2], yi = p[i * 2 + 1], xj = p[j * 2], yj = p[j * 2 + 1];
+      if ((yi > py) != (yj > py)) {
+        long long lhs = (long long)(px - xi) * (yj - yi), rhs = (long long)(xj - xi) * (py - yi);
+        if (yj > yi ? lhs < rhs : lhs > rhs)
+          in = !in;
+      }
+    }
+    if (in)
+      return g.region;
+  }
+  return -1;
+}
+
+// ---- v2.1: the speed warning shown, and the cameras ahead ------------------------------------------------------------------------
+// The warning shown (screenRoute's top line and arrow, screenWarning): the car's own warning box (read from the KOMBI link, red as
+// until v2.0), or a camera ahead: its limit and how far (amber; red, blinking, over the limit)
+struct Warn {
+  bool on, red;
+  int lim;   // a camera's limit (0: the car's warning, its number read from its text)
+  char text[96];
+};
+alignas(8) Warn g_w;
+// a point on the road in 1e-5 degree, from (lat, lon) towards (lat2, lon2): metres ahead along the course c (whole degrees) and across
+// (no division by a variable: 1e-5 degree of latitude = 1.111 m; of longitude that times cos(latitude))
+void aheadOf(int lat, int lon, int c, int lat2, int lon2, int &fwd, int &side) {
+  int cosl = hud::isin(90 - lat / 100000);  // x1024
+  int dy = (lat2 - lat) * 1111 / 1000, dx = ((lon2 - lon) * 1111 / 1000) * cosl >> 10;
+  int sn = hud::isin(c), cs = hud::icos(c);
+  fwd = (dx * sn + dy * cs) >> 10;
+  side = (dx * cs - dy * sn) >> 10;
+}
+// the police's camera ahead of the car: within 500 m along the course, at most 30 m + a quarter of the way to one side (a road that
+// bends; not the opposite carriageway's turn-off or a parallel road far off); the nearest. -1 none. A binary search on the latitude
+int camAhead(int lat, int lon, int c, int &dist) {
+  u32 lo = 0, hi = kCamN;
+  int from = lat - 540;  // 600 m
+  while (lo < hi) {
+    u32 m = (lo + hi) >> 1;
+    if (kCamLat[m] < from)
+      lo = m + 1;
+    else
+      hi = m;
+  }
+  int best = -1, bd = 0;
+  for (u32 i = lo; i < kCamN && kCamLat[i] <= lat + 540; i++) {
+    int d = kCamLon[i] - lon;
+    if (d < -700 || d > 700)
+      continue;
+    int f, sd;
+    aheadOf(lat, lon, c, kCamLat[i], kCamLon[i], f, sd);
+    if (sd < 0)
+      sd = -sd;
+    if (f > 0 && f <= 500 && sd <= 30 + f / 4 && (best < 0 || f < bd)) {
+      best = (int)i;
+      bd = f;
+    }
+  }
+  dist = bd;
+  return best;
+}
+// v2.1: where the car's warnings came (with "keep where the car's warnings come"): a point, its limit and the course there, in
+// <cfg>/nexthud_learned, a line each ("lat lon limit course"); kept when no point of the same course is within 100 m
+struct Learned {
+  int lat, lon;
+  short lim, crs;
+};
+alignas(8) Learned g_lp[1024];
+alignas(8) u32 g_lpN;
+alignas(8) bool g_lpRead;
+void learnedLoad() {
+  g_lpRead = true;
+  alignas(8) static char b[32768];
+  alignas(8) static char p[128];
+  snprintf(p, sizeof p, "%s/nexthud_learned", kCfgDirs[0]);
+  int n = readFile(p, b, sizeof b);
+  if (n <= 0) {
+    snprintf(p, sizeof p, "%s/nexthud_learned", kCfgDirs[1]);
+    n = readFile(p, b, sizeof b);
+  }
+  for (int i = 0; i < n && g_lpN < 1024;) {
+    int v[4], k = 0;
+    v[0] = v[1] = v[2] = v[3] = 0;  // not = { 0 }: no memclr call (not in every head unit's libc)
+    bool neg = false, any = false;
+    for (; i < n && b[i] != '\n'; i++) {
+      char ch = b[i];
+      if (ch == '-')
+        neg = true;
+      else if (ch >= '0' && ch <= '9') {
+        v[k] = v[k] * 10 + (ch - '0');
+        any = true;
+      } else if (ch == ' ' && any && k < 3) {
+        if (neg)
+          v[k] = -v[k];
+        k++;
+        neg = any = false;
+      }
+    }
+    i++;
+    if (neg)
+      v[k] = -v[k];
+    if (k == 3 && v[0] && v[1] && v[2] >= 20 && v[2] <= 120) {
+      g_lp[g_lpN].lat = v[0];
+      g_lp[g_lpN].lon = v[1];
+      g_lp[g_lpN].lim = (short)v[2];
+      g_lp[g_lpN].crs = (short)v[3];
+      g_lpN++;
+    }
+  }
+}
+int crsDiff(int a, int b) {
+  int d = a - b;
+  while (d < -180)
+    d += 360;
+  while (d > 180)
+    d -= 360;
+  return d < 0 ? -d : d;
+}
+// the car's warning has just come: its limit from its text ("30 km/h구간", "60km/h"), the point kept
+void learnAdd(const State &st) {
+  if (!st.lat || !st.lon || st.course < 0 || g_lpN >= 1024)
+    return;
+  int lim = 0;
+  for (const char *p = st.warnS; *p; p++)
+    if (startsWith(p, "km/h")) {
+      const char *b = p;
+      while (b > st.warnS && b[-1] == ' ')
+        b--;
+      const char *a = b;
+      while (a > st.warnS && a[-1] >= '0' && a[-1] <= '9' && b - a < 3)
+        a--;
+      for (const char *q = a; q < b; q++)
+        lim = lim * 10 + (*q - '0');
+      break;
+    }
+  if (lim < 20 || lim > 120)
+    return;
+  for (u32 i = 0; i < g_lpN; i++) {
+    int f, sd;
+    aheadOf(st.lat, st.lon, st.course, g_lp[i].lat, g_lp[i].lon, f, sd);
+    if (f > -100 && f < 100 && sd > -100 && sd < 100 && crsDiff(g_lp[i].crs, st.course) < 45)
+      return;
+  }
+  g_lp[g_lpN].lat = st.lat;
+  g_lp[g_lpN].lon = st.lon;
+  g_lp[g_lpN].lim = (short)lim;
+  g_lp[g_lpN].crs = (short)st.course;
+  g_lpN++;
+  alignas(8) static char p[128], line[64];
+  snprintf(p, sizeof p, "%s/nexthud_learned", kCfgDirs[0]);
+  snprintf(line, sizeof line, "%d %d %d %d\n", st.lat, st.lon, lim, st.course);
+  int fd = open(p, 0x109 /* O_WRONLY | O_CREAT | O_APPEND */, 0666);
+  if (fd >= 0) {
+    unsigned long n = 0;
+    while (line[n])
+      n++;
+    write(fd, line, n);
+    close(fd);
+  }
+  alignas(8) static char b[128];
+  snprintf(b, sizeof b, "nexthud: the car's warning kept: %d km/h at %d %d, course %d (%u kept)", lim, st.lat, st.lon, st.course, g_lpN);
+  logLine(b);
+}
+// a kept point just ahead (within 120 m, the same course): its limit, else 0
+int learnedAhead(const State &st) {
+  for (u32 i = 0; i < g_lpN; i++) {
+    int f, sd;
+    aheadOf(st.lat, st.lon, st.course, g_lp[i].lat, g_lp[i].lon, f, sd);
+    if (f >= 0 && f <= 120 && sd > -40 && sd < 40 && crsDiff(g_lp[i].crs, st.course) < 45)
+      return g_lp[i].lim;
+  }
+  return 0;
+}
+// v2.1: the cameras' warning now (speedSrc 1 or 2): a kept point passed lasts 25 s; the police's camera ahead until it is passed; a
+// section check from its start camera until its end camera (or 40 minutes). Off without a course (standing still: the last one stays)
+struct Own {
+  bool on, section;
+  int lim, dist, cam, secLim;
+  u32 tLearn, tSec;
+  int learnLim;
+};
+alignas(8) Own g_own;
+void ownUpdate(const State &st, const Info &in, u32 now) {
+  Own &o = g_own;
+  alignas(8) static bool init;
+  if (!init) {
+    init = true;
+    o.cam = -1;
+  }
+  bool fix = st.speed >= 0 && (st.lat || st.lon);
+  if (fix && st.course >= 0) {
+    if (in.learn) {
+      int l = learnedAhead(st);
+      if (l) {
+        o.learnLim = l;
+        o.tLearn = now;
+      }
+    }
+    int d = 0, c = camAhead(st.lat, st.lon, st.course, d);
+    if (o.cam >= 0 && c != o.cam) {  // the camera we had is behind now: a section starts or ends there
+      if (kCamFl[o.cam] & 1) {
+        o.section = true;
+        o.secLim = kCamLim[o.cam];
+        o.tSec = now;
+      } else if (kCamFl[o.cam] & 2)
+        o.section = false;
+    }
+    o.cam = c;
+    o.dist = d;
+  } else if (!fix)
+    o.cam = -1;
+  if (o.section && now - o.tSec > 2400000)
+    o.section = false;
+  bool learned = o.learnLim && now - o.tLearn < 25000;
+  if (!learned)
+    o.learnLim = 0;
+  o.on = learned || o.cam >= 0 || o.section;
+  o.lim = learned ? o.learnLim : o.cam >= 0 ? kCamLim[o.cam] : o.secLim;
+}
+// the warning to show, from the car's and the cameras' as the menu says
+// v3.43: a warning's limit from its text ("30 km/h구간", " 80km/h"): the number before "km/h"; 0 none
+int warnLimOf(const char *s) {
+  for (const char *p = s; *p; p++)
+    if (startsWith(p, "km/h")) {
+      const char *b = p;
+      while (b > s && b[-1] == ' ')
+        b--;
+      const char *a = b;
+      while (a > s && a[-1] >= '0' && a[-1] <= '9' && b - a < 3)
+        a--;
+      int v = 0;
+      for (const char *q = a; q < b; q++)
+        v = v * 10 + (*q - '0');
+      return v >= 10 && v <= 130 ? v : 0;
+    }
+  return 0;
+}
+void warnPick(const State &st, const Info &in) {
+  g_w.on = g_w.red = false;
+  g_w.lim = 0;
+  g_w.text[0] = 0;
+  bool car = st.warn && in.speedSrc != 1;
+  if (car) {
+    // v3.43 (the driver: "not red unless I'm speeding"; "red for a long time after the camera": a 30 km/h zone's warning lasts the
+    // zone): red (blinking) only over the limit in its text; else amber and steady
+    g_w.on = true;
+    g_w.lim = warnLimOf(st.warnS);
+    g_w.red = g_w.lim > 0 && st.speed >= 0 && st.speed > g_w.lim * 10;
+    snprintf(g_w.text, sizeof g_w.text, "%s", st.warnS);
+    return;
+  }
+  if (in.speedSrc == 0 || !g_own.on)
+    return;
+  g_w.on = true;
+  g_w.lim = g_own.lim;
+  g_w.red = st.speed >= 0 && st.speed > g_own.lim * 10;  // km/h x10 over the limit
+  bool zone = g_own.cam >= 0 && (kCamFl[g_own.cam] & 4);
+  if (g_own.cam >= 0 && !(g_own.learnLim))
+    snprintf(g_w.text, sizeof g_w.text, "%s %d · %dm", zone ? "보호구역" : "단속", g_own.lim, g_own.dist);
+  else if (g_own.section && !g_own.learnLim)
+    snprintf(g_w.text, sizeof g_w.text, "구간단속 %d", g_own.lim);
+  else
+    snprintf(g_w.text, sizeof g_w.text, "단속 %d", g_own.lim);
+}
+
+// ---- the road as seen from the seat ------------------------------------------------------------------------------------------------
+// A ground point: u across (x256: -256..256 = the road's edges), z ahead (x64: 64 = the bottom row of the road). On screen, in 1/8 px:
+// y = kHorizon + (kRoadBottom - kHorizon) / z, x = kRoadX + u * kRoadHalf / z. 1 / z from a table (no division by a variable).
+// v1.0 AR: laid flat: the horizon low (under the distance), the road wide at the bottom (past the picture's sides, as through the
+// windscreen) and shallow: 66 rows for 130 px of half-width (it was 98 rows for 92). The road's middle moves away from the turn's
+// side (g_roadX) so that the arrow's head stays in the picture
+const int kRoadHalf = 240, kHorizon = 40;
+// v1.5: the road's half-width at its bottom row: 240 (wider than the picture), 170 with the lane marks (every lane on the road)
+alignas(8) int g_roadHalf = kRoadHalf;
+// v1.3: the road's bottom row: 148, or 118 while the song has its line under the route ("song on its own line")
+alignas(8) int g_roadBottom = kSafeBottom;
+// v1.4: the arrow's colour: cyan, or red in its blink under the car's speed warning during a route
+alignas(8) Rgb g_arrowCol = { 79, 214, 234 };  // v1.0 AR: the road fills the picture under the distance (82 rows, past both sides)
+alignas(8) static int g_roadX = 138;
+alignas(8) int g_inv[513];  // 65536 / z64, z64 32..512
+void invInit() {
+  for (int z = 32; z <= 512; z++) {
+    int q = 0, r = 0;
+    for (int b = 16; b >= 0; b--) {  // 65536 / z by shift and subtract
+      r = r << 1 | ((65536 >> b) & 1);
+      if (r >= z) {
+        r -= z;
+        q |= 1 << b;
+      }
+    }
+    g_inv[z] = q;
+  }
+}
+// iso: z in the same unit as u (z64 * 4), so that directions and widths on the ground are round
+P8 gp(int u, int ziso) {
+  int z64 = ziso >> 2;
+  z64 = z64 < 32 ? 32 : z64 > 512 ? 512 : z64;
+  int inv = g_inv[z64];
+  P8 p;
+  p.x = g_roadX * 8 + (int)(((long long)u * g_roadHalf * 8 * 64 * inv) >> 24);  // u / 256 * half * 8 * 64 / z64
+  p.y = kHorizon * 8 + (int)(((long long)(g_roadBottom - kHorizon) * 8 * 64 * inv) >> 16);
+  return p;
+}
+// v3.4: a drawing layer: shapes drawn while it is on only mark their cover (0..16, the most of any shape) in g_layer; layerEnd puts
+// the whole layer on the picture at once in one colour, its strength eased smoothly (1/256 steps) from the near rows to the far
+// ones. So the path is one smooth shape: no seams where its pieces meet, no bands where it fades.
+alignas(8) static u8 g_layer[kHudW * kHudH];
+alignas(8) static bool g_layerOn = false;
+void blend256(int x, int y, Rgb c, u32 a) {
+  if (x < 7 || y < 0 || x > 269 || y > 148 || !a || x < g_clipL || x >= g_clipR)  // v3.23: the HUD's sight only
+    return;
+  if (a > 256)
+    a = 256;
+  u8 *p = g_hud + (y * W + x) * 4;
+  p[0] = (u8)((p[0] * (256 - a) + c.b * a) >> 8);
+  p[1] = (u8)((p[1] * (256 - a) + c.g * a) >> 8);
+  p[2] = (u8)((p[2] * (256 - a) + c.r * a) >> 8);
+}
+void layerBegin() {
+  memset(g_layer, 0, sizeof g_layer);
+  g_layerOn = true;
+}
+// aNear / aFar: the strength (of 256) at the road's bottom row and at the horizon, straight in between
+void layerEnd(Rgb c, int aNear, int aFar);
+// a convex polygon at alpha16 (16 = solid)
+void fillConvexA(const P8 *p, u32 k, Rgb c, u32 alpha16) {
+  // the same as fillConvex with the cover scaled (kept apart: fillConvex is also the old drawings')
+  if (k < 3)
+    return;
+  int x0 = p[0].x, x1 = p[0].x, y0 = p[0].y, y1 = p[0].y;
+  for (u32 i = 1; i < k; i++) {
+    x0 = p[i].x < x0 ? p[i].x : x0;
+    x1 = p[i].x > x1 ? p[i].x : x1;
+    y0 = p[i].y < y0 ? p[i].y : y0;
+    y1 = p[i].y > y1 ? p[i].y : y1;
+  }
+  int area = 0;
+  for (u32 i = 0; i < k; i++) {
+    const P8 &a = p[i], &b = p[i + 1 < k ? i + 1 : 0];
+    area += a.x * b.y - b.x * a.y;
+  }
+  if (!area)
+    return;
+  int sgn = area > 0 ? 1 : -1;
+  int px0 = x0 >> 3, px1 = (x1 >> 3) + 1, py0 = y0 >> 3, py1 = (y1 >> 3) + 1;
+  px0 = px0 < 0 ? 0 : px0;
+  py0 = py0 < 0 ? 0 : py0;
+  px1 = px1 > W ? W : px1;
+  py1 = py1 > g_roadBottom + 1 ? g_roadBottom + 1 : py1;  // never under the road's bottom (v1.3: the song line under it)  // never under the safe area
+  for (int py = py0; py < py1; py++)
+    for (int px = px0; px < px1; px++) {
+      u32 cover = 0;
+      for (int sy = 1; sy < 8; sy += 2)
+        for (int sx = 1; sx < 8; sx += 2) {
+          int x = px * 8 + sx, y = py * 8 + sy;
+          bool in = true;
+          for (u32 i = 0; i < k && in; i++) {
+            const P8 &a = p[i], &b = p[i + 1 < k ? i + 1 : 0];
+            in = sgn * ((b.x - a.x) * (y - a.y) - (b.y - a.y) * (x - a.x)) >= 0;
+          }
+          cover += in;
+        }
+      u32 v = cover * alpha16 >> 4;
+      if (g_layerOn) {  // v3.4: into the layer, the most cover wins (overlapping pieces never add up into stripes)
+        if (v > g_layer[py * W + px])
+          g_layer[py * W + px] = (u8)v;
+      } else
+        blend(px, py, c, v);
+    }
+}
+void layerEnd(Rgb c, int aNear, int aFar) {
+  g_layerOn = false;
+  int y0 = kHorizon, y1 = g_roadBottom, span = y1 - y0 < 1 ? 1 : y1 - y0;
+  for (int y = 0; y < H; y++) {
+    // v3.9: hud::udiv is unsigned: a strength falling towards the near rows (aNear < aFar) is worked out from the near end
+    int a = y <= y0 ? aFar : y >= y1 ? aNear
+          : aNear >= aFar ? aFar + (int)hud::udiv((u32)((aNear - aFar) * (y - y0) + span / 2), (u32)span)
+                          : aNear + (int)hud::udiv((u32)((aFar - aNear) * (y1 - y) + span / 2), (u32)span);
+    if (a <= 0)
+      continue;
+    const u8 *row = g_layer + y * W;
+    for (int x = 0; x < W; x++)
+      if (row[x])
+        blend256(x, y, c, (u32)(row[x] * a) >> 4);
+  }
+}
+// v3.54: the layer as glass: its inside at 45 %, a 1 px rim (a covered pixel beside an uncovered one) bright, with a soft glow outside
+void layerGlass(Rgb c) {
+  g_layerOn = false;
+  alignas(8) const Rgb white = { 255, 255, 255 };
+  for (int y = 1; y + 1 < H; y++) {
+    const u8 *row = g_layer + y * W;
+    for (int x = 1; x + 1 < W; x++) {
+      u32 v = row[x];
+      u32 nb = row[x - 1] < row[x + 1] ? row[x - 1] : row[x + 1];
+      u32 nv = row[x - W] < row[x + W] ? row[x - W] : row[x + W];
+      nb = nb < nv ? nb : nv;
+      if (!v) {
+        u32 mx = row[x - 1] | row[x + 1] | row[x - W] | row[x + W];
+        if (mx)
+          blend256(x, y, c, 40);  // the glow just outside
+        continue;
+      }
+      if (nb < v) {  // the rim
+        blend256(x, y, c, v * 15);
+        blend256(x, y, white, v * 4);
+      } else
+        blend256(x, y, c, v * 7);  // 16 -> 112: the glass
+    }
+  }
+}
+// v3.62: see frontLamps
+void lampLayer(const Pic &pc, int x0, int y0, u32 kinds, int scx, int sr, const Pic *mask) {
+  layerBegin();
+  for (u32 y = 0; y < pc.h; y++)
+    for (u32 x = 0; x < pc.w; x++) {
+      u32 i = picIdx(pc, x, y);
+      if (!i)
+        continue;
+      const u8 *c = pc.pal + i * 4;
+      if (!(lampKind(c) & kinds) || !onCar(mask, x, y))
+        continue;
+      int px = x0 + (int)x, py = y0 + (int)y;
+      if (px < 0 || py < 0 || px >= W || py >= H || (sr >= 0 && (px - scx > sr || scx - px > sr)))
+        continue;
+      g_layer[py * W + px] = 16;
+    }
+}
+// v3.62: the drawings' rays round the lamps are small strokes apart from the lamp: pieces of under 24 pixels left out of the layer
+alignas(8) static u16 g_fillStack[kHudW * kHudH];
+void layerDropSmall(u32 minPx) {
+  alignas(8) static u16 piece[kHudW * kHudH];
+  for (int i = 0; i < W * H; i++) {
+    if (g_layer[i] == 0 || g_layer[i] > 16)
+      continue;
+    // flood the piece (8 neighbours), marking it 32 + its value, collecting it
+    u32 sp = 0, np = 0;
+    g_fillStack[sp++] = (u16)i;
+    g_layer[i] = (u8)(g_layer[i] + 32);
+    while (sp) {
+      int q = g_fillStack[--sp];
+      piece[np++] = (u16)q;
+      int qx = q % W, qy = q / W;  // W and H are constants: no division call
+      for (int dy = -1; dy <= 1; dy++)
+        for (int dx = -1; dx <= 1; dx++) {
+          int xx = qx + dx, yy = qy + dy;
+          if ((!dx && !dy) || xx < 0 || yy < 0 || xx >= W || yy >= H)
+            continue;
+          int r = yy * W + xx;
+          if (g_layer[r] && g_layer[r] <= 16) {
+            g_layer[r] = (u8)(g_layer[r] + 32);
+            g_fillStack[sp++] = (u16)r;
+          }
+        }
+    }
+    if (np < minPx)
+      for (u32 k = 0; k < np; k++)
+        g_layer[piece[k]] = 0;
+  }
+  for (int i = 0; i < W * H; i++)
+    if (g_layer[i] > 32)
+      g_layer[i] = (u8)(g_layer[i] - 32);
+}
+void layerLamp(Rgb c, u32 e, u32 minPx) {
+  g_layerOn = false;
+  if (!e)
+    return;
+  layerDropSmall(minPx);
+  alignas(8) const Rgb white = { 255, 255, 255 };
+  for (int y = 2; y + 2 < H; y++) {
+    const u8 *row = g_layer + y * W;
+    for (int x = 2; x + 2 < W; x++) {
+      u32 v = row[x];
+      if (!v) {  // the glow outside: 1 px stronger, 2 px fainter
+        u32 n1 = row[x - 1] | row[x + 1] | row[x - W] | row[x + W];
+        u32 n2 = row[x - 2] | row[x + 2] | row[x - 2 * W] | row[x + 2 * W] | row[x - W - 1] | row[x - W + 1] | row[x + W - 1] | row[x + W + 1];
+        if (n1)
+          blend256(x, y, c, e * 70 >> 8);
+        else if (n2)
+          blend256(x, y, c, e * 26 >> 8);
+        continue;
+      }
+      u32 nb = row[x - 1] < row[x + 1] ? row[x - 1] : row[x + 1];
+      u32 nv = row[x - W] < row[x + W] ? row[x - W] : row[x + W];
+      nb = nb < nv ? nb : nv;
+      if (nb < v) {  // the rim: the colour full, a touch of white
+        blend256(x, y, c, e * v * 16 >> 8);
+        blend256(x, y, white, e * v * 3 >> 8);
+      } else
+        blend256(x, y, c, e * v * 6 >> 8);  // the glass: ~38 %
+    }
+  }
+}
+void gQuad(int ua, int za, int ub, int zb, int uc, int zc, int ud, int zd, Rgb c, u32 a16) {
+  P8 q[4] = { gp(ua, za), gp(ub, zb), gp(uc, zc), gp(ud, zd) };
+  fillConvexA(q, 4, c, a16);
+}
+// a thick stroke on the ground from (u, z) heading deg (0 ahead, 90 right), len long, half-width hw (iso units)
+void gStroke(int u, int z, int deg, int len, int hw, Rgb c) {
+  int su = hud::isin(deg), cz = hud::icos(deg);  // x1024
+  int nu = cz * hw >> 10, nz = -su * hw >> 10;   // the normal, hw long
+  int eu = u + (su * len >> 10), ez = z + (cz * len >> 10);
+  gQuad(u + nu, z + nz, eu + nu, ez + nz, eu - nu, ez - nz, u - nu, z - nz, c, 16);
+}
+void gStrokeA(int u, int z, int deg, int len, int hw, Rgb c, u32 a16) {
+  int su = hud::isin(deg), cz = hud::icos(deg);
+  int nu = cz * hw >> 10, nz = -su * hw >> 10;
+  int eu = u + (su * len >> 10), ez = z + (cz * len >> 10);
+  gQuad(u + nu, z + nz, eu + nu, ez + nz, eu - nu, ez - nz, u - nu, z - nz, c, a16);
+}
+alignas(8) const int kInvN[9] = { 0, 4096, 2048, 1365, 1024, 819, 683, 585, 512 };  // 4096 / n
+
+// the road: its edges and the lane lines, the lanes to take tinted, from the bottom to the far end
+// v1.5: zCross > 0 = a turn at a junction there: our road's lanes end at the junction, the crossing road goes off to both sides
+// (its edges and a dashed middle), and our road beyond the junction only as dim edges (a crossroad, not lanes to follow)
+// v3.3: a line on the ground in the theme's look: grey (AR), or neon pink with a soft glow
+void roadLine(int ua, int za, int ub, int zb, int hw, u32 a16) {
+  if (g_theme == 1) {
+    gQuad(ua - hw * 3, za, ub + hw * 3, za, ub + hw * 3, zb, ua - hw * 3, zb, kNeonPink, a16 * 4 >> 4);
+    gQuad(ua - hw, za, ub + hw, za, ub + hw, zb, ua - hw, zb, kNeonPink, a16);
+  } else
+    gQuad(ua - hw, za, ub + hw, za, ub + hw, zb, ua - hw, zb, kRoad, a16);
+}
+void drawRoad(int n, const bool *take, int zEnd, int zCross = 0, bool stop = false, u32 now = 0) {
+  n = n < 1 ? 3 : n > 8 ? 8 : n;
+  if (g_theme == 1) {  // v3.3 neon: the horizon line and the grid across the road, coming on towards the car (a step every 500 ms)
+    // v3.13: the horizon a glowing line, brightest in the middle, a pink haze over it; the grid's lines faint at the sides and far
+    // off (they ran across the whole picture, over the text), and lines out to the horizon on both sides of the road
+    for (int x = 8; x < W - 7; x++) {  // v3.23: inside the HUD's sight
+      int dx = x - W / 2, f = 19321 - dx * dx;  // 139 px
+      u32 m = f > 0 ? (u32)(f * 200 / 19321) + 40u : 40u;
+      blend256(x, kHorizon, kNeonPink, m);
+      blend256(x, kHorizon + 1, kNeonViolet, m >> 1);
+      for (int k = 1; k <= 6; k++)
+        blend256(x, kHorizon - k, kNeonPink, m * (7 - k) >> 5);
+    }
+    int ph = (int)((now / 500) & 3) * 30;
+    for (int zz = 1400 - ph; zz > 256; zz -= 120) {
+      P8 c0 = gp(0, zz);
+      int y = c0.y >> 3, cx = c0.x >> 3;
+      u32 far = zz > 900 ? 40u : zz > 600 ? 80u : 120u;
+      for (int x = 8; x < W - 7; x++) {
+        int dx = x - cx;
+        dx = dx < 0 ? -dx : dx;
+        if (dx < 110)
+          blend256(x, y, kNeonViolet, far * (u32)(110 - dx) / 110u);
+      }
+    }
+    for (int k = 1; k <= 3; k++)  // the floor's lines out to the horizon
+      for (int sgn = -1; sgn <= 1; sgn += 2)
+        gQuad(sgn * (256 + k * 300) - 6, 256, sgn * (256 + k * 300) + 6, 256, sgn * (256 + k * 300) + 6, 2000, sgn * (256 + k * 300) - 6, 2000,
+              kNeonViolet, 5);
+  }
+  const int ch = 130;  // the crossing road's half-width (iso)
+  int zLines = zCross ? zCross - ch : stop ? zEnd : 2000;  // v1.5 stop: the arrival, the road beyond it dim
+  int zTint = zCross && zEnd > zLines ? zLines : zEnd;
+  for (int i = 0; i < n; i++)
+    if (take[i]) {
+      int a = -256 + (i * 512 * kInvN[n] >> 12), b = -256 + ((i + 1) * 512 * kInvN[n] >> 12);
+      gQuad(a, 256, b, 256, b, zTint, a, zTint, g_theme == 1 ? kNeonViolet : g_arrowCol, 3);
+    }
+  for (int i = 0; i <= n; i++) {
+    int u = -256 + (i * 512 * kInvN[n] >> 12);
+    bool edge = i == 0 || i == n;
+    if (edge) {
+      roadLine(u, 256, u, zLines, 5, 16);
+      if (zCross)  // our road on past the junction, dim
+        roadLine(u, zCross + ch, u, 2000, 5, 6);
+      else if (stop)
+        roadLine(u, zEnd, u, 2000, 5, 6);
+    } else
+      for (int zz = 256; zz < zLines; zz += 220) {  // dashed, longer ahead
+        int ze = zz + 110 < zLines ? zz + 110 : zLines;
+        roadLine(u, zz, u, ze, 4, 16);
+      }
+  }
+  if (zCross) {  // the crossing road, out to both sides beyond the picture
+    for (int k = -1; k <= 1; k += 2) {
+      int z = zCross + k * ch;
+      gQuad(-1000, z - 5, -256, z - 5, -256, z + 5, -1000, z + 5, g_theme == 1 ? kNeonPink : kRoad, 16);  // +-1000: past the sides
+      gQuad(256, z - 5, 1000, z - 5, 1000, z + 5, 256, z + 5, g_theme == 1 ? kNeonPink : kRoad, 16);
+    }
+    for (int uu = -1000; uu < 1000; uu += 220)  // its middle, dashed
+      if (uu + 110 < -256 || uu > 256)
+        gQuad(uu, zCross - 4, uu + 110, zCross - 4, uu + 110, zCross + 4, uu, zCross + 4, g_theme == 1 ? kNeonPink : kRoad, 16);
+  }
+}
+
+// the arrow on the ground: up its lane to the turn, round, out, and its head. v1.0 AR: the shaft dim, chevrons on it marching on
+// towards the head (a quarter of their spacing every 250 ms, frame = now / 250), the head bright
+struct Seg {
+  int u, z, deg, len;
+};
+alignas(8) static Seg g_seg[20];
+alignas(8) static u32 g_nseg;
+void segAdd(int &u, int &z, int deg, int len) {
+  if (g_nseg < 20)
+    g_seg[g_nseg++] = { u, z, deg, len };
+  u += hud::isin(deg) * len >> 10;
+  z += hud::icos(deg) * len >> 10;
+}
+// a chevron at (u, z) pointing deg: two arms, L long, W out to each side, t thick (iso units)
+void chevron(int u, int z, int deg, int L, int Wd, int t, Rgb c, u32 a16 = 16) {
+  int fu = hud::isin(deg), fz = hud::icos(deg), nu = fz, nz = -fu;  // x1024
+  int tu = u + (fu * L >> 11), tz = z + (fz * L >> 11);              // the tip, L / 2 ahead
+  int bu = u - (fu * L >> 11), bz = z - (fz * L >> 11);              // the back's middle
+  int lu = bu - (nu * Wd >> 10), lz = bz - (nz * Wd >> 10), ru = bu + (nu * Wd >> 10), rz = bz + (nz * Wd >> 10);
+  int du = fu * t >> 10, dz = fz * t >> 10;
+  gQuad(lu, lz, tu, tz, tu - du, tz - dz, lu - du, lz - dz, c, a16);
+  gQuad(tu, tz, ru, rz, ru - du, rz - dz, tu - du, tz - dz, c, a16);
+}
+void edge8(P8 a, P8 b, int w8, Rgb c, u32 a16);  // below
+void drawArrow(int u0, int zTurn, int turn, bool uturn, int hw, u32 now, int zStart = 270) {
+  int u = u0, z = zStart, deg = 0;
+  g_nseg = 0;
+  segAdd(u, z, 0, zTurn - z);
+  if (uturn)
+    turn = turn < 0 ? -180 : 180;
+  int steps = (turn < 0 ? -turn : turn) / 10, dir = turn < 0 ? -10 : 10, ds = uturn ? 11 : 15;  // v3.7: a tight bend (31: a wide sweep)
+  for (int k = 0; k < steps; k++) {  // the bend: short pieces, each 10 degrees further round
+    int du = hud::isin(deg + dir / 2) * ds >> 10, dz = hud::icos(deg + dir / 2) * ds >> 10;
+    if (g_nseg < 20)
+      g_seg[g_nseg++] = { u, z, deg + dir / 2, ds };
+    u += du;
+    z += dz;
+    deg += dir;
+  }
+  int am = turn < 0 ? -turn : turn;
+  int out = uturn ? 110 : !turn ? 900 : am > 90 ? 45 : 80;  // straight on: a long shaft; v3.7 a turn's exit short (a sharp one shorter)
+  // v3.54 (the driver: "anything that jars"): a turn's head smaller (it lay long and flat along the horizon, out to the edge): 1.7 hw
+  // long, 1.1 hw either side (straight on 2.4 and 1.4 as before), its tip 14 px in from the sides
+  const int hl10 = turn ? 17 : 24, ha10 = turn ? 11 : 14;
+  if (turn) {  // v1.5: shorter out, so that the head's tip stays on the picture (it went off the side on a near turn)
+    int su = hud::isin(deg), cz = hud::icos(deg);
+    for (; out > 20; out -= 10) {
+      int L = out + hw * hl10 / 10;
+      P8 t = gp(u + (su * L >> 10), z + (cz * L >> 10));
+      if (t.x >= 14 * 8 && t.x <= (W - 14) * 8)
+        break;
+    }
+  }
+  segAdd(u, z, deg, out);
+  // the path, as one smooth layer (v3.4): 0 AR carpet: fading into the distance, bright edges; 1 neon: an outline with a glow;
+  // 2 the classic look (v1.0 .. v3.2): the shaft evenly dim
+  for (int pass = 0; pass < 3; pass++) {
+    layerBegin();
+    for (u32 i = 0; i < g_nseg; i++) {
+      const Seg &g = g_seg[i];
+      int len = g.len + (i + 1 < g_nseg ? hw / 4 : 0);
+      if (pass == 0) {
+        gStrokeA(g.u, g.z, g.deg, len, hw, g_arrowCol, 16);
+        continue;
+      }
+      int su = hud::isin(g.deg), cz = hud::icos(g.deg);
+      int eu = cz * hw >> 10, ez = -su * hw >> 10;  // to an edge
+      // the edge's half-width as multiplications (hw / 3, / 9, / 4, / 10): a divisor picked by the theme becomes a division by a
+      // variable at -Os (an __aeabi_idiv import the car's libc lacks)
+      int ew = 2 + (g_theme == 1 ? (pass == 1 ? hw * 85 >> 8 : hw * 28 >> 8) : (pass == 1 ? hw >> 2 : hw * 26 >> 8));
+      for (int k = -1; k <= 1; k += 2)
+        gStrokeA(g.u + k * eu, g.z + k * ez, g.deg, len, ew, g_arrowCol, 16);
+    }
+    if (g_theme == 1)
+      layerEnd(pass == 0 ? kNeonCyan : pass == 1 ? kNeonPink : kNeonCyan, pass == 0 ? 40 : pass == 1 ? 70 : 250, pass == 0 ? 20 : pass == 1 ? 35 : 170);
+    else
+      layerEnd(g_arrowCol, pass == 0 ? 140 : pass == 1 ? 50 : 235, pass == 0 ? 24 : pass == 1 ? 10 : 80);  // the carpet, its soft and its bright edges
+  }
+  // the chevrons, every 3 hw along the shaft, moving on a quarter of that every frame. v3.7: on the straight shaft only (before
+  // the bend; a straight road: all of it), under the head (they lay over the bend and the head)
+  {
+    // v3.41 (the driver: "the flowing arrows should go round the bend to the end"): along the whole way, the bend and the exit too,
+    // turning with it, fading out just before the head (was: the straight shaft only)
+    int total = 0;
+    for (u32 i = 0; i < g_nseg; i++)
+      total += g_seg[i].len;
+    int sp = hw * 3, L = hw * 10 / 10, Wd = hw * 7 / 10, t = hw * 4 / 10;
+    // v3.38 (the driver: "the basic route's arrows should flow, premium"): flowing on smoothly (one place every 1.2 s, every frame),
+    // each fading in at the start and out before the head, over a soft glow of its own; a band of light runs along the carpet
+    int phase = (int)(now % 1200u) * sp / 1200;
+    u32 invSp = hud::udiv(16u << 8, (u32)(sp > 0 ? sp : 1));  // 16 / sp, x256
+    g_fastUntil = now + 300;
+    for (int pass = 0; pass < 2; pass++) {
+      layerBegin();
+      for (int at = phase + L / 2; at < total - L / 2; at += sp) {
+        int rest = at;
+        u32 i = 0;
+        while (i + 1 < g_nseg && rest >= g_seg[i].len)
+          rest -= g_seg[i++].len;
+        const Seg &g = g_seg[i];
+        int cu = g.u + (hud::isin(g.deg) * rest >> 10), cz2 = g.z + (hud::icos(g.deg) * rest >> 10);
+        int in = at - L / 2, out = total - L / 2 - at;  // from the start, to the end
+        u32 a16 = 16;
+        if (in < sp)
+          a16 = (u32)in * invSp >> 8;
+        if (out < sp) {
+          u32 b = (u32)out * invSp >> 8;
+          a16 = b < a16 ? b : a16;
+        }
+        a16 = a16 > 16 ? 16 : a16;
+        if (pass == 0)
+          chevron(cu, cz2, g.deg, L + hw / 3, Wd + hw / 5, t * 2, g_arrowCol, a16);  // the glow
+        else
+          chevron(cu, cz2, g.deg, L, Wd, t, g_arrowCol, a16);
+      }
+      if (g_theme == 1)
+        layerEnd(pass ? kNeonPink : kNeonCyan, pass ? 250 : 90, pass ? 160 : 40);
+      else
+        layerEnd(pass ? kWhite : g_arrowCol, pass ? 235 : 110, pass ? 70 : 30);
+    }
+    {  // the band of light along the carpet, once every 2 s
+      int all = 0;
+      for (u32 i = 0; i < g_nseg; i++)
+        all += g_seg[i].len;
+      int at = (int)(now % 2000u) * (all + hw * 4) / 2000 - hw * 2;
+      if (at > 0 && at < all) {
+        int rest = at;
+        u32 i = 0;
+        while (i + 1 < g_nseg && rest >= g_seg[i].len)
+          rest -= g_seg[i++].len;
+        const Seg &g = g_seg[i];
+        int cu = g.u + (hud::isin(g.deg) * rest >> 10), cz2 = g.z + (hud::icos(g.deg) * rest >> 10);
+        layerBegin();
+        gStrokeA(cu, cz2, g.deg, hw / 2, hw, kWhite, 16);
+        layerEnd(kWhite, 90, 30);
+      }
+    }
+  }
+  // the head: v3.7 2.8 hw across, 2.4 hw long (3.6 x 3.2: too large on a near turn), bright; v3.3: a glow round it, or neon
+  int su = hud::isin(deg), cz = hud::icos(deg);
+  int nu = cz * hw * ha10 / 10 >> 10, nz = -su * hw * ha10 / 10 >> 10;
+  int tu = u + (su * hw * hl10 / 10 >> 10), tz = z + (cz * hw * hl10 / 10 >> 10);
+  P8 tri[3] = { gp(u + nu, z + nz), gp(tu, tz), gp(u - nu, z - nz) };
+  if (g_theme == 1) {  // neon: a glow round it, the head bright (its hollow below)
+    int gu = cz * hw * (ha10 + 6) / 10 >> 10, gz = -su * hw * (ha10 + 6) / 10 >> 10;  // the glow: 1.4 x
+    int bu = u - (su * hw * 5 / 10 >> 10), bz = z - (cz * hw * 5 / 10 >> 10);
+    int hu = u + (su * hw * (hl10 + 8) / 10 >> 10), hz = z + (cz * hw * (hl10 + 8) / 10 >> 10);
+    P8 glow[3] = { gp(bu + gu, bz + gz), gp(hu, hz), gp(bu - gu, bz - gz) };
+    fillConvexA(glow, 3, kNeonPink, 4);
+    fillConvexA(tri, 3, g_arrowCol, 16);
+  } else {
+    // v3.44 (the driver: "the triangle at the way's end jars: the same colour, or prettier"): the head as part of the carpet: the same
+    // glass (its strength by the row, as the carpet's) and the same bright edges, no white rim or core
+    layerBegin();
+    fillConvexA(tri, 3, g_arrowCol, 16);
+    layerEnd(g_arrowCol, 140, 24);
+    layerBegin();
+    for (int k = 0; k < 3; k++) {
+      P8 a = tri[k], b = tri[(k + 1) % 3];
+      int dx = b.x - a.x, dy = b.y - a.y, adx = dx < 0 ? -dx : dx, ady = dy < 0 ? -dy : dy;
+      int len = adx > ady ? adx + (ady * 3 >> 3) : ady + (adx * 3 >> 3);
+      if (len <= 0 || k == 2)  // the back edge left open (it joins the carpet)
+        continue;
+      int w8 = 9;
+      int ox = (int)hud::udiv((u32)(ady * w8), (u32)len), oy = (int)hud::udiv((u32)(adx * w8), (u32)len);
+      ox = dy < 0 ? -ox : ox, oy = dx < 0 ? -oy : oy;
+      P8 q[4] = { { a.x - ox, a.y + oy }, { b.x - ox, b.y + oy }, { b.x + ox, b.y - oy }, { a.x + ox, a.y - oy } };
+      long long ar = 0;
+      for (int j = 0; j < 4; j++)
+        ar += (long long)q[j].x * q[(j + 1) & 3].y - (long long)q[(j + 1) & 3].x * q[j].y;
+      if (ar < 0) {
+        P8 t = q[1];
+        q[1] = q[3], q[3] = t;
+      }
+      fillConvexA(q, 4, g_arrowCol, 16);
+    }
+    layerEnd(g_arrowCol, 235, 80);
+  }
+  if (g_theme == 1 && !(am >= 30 && am <= 60)) {  // neon: the head hollow, a bright rim (v3.54: not on a slanting turn: it sat askew)
+    int iu = cz * hw * 8 / 10 >> 10, iz = -su * hw * 8 / 10 >> 10;
+    int cu = u + (su * hw * 5 / 10 >> 10), czz = z + (cz * hw * 5 / 10 >> 10);
+    int ku = u + (su * hw * 17 / 10 >> 10), kz = z + (cz * hw * 17 / 10 >> 10);
+    P8 in3[3] = { gp(cu + iu, czz + iz), gp(ku, kz), gp(cu - iu, czz - iz) };
+    fillConvexA(in3, 3, kDark, 13);
+  }
+}
+
+// how the maneuver turns: degrees (right positive), U-turn; false: not a turn this drawing knows (roundabouts, arrival, ferry)
+bool turnOf(const State &st, int &turn, bool &uturn) {
+  int a = st.angle < -180 ? -180 : st.angle > 180 ? 180 : st.angle, m = a < 0 ? -a : a;
+  bool lht = st.side == 1;
+  uturn = false;
+  switch (st.type) {
+    case 1: case 20: turn = -90; return true;
+    case 2: case 21: turn = 90; return true;
+    case 47: turn = -135; return true;
+    case 48: turn = 135; return true;
+    case 49: case 13: case 52: case 22: turn = -45; return true;
+    case 50: case 14: case 53: case 23: turn = 45; return true;
+    case 51: case 3: case 5: case 0: turn = 0; break;
+    case 8: turn = (a ? a < 0 : lht) ? -45 : 45; return true;
+    case 9: turn = lht ? 30 : -30; return true;
+    case 4: case 18: case 26: return false;  // v1.0: U-turns as the flat picture (laid on the ground they came back over the text)
+    default:
+      if (st.type == 6 || st.type == 7 || st.type == 19 || (st.type >= 28 && st.type <= 46) || st.type == 10 || st.type == 11 ||
+          st.type == 12 || st.type == 27 || (st.type >= 15 && st.type <= 17) || st.type == 24 || st.type == 25)
+        return false;
+      turn = 0;
+  }
+  // by the angle (no turn type, future types)
+  if (m <= 20)
+    turn = 0;
+  else if (m <= 65)
+    turn = a < 0 ? -45 : 45;
+  else if (m <= 125)
+    turn = a < 0 ? -90 : 90;
+  else if (m <= 165)
+    turn = a < 0 ? -135 : 135;
+  else
+    return false;  // a U-turn by its angle: the flat picture too
+  return true;
+}
+
+// roundabouts, arrival, ferry: the plugin's own picture (hud::shapeOf), large, over the road
+void shapeBox(const State &st, int bx, int by, int bw, Rgb col);
+void shapePicture(const State &st) {
+  shapeBox(st, 104, kMidTop, 166, g_arrowCol);  // the 240 x 120 box to 166 x 83
+}
+// v3.7: the maneuver's flat picture (hud::shapeOf, 240 x 120 units) into a box bw px wide at (bx, by)
+void shapeBox(const State &st, int bx, int by, int bw, Rgb col) {
+  alignas(8) static hud::Shape s;
+  s = hud::shapeOf((u32)st.type, st.angle, (u32)st.side);
+  for (u32 i = 0; i < s.n; i++) {
+    P8 q[hud::kPiecePts];
+    u32 k = s.k[i] < hud::kPiecePts ? s.k[i] : hud::kPiecePts;
+    for (u32 j = 0; j < k; j++) {
+      q[j].x = bx * 8 + s.p[i][j].x * bw * 8 / 240;
+      q[j].y = by * 8 + s.p[i][j].y * bw * 8 / 240;
+    }
+    if (s.t[i] == 1)
+      fillConvexA(q, k, kGrey, 16);  // the other roads, under
+  }
+  // v3.54 (the driver: "anything that jars": the U-turn a flat sticker beside the carpets): the way as glass, a translucent body with a
+  // bright rim, as the carpet
+  layerBegin();
+  for (u32 i = 0; i < s.n; i++) {
+    if (s.t[i] == 1)
+      continue;
+    P8 q[hud::kPiecePts];
+    u32 k = s.k[i] < hud::kPiecePts ? s.k[i] : hud::kPiecePts;
+    for (u32 j = 0; j < k; j++) {
+      q[j].x = bx * 8 + s.p[i][j].x * bw * 8 / 240;
+      q[j].y = by * 8 + s.p[i][j].y * bw * 8 / 240;
+    }
+    fillConvexA(q, k, col, 16);
+  }
+  layerGlass(col);
+}
+
+
+const char *unitName(int u) {
+  alignas(8) static const char *const k[5] = { "km", "mi", "m", "yd", "ft" };
+  return u >= 0 && u < 5 ? k[u] : "";
+}
+
+// a route: the street on top, the distance big on the left, the road with its lanes and the arrow on the right, what is left below
+// v1.5: each lane's directions painted on the road, as the arrows on a real road. Each mark is drawn as one smooth shape: strokes
+// with round ends and joins (the distance to each piece of a polyline, squared, against the stroke's half-width squared: no gaps
+// where pieces meet) and a head, designed in a lane 40 units wide (x right, y up the road), placed at the lane's bottom and taken
+// towards the vanishing point as it goes up the road (narrower and leaning, as paint seen from the seat). The way to take from the
+// lane cyan, its other ways white; good / preferred lanes bright, the rest dim.
+struct MarkMap {
+  int bx, by, vx, d, s, invD;  // 1/8 px: the lane's bottom centre, the vanishing x; d = rows to the horizon (px); s = px per unit x256
+  P8 at(int x4, int y4) const {  // a point of the design, in units x4 (quarter units)
+    // up the road y units: y * s / 256 px up; across: towards the vanishing point by the height's share of the way to the horizon
+    // v3.73: x 0.56 (was 0.375: the redrawn marks' branch and heads ran together; v3.43 had found 0.75 too tall)
+    int up8 = y4 * s * 9 >> 11;                    // 1/8 px (x4 units * s/256 px * 8 / 4), laid on the road
+    int k = (d * 8 - up8) * invD >> 8;              // the remaining share x256 (invD = 65536 / (d*8))
+    int x8 = bx + (x4 * s >> 7) - vx;              // across, 1/8 px from the vanishing x at the bottom
+    P8 p;
+    p.x = vx + (x8 * k >> 8);
+    p.y = by - up8;
+    return p;
+  }
+};
+// a lane's mark is gathered first (its strokes' points and its heads, each with its colour), then drawn in one pass: each sample
+// takes the first piece it falls in (cyan before white), so where pieces overlap nothing is drawn twice (a dim lane's joins stayed
+// brighter otherwise)
+struct MarkPiece {
+  u8 kind, cyan;  // 0 a stroke over pts[a..b), 1 a head over pts[a..a+3)
+  u8 a, b;
+};
+alignas(8) static P8 g_mkPt[64];
+alignas(8) static MarkPiece g_mkPc[16];
+alignas(8) static u32 g_mkNp, g_mkNc;
+void mkStart(bool cyan) {
+  if (g_mkNc < 16)
+    g_mkPc[g_mkNc] = { 0, (u8)cyan, (u8)g_mkNp, (u8)g_mkNp };
+}
+void mkPoint(const P8 &p) {
+  if (g_mkNp < 64 && g_mkNc < 16) {
+    g_mkPt[g_mkNp++] = p;
+    g_mkPc[g_mkNc].b = (u8)g_mkNp;
+  }
+}
+void mkEnd() {
+  if (g_mkNc < 16)
+    g_mkNc++;
+}
+void mkHead(const MarkMap &m, int ax, int ay, int bx, int by, int cx, int cy, bool cyan) {
+  if (g_mkNp + 3 > 64 || g_mkNc >= 16)
+    return;
+  g_mkPc[g_mkNc++] = { 1, (u8)cyan, (u8)g_mkNp, (u8)(g_mkNp + 3) };
+  g_mkPt[g_mkNp++] = m.at(ax, ay);
+  g_mkPt[g_mkNp++] = m.at(bx, by);
+  g_mkPt[g_mkNp++] = m.at(cx, cy);
+}
+bool inPiece(const MarkPiece &pc, int x, int y, long long w2) {
+  if (pc.kind == 1) {
+    const P8 &a = g_mkPt[pc.a], &b = g_mkPt[pc.a + 1], &c = g_mkPt[pc.a + 2];
+    long long d1 = (long long)(b.x - a.x) * (y - a.y) - (long long)(b.y - a.y) * (x - a.x);
+    long long d2 = (long long)(c.x - b.x) * (y - b.y) - (long long)(c.y - b.y) * (x - b.x);
+    long long d3 = (long long)(a.x - c.x) * (y - c.y) - (long long)(a.y - c.y) * (x - c.x);
+    return (d1 >= 0 && d2 >= 0 && d3 >= 0) || (d1 <= 0 && d2 <= 0 && d3 <= 0);
+  }
+  for (u32 i = pc.a; i + 1 < pc.b; i++) {
+    long long ax = g_mkPt[i].x, ay = g_mkPt[i].y, dx = g_mkPt[i + 1].x - ax, dy = g_mkPt[i + 1].y - ay;
+    long long qx = x - ax, qy = y - ay, dot = qx * dx + qy * dy, len2 = dx * dx + dy * dy;
+    if (dot <= 0) {
+      if (qx * qx + qy * qy <= w2)
+        return true;
+    } else if (dot >= len2) {
+      long long rx = qx - dx, ry = qy - dy;
+      if (rx * rx + ry * ry <= w2)
+        return true;
+    } else {
+      long long cr = qx * dy - qy * dx;
+      if (cr * cr <= w2 * len2)
+        return true;
+    }
+  }
+  return false;
+}
+alignas(8) int g_markTop8 = 99999;  // v3.73: the lane marks' highest point this frame (1/8 px), for the floating darts above them
+void mkDraw(int hw, u32 a16) {
+  if (!g_mkNp)
+    return;
+  int x0 = g_mkPt[0].x, x1 = x0, y0 = g_mkPt[0].y, y1 = y0;
+  for (u32 i = 1; i < g_mkNp; i++) {
+    x0 = g_mkPt[i].x < x0 ? g_mkPt[i].x : x0;
+    x1 = g_mkPt[i].x > x1 ? g_mkPt[i].x : x1;
+    y0 = g_mkPt[i].y < y0 ? g_mkPt[i].y : y0;
+    y1 = g_mkPt[i].y > y1 ? g_mkPt[i].y : y1;
+  }
+  g_markTop8 = y0 - hw < g_markTop8 ? y0 - hw : g_markTop8;
+  int px0 = (x0 - hw) >> 3, px1 = ((x1 + hw) >> 3) + 1, py0 = (y0 - hw) >> 3, py1 = ((y1 + hw) >> 3) + 1;
+  px0 = px0 < 0 ? 0 : px0;
+  py0 = py0 < 0 ? 0 : py0;
+  px1 = px1 > W ? W : px1;
+  py1 = py1 > kSafeBottom + 1 ? kSafeBottom + 1 : py1;
+  long long w2 = (long long)hw * hw;
+  for (int py = py0; py < py1; py++)
+    for (int px = px0; px < px1; px++) {
+      u32 nw = 0, nc = 0;
+      for (int sy = 1; sy < 8; sy += 2)
+        for (int sx = 1; sx < 8; sx += 2) {
+          int x = px * 8 + sx, y = py * 8 + sy;
+          int hit = -1;
+          for (int pass = 1; pass >= 0 && hit < 0; pass--)  // cyan pieces first
+            for (u32 k = 0; k < g_mkNc && hit < 0; k++)
+              if (g_mkPc[k].cyan == pass && inPiece(g_mkPc[k], x, y, w2))
+                hit = pass;
+          nc += hit == 1;
+          nw += hit == 0;
+        }
+      if (nc)
+        blend(px, py, kCyan, nc * a16 >> 4);
+      if (nw)
+        blend(px, py, kWhite, nw * a16 >> 4);
+    }
+}
+// one way of a lane: -1 left, 1 right, 0 straight, 2 / -2 a U-turn to the right / left. Every way starts at the lane's bottom
+// (0, 0), so the stem is part of each, and they meet without a gap. The design in quarter units, the lane 40 units = 160 wide:
+// v1.5: all as tall (to 102): straight on up to 70 and its head; a turn up to 60, round a quarter circle to (38, 80) and its head
+// sideways; a U-turn up to 60, round a half circle 48 across to 102, down to 28 and its head down to 0
+// v3.73 (the driver: "the lane arrows on the road, straight + right looks odd: redraw them all"): as Korean road paint. Units: half a
+// lane 20, the marks up to 102. Straight: the stem to 70, its head 66 .. 102 (44 wide). A turn alone: the stem to 50, a round
+// corner (radius 16) into a short bar at 66 and the head sideways (tip 48 out). A turn with straight on (combo): a branch off the
+// stem at 22, round (radius 12) into a bar at 34 and a smaller head (tip 42 out, 36 tall), clear below the straight head. U-turn: up
+// to 56, a half circle 40 across to 96, down to 34 and its head down.
+void markWay(const MarkMap &m, int way, bool cyan, bool combo = false) {
+  mkStart(cyan);
+  mkPoint(m.at(0, 0));
+  if (way == 0) {
+    mkPoint(m.at(0, 70));
+    mkEnd();
+    mkHead(m, -22, 66, 0, 102, 22, 66, cyan);
+  } else if (way == 3 || way == -3) {  // v3.73: a diagonal (20 .. 70 degrees): the stem, then on at 45 degrees, its head that way
+    int sx = way > 0 ? 1 : -1;
+    int y0 = combo ? 26 : 48, e = combo ? 16 : 22;
+    mkPoint(m.at(0, y0));
+    mkPoint(m.at(sx * e, y0 + e));
+    mkEnd();
+    int hx = sx * e, hy = y0 + e, t = combo ? 24 : 30, w = combo ? 15 : 19;  // the head: tip t on along 45 degrees, half width w
+    mkHead(m, hx - sx * w * 7 / 10, hy + w * 7 / 10, hx + sx * t * 7 / 10, hy + t * 7 / 10, hx + sx * w * 7 / 10, hy - w * 7 / 10, cyan);
+  } else if (way == 1 || way == -1) {
+    int sx = way;
+    int y0 = combo ? 22 : 50, r = combo ? 12 : 16;
+    mkPoint(m.at(0, y0));
+    for (int t = 15; t <= 90; t += 15)
+      mkPoint(m.at(sx * (r - (hud::icos(t) * r >> 10)), y0 + (hud::isin(t) * r >> 10)));
+    int yb = y0 + r, xb = combo ? 24 : 28;
+    mkPoint(m.at(sx * xb, yb));
+    mkEnd();
+    if (combo)
+      mkHead(m, sx * xb, yb + 18, sx * 42, yb, sx * xb, yb - 18, cyan);
+    else
+      mkHead(m, sx * xb, yb + 22, sx * 48, yb, sx * xb, yb - 22, cyan);
+  } else {
+    int sx = way > 0 ? 1 : -1;
+    mkPoint(m.at(0, 56));
+    for (int t = 15; t <= 165; t += 15) {
+      int ux = 20 - (hud::icos(t) * 20 >> 10), uy = 56 + (hud::isin(t) * 40 >> 10);
+      mkPoint(m.at(sx * ux, uy));
+    }
+    mkPoint(m.at(sx * 40, 56));
+    mkPoint(m.at(sx * 40, 34));
+    mkEnd();
+    mkHead(m, sx * 40 - 18, 34, sx * 40, 8, sx * 40 + 18, 34, cyan);
+  }
+}
+// zm: where on the road the marks are painted (iso z): a little before the turn, so that they come nearer and grow as the car does
+// skip: a lane whose mark is left out (the arrow is drawn up it instead), -1 none
+void drawLaneMarks(const State &st, int n, int zm, u32 skipMask = 0) {  // v3.43: skipMask: the lanes the arrows run up
+  int lw = 512 * kInvN[n] >> 12;  // a lane's width (iso)
+  const int z0 = zm;
+  for (int i = 0; i < n; i++) {
+    const Lane &ln = st.lanes[i];
+    bool hlOnly = !ln.na && ln.hl != 1000;  // v3.5: a lane to take with its highlight angle only ("2/90/" in the log): that way
+    if ((!ln.na && !hlOnly) || (skipMask >> i & 1))
+      continue;
+    int u = -256 + ((2 * i + 1) * 256 * kInvN[n] >> 12);
+    P8 b = gp(u, z0), r = gp(u + lw / 2, z0);
+    MarkMap m;
+    m.bx = b.x;
+    m.by = b.y;
+    // v3.73 (the driver's look at the redrawn marks: the outer lanes' arrows lay over sideways): each mark upright, narrowing to its
+    // own middle (was leaning to the road's vanishing point: an outer lane's straight arrow read as a diagonal)
+    m.vx = b.x;
+    m.d = (b.y >> 3) - kHorizon;
+    m.d = m.d < 8 ? 8 : m.d;
+    m.invD = hud::udiv(65536, m.d * 8);
+    int halfPx8 = r.x - b.x;  // half the lane, 1/8 px
+    m.s = halfPx8 * 32 / 20;  // px per unit x256 (half a lane = 20 units)
+    // v3.79 (the driver's photo: "these ugly floor arrows: the floor arrows matter!"): at the bottom (nearest) they grew to 21 px
+    // with 2-unit paint and blurred into blobs on the HUD: one size, 22 px tall (s 420), the paint 1.5 units (finer, crisper heads)
+    m.s = m.s < 420 ? 420 : m.s > 420 ? 420 : m.s;  // one size in every lane count (22 px tall)
+    int hw = m.s * 12 >> 8;  // the paint's half-width: 1.5 units (1/8 px)
+    hw = hw < 9 ? 9 : hw;
+    g_mkNp = g_mkNc = 0;
+    bool hasStraight = false;  // v3.73: a turn beside straight on is a branch off the stem
+    for (u32 k = 0; k < (hlOnly ? 1u : ln.na) && k < 4; k++) {
+      int a = hlOnly ? ln.hl : ln.ang[k];
+      hasStraight = hasStraight || (a < 20 && a > -20);
+    }
+    for (u32 k = 0; k < (hlOnly ? 1u : ln.na) && k < 4; k++) {
+      int a = hlOnly ? ln.hl : ln.ang[k], am = a < 0 ? -a : a;
+      int way = am < 20 ? 0 : am >= 150 ? (a > 0 && a < 180 ? 2 : -2) : am <= 70 ? (a < 0 ? -3 : 3) : (a < 0 ? -1 : 1);
+      markWay(m, way, hlOnly || (ln.hl != 1000 && ln.hl == ln.ang[k]), hasStraight && way != 0 && way != 2 && way != -2);
+    }
+    if (ln.status >= 2)
+      mkDraw(hw * 3, 2);  // v3.79: a soft glow round the lanes to take
+    mkDraw(hw, ln.status >= 2 ? 16 : ln.status >= 1 ? 12 : 6);  // v1.5: as paint on the road; v3.35: the lanes to take bright, the rest dim
+  }
+}
+
+// v1.5: the arrival: a bar across the road where the route ends and a chequered flag standing there (on the destination's side)
+void flagRect(int x0, int y0, int x1, int y1, Rgb c) {
+  P8 q[4] = { { x0 * 8, y0 * 8 }, { x1 * 8, y0 * 8 }, { x1 * 8, y1 * 8 }, { x0 * 8, y1 * 8 } };
+  fillConvexA(q, 4, c, 16);
+}
+// v3.7: the arrival: a chequered finish line across the road at the end (white squares, the dark ones the road), and a location pin
+// standing on it, floating a little (up and down every 250 ms); it fades in over 0.8 s when it comes (it popped up). Nearer than
+// 30 m the pin's ring glows in and out. The pin on the side the destination is (types 24 / 25).
+int shownM(const State &st);  // below
+// v3.13: the arrival in every theme as a jewel-like pin: a soft halo, a fine white rim, the body in the theme's colour with a light
+// highlight up left, a glowing white core instead of a hole, its light on the ground; rings spreading on the ground round its foot
+// (every 125 ms a step), the finish line glowing and fading out to the sides; near (50 m) "도착" in a dark pill over it
+alignas(8) static const short kCos16[16] = { 1024, 946, 724, 392, 0, -392, -724, -946, -1024, -946, -724, -392, 0, 392, 724, 946 };
+void disc8(int cx8, int cy8, int rx8, int ry8, Rgb c, u32 a16) {  // an ellipse, 1/8 px
+  P8 q[16];
+  for (int k = 0; k < 16; k++) {
+    q[k].x = cx8 + (kCos16[k] * rx8 >> 10);
+    q[k].y = cy8 + (kCos16[(k + 4) & 15] * ry8 >> 10);
+  }
+  fillConvexA(q, 16, c, a16);
+}
+Rgb mixW(Rgb c, int k) {  // towards white, k / 256
+  Rgb o = { (u8)(c.r + ((255 - c.r) * k >> 8)), (u8)(c.g + ((255 - c.g) * k >> 8)), (u8)(c.b + ((255 - c.b) * k >> 8)) };
+  return o;
+}
+void pinLux(int bx, int by, int r, Rgb col, u32 a, bool glow) {  // the tip at (bx, by), the head's radius r (px)
+  int cy = by - (r * 17 >> 3);
+  alignas(8) const Rgb white = { 255, 255, 255 };
+  if (glow) {
+    disc8(bx * 8, cy * 8, (r + 7) * 8, (r + 7) * 8, col, a * 2 >> 4);
+    disc8(bx * 8, cy * 8, (r + 4) * 8, (r + 4) * 8, col, a * 3 >> 4);
+  }
+  // the rim: the shape 1 px larger in white, then the body over it
+  disc8(bx * 8, cy * 8, r * 8 + 9, r * 8 + 9, white, a * 12 >> 4);
+  P8 tipR[3] = { { bx * 8 - r * 6 - 9, cy * 8 + r * 5 }, { bx * 8, by * 8 + 10 }, { bx * 8 + r * 6 + 9, cy * 8 + r * 5 } };
+  fillConvexA(tipR, 3, white, a * 12 >> 4);
+  disc8(bx * 8, cy * 8, r * 8, r * 8, col, a);
+  P8 tip[3] = { { bx * 8 - r * 6, cy * 8 + r * 5 }, { bx * 8, by * 8 }, { bx * 8 + r * 6, cy * 8 + r * 5 } };
+  fillConvexA(tip, 3, col, a);
+  disc8(bx * 8 - r * 3, cy * 8 - r * 3, r * 4, r * 3, mixW(col, 150), a * 7 >> 4);  // the highlight up left
+  disc8(bx * 8, cy * 8, r * 4, r * 4, mixW(col, 120), a * 10 >> 4);              // the core: a glow, then white
+  disc8(bx * 8, cy * 8, r * 3, r * 3, white, a);
+}
+alignas(8) int g_flagPart = 0;  // v3.14: 0 all, 1 the ground (the line, the rings, the light), 2 the pin and its tag
+void drawFlag(const State &st, int zEnd, u32 now) {
+  alignas(8) static u32 tFirst = 0, tLast = 0;
+  if (!tLast || now - tLast > 3000)
+    tFirst = now;
+  tLast = now;
+  u32 a = now - tFirst >= 800 ? 16u : 2u + (now - tFirst) * 14u / 800u;
+  Rgb col = g_theme == 1 ? kNeonPink : accent();
+  Rgb ring = g_theme == 1 ? kNeonCyan : col;
+  alignas(8) const Rgb white = { 255, 255, 255 };
+  int u = st.type == 24 ? -190 : st.type == 25 ? 190 : 0;  // v3.14: the destination's side, out at the road's edge
+  P8 b = gp(u, zEnd);
+  int bx = b.x >> 3, by = b.y >> 3;
+  int ht = 34 + (580 - zEnd) * 20 / 180;  // 34 px far .. 54 px near
+  ht = ht < 30 ? 30 : ht > 56 ? 56 : ht;
+  int r = ht * 3 / 10;
+  if (g_flagPart)
+    r = 12;  // v3.14: with the car: a steady size (far off it was small)
+  if (g_flagPart != 2) {
+  // the finish line: a glow under it, its squares fading out to the sides
+  gQuad(-300, zEnd - 30, 300, zEnd - 30, 300, zEnd + 12, -300, zEnd + 12, col, a * 3 >> 4);
+  for (int r = 0; r < 2; r++)
+    for (int c = 0; c < 8; c++)
+      if (((r + c) & 1) == 0) {
+        int u0 = -256 + c * 64, z0 = zEnd - 18 + r * 18;
+        int side = c < 4 ? 3 - c : c - 4;  // 0 in the middle .. 3 at the edge
+        gQuad(u0, z0, u0 + 64, z0, u0 + 64, z0 + 18, u0, z0 + 18, white, a * (u32)(14 - side * 3) >> 4);
+      }
+  // rings spreading on the ground from its foot (iso units are round on the ground)
+  for (int k = 0; k < 2; k++) {
+    int st8 = (int)(((now / 125) + (u32)k * 4) & 7);
+    int R = 36 + st8 * 16;  // 36 .. 148
+    u32 ra = a * (u32)(9 - st8) >> 4;
+    for (int i = 0; i < 16; i++) {
+      int j = (i + 1) & 15;
+      int ui = u + (kCos16[i] * R >> 10), zi = zEnd + (kCos16[(i + 4) & 15] * R >> 10);
+      int uj = u + (kCos16[j] * R >> 10), zj = zEnd + (kCos16[(j + 4) & 15] * R >> 10);
+      int uo = u + (kCos16[i] * (R + 7) >> 10), zo = zEnd + (kCos16[(i + 4) & 15] * (R + 7) >> 10);
+      int up = u + (kCos16[j] * (R + 7) >> 10), zp = zEnd + (kCos16[(j + 4) & 15] * (R + 7) >> 10);
+      gQuad(ui, zi, uj, zj, up, zp, uo, zo, ring, ra);
+    }
+  }
+  disc8(bx * 8, by * 8, r * 10, r * 3, col, a * 5 >> 4);  // its light on the ground
+  }
+  if (g_flagPart == 1)
+    return;
+  alignas(8) static const u8 kBob[4] = { 0, 1, 2, 1 };
+  int tipY = by - 3 - kBob[(now / 250) & 3];
+  if (tipY - (r * 17 >> 3) - r < 42)
+    tipY = 42 + r + (r * 17 >> 3);
+  pinLux(bx, tipY, r, col, a, true);
+  if (shownM(st) <= 50) {  // beside the head (over it, it hid the head)
+    const char *lab = st.type == 24 ? "왼쪽 도착" : st.type == 25 ? "오른쪽 도착" : "도착";  // v3.14: the destination's side
+    int lw = textWidth(kSmall, lab) + 14, hy = tipY - (r * 17 >> 3);
+    int lx = bx - lw / 2, ly = by + 6;  // v3.14: on the ground under the pin (over it, the car or the pin came under it)
+    lx = lx < 4 ? 4 : lx + lw > W - 4 ? W - 4 - lw : lx;
+    (void)hy;
+    text(kSmall, lx + 7, ly - 2, lab, white);  // v3.38: no box round it
+  }
+}
+
+// v3.52 (the driver: "다음 회전 rather than 다음 안내?"): far, a turn or U-turn named as such; anything else (straight on, an exit, a
+// toll gate) stays "다음 안내"
+const char *nextLabel(const State &st) {
+  int t = 0;
+  bool u = false;
+  bool k = turnOf(st, t, u);
+  return (k && (t != 0 || u)) || st.type == 4 || st.type == 18 || st.type == 26 ? "다음 회전" : "다음 안내";
+}
+const int kFarTurnM = 300;  // v1.9: farther, a turn is shown as straight on (v3.38, the driver: the turn's arrow within 300 m only, was 1 km)
+// v3.3: the distance in metres as the HUD shows it: the iPhone's text ("1.5" km, "800" m) with its unit; the number when no text.
+// The 2026-12-17 drive: turns shown more than 1 km ahead (the number 0 while the text said km). Integer only.
+int shownM(const State &st) {
+  int whole = 0, frac = 0, fd = 0;
+  bool any = false, dot = false;
+  for (const char *p = st.distS; *p; p++) {
+    if (*p >= '0' && *p <= '9') {
+      any = true;
+      if (!dot)
+        whole = whole * 10 + (*p - '0');
+      else if (fd < 2) {
+        frac = frac * 10 + (*p - '0');
+        fd++;
+      }
+    } else if ((*p == '.' || *p == ',') && any)
+      dot = true;
+    else if (any && *p != ' ')
+      break;
+  }
+  if (!any)
+    return st.dist;
+  int f1000 = fd == 0 ? 0 : fd == 1 ? frac * 100 : frac * 10;  // the fraction in thousandths
+  int m;
+  if (st.units == 0)
+    m = whole * 1000 + f1000;  // km
+  else if (st.units == 1)
+    m = whole * 1609 + f1000 * 1609 / 1000;  // mi
+  else if (st.units == 3)
+    m = whole * 914 / 1000;  // yd
+  else if (st.units == 4)
+    m = whole * 305 / 1000;  // ft
+  else
+    m = whole;  // m
+  return m;
+}
+int metersOf(const char *distS, int num, int units) {  // v3.43: shownM for any distance text (the route's rest too)
+  int whole = 0, frac = 0, fd = 0;
+  bool any = false, dot = false;
+  for (const char *p = distS; *p; p++) {
+    if (*p >= '0' && *p <= '9') {
+      any = true;
+      if (!dot)
+        whole = whole * 10 + (*p - '0');
+      else if (fd < 2) {
+        frac = frac * 10 + (*p - '0');
+        fd++;
+      }
+    } else if ((*p == '.' || *p == ',') && any)
+      dot = true;
+    else if (any && *p != ' ')
+      break;
+  }
+  if (!any)
+    return num;
+  int f1000 = fd == 0 ? 0 : fd == 1 ? frac * 100 : frac * 10;  // the fraction in thousandths
+  int m;
+  if (units == 0)
+    m = whole * 1000 + f1000;  // km
+  else if (units == 1)
+    m = whole * 1609 + f1000 * 1609 / 1000;  // mi
+  else if (units == 3)
+    m = whole * 914 / 1000;  // yd
+  else if (units == 4)
+    m = whole * 305 / 1000;  // ft
+  else
+    m = whole;  // m
+  return m;
+}
+int remShownM(const State &st) { return st.remS[0] ? metersOf(st.remS, st.rem, st.remU) : -1; }  // v3.43: what is left of the route, m; -1 none
+// v3.7: the cards theme's frames and boxes (v3.10: the fighter-jet theme is gone; the cards' route screen is a map card)
+// v3.13: frames and boxes with round corners (radius 3), the corners' pixels softened
+void boxLine(int x0, int y0, int x1, int y1, Rgb c, u32 a) {  // a frame 1 px
+  for (int x = x0 + 3; x <= x1 - 3; x++) {
+    blend(x, y0, c, a);
+    blend(x, y1, c, a);
+  }
+  for (int y = y0 + 3; y <= y1 - 3; y++) {
+    blend(x0, y, c, a);
+    blend(x1, y, c, a);
+  }
+  alignas(8) static const signed char kArc[5][3] = { { 2, 0, 16 }, { 1, 1, 12 }, { 0, 2, 16 }, { 1, 0, 6 }, { 0, 1, 6 } };
+  for (int k = 0; k < 5; k++) {
+    int dx = kArc[k][0], dy = kArc[k][1];
+    u32 aa = a * (u32)kArc[k][2] >> 4;
+    blend(x0 + dx, y0 + dy, c, aa);
+    blend(x1 - dx, y0 + dy, c, aa);
+    blend(x0 + dx, y1 - dy, c, aa);
+    blend(x1 - dx, y1 - dy, c, aa);
+  }
+}
+void boxFill(int x0, int y0, int x1, int y1, Rgb c, u32 a) {
+  for (int y = y0; y <= y1; y++) {
+    int in = y - y0 < 3 ? 3 - (y - y0) : y1 - y < 3 ? 3 - (y1 - y) : 0;  // the corners cut round
+    in = in == 3 ? 2 : in == 2 ? 1 : in == 1 ? 0 : 0;
+    for (int x = x0 + in; x <= x1 - in; x++)
+      blend(x, y, c, a);
+  }
+}
+void routeTexts(const State &st, char *num, u32 nn, char *rem, u32 rn, char *street, u32 sn) {
+  u32 k = 0;
+  for (const char *p = st.distS; *p && k + 1 < nn; p++)
+    if ((*p >= '0' && *p <= '9') || *p == '.' || *p == ',')
+      num[k++] = *p;
+  num[k] = 0;
+  if (!k)
+    snprintf(num, nn, "%d", st.dist);
+  rem[0] = 0;
+  if (st.remS[0])
+    snprintf(rem, rn, "남은 거리 %s%s", st.remS, unitName(st.remU));
+  if (st.exitNo[0])
+    snprintf(street, sn, "출구 %s %s", st.exitNo, st.road);
+  else
+    snprintf(street, sn, "%s", st.road);
+}
+// v3.10: the cards theme's route screen as a map card (the driver's example): on top the song (else the date and the time) and the
+// street; in the middle, right, a small road in perspective (its lanes, the centre line yellow) with the way to take on it in cyan and
+// a box at its end (the exit, the finish), the distance under it; left the maneuver in words and what is left; at the bottom an orange
+// line across and the speed under it, large
+void hLine8(int ax, int ay, int bx, int by, int h8, Rgb c, u32 a16) {  // a line as a quad, its thickness vertical (lines lying flat)
+  P8 q[4] = { { ax * 8, ay * 8 - h8 }, { bx * 8, by * 8 - h8 }, { bx * 8, by * 8 + h8 }, { ax * 8, ay * 8 + h8 } };
+  fillConvexA(q, 4, c, a16);
+}
+void vLine8(int ax, int ay, int bx, int by, int w8, Rgb c, u32 a16) {  // standing lines: the thickness across
+  P8 q[4] = { { ax * 8 - w8, ay * 8 }, { ax * 8 + w8, ay * 8 }, { bx * 8 + w8, by * 8 }, { bx * 8 - w8, by * 8 } };
+  fillConvexA(q, 4, c, a16);
+}
+const char *maneuverName(const State &st, int turn, bool known, bool uturn) {
+  if (st.type == 10 || st.type == 12 || st.type == 24 || st.type == 25 || st.type == 27)
+    return "목적지";
+  if (st.type == 4 || st.type == 18 || st.type == 26 || uturn)
+    return "유턴";
+  if (st.type == 6 || st.type == 7 || st.type == 19 || (st.type >= 28 && st.type <= 46))
+    return "회전교차로";
+  if (!known)
+    return st.exitNo[0] ? "출구" : "안내";
+  if (turn <= -120) return "왼쪽 급회전";
+  if (turn <= -60) return "좌회전";
+  if (turn < 0) return "왼쪽 방향";
+  if (turn >= 120) return "오른쪽 급회전";
+  if (turn >= 60) return "우회전";
+  if (turn > 0) return "오른쪽 방향";
+  return "직진";
+}
+const int kMcL = 146, kMcR = 246, kMcB = 98, kMcT = 50, kMcTL = 184, kMcTR = 208;  // the small road: its bottom and its far end
+inline int mcX(int i, int n, int y) {  // the lane line i of n at row y (kMcT .. kMcB): kInvN for 1 / n, 48 rows (/ 48: a constant)
+  int xb = kMcL + ((kMcR - kMcL) * i * kInvN[n] >> 12), xt = kMcTL + ((kMcTR - kMcTL) * i * kInvN[n] >> 12);
+  return xt + (xb - xt) * (y - kMcT) / (kMcB - kMcT);
+}
+struct ModeLook;
+ModeLook arrowLook();  // v3.23: below, with the chevrons
+void chevronLux(int cx, int cy, int s8, int dir, const ModeLook &ml, u32 a, bool lit);
+extern u32 g_fastUntil;
+extern int g_chevF[2];
+void cardChevrons(const P8 *path, int np, u32 now);
+void screenCards(const State &st, const Info &in, u32 now) {
+  alignas(8) static char num[32], rem[48], street[160];
+  routeTexts(st, num, sizeof num, rem, sizeof rem, street, sizeof street);
+  bool red = g_w.on && g_w.red && ((now / 300) & 1);
+  g_arrowCol = red ? kRed : kCyan;
+  alignas(8) const Rgb warm = { 255, 236, 200 }, yel = { 250, 200, 60 };
+  // the top: the song, else the date and the time; the street (the warning in its place)
+  alignas(8) char d[40], tm[16], top[200];
+  dateTime(d, sizeof d, tm, sizeof tm);
+  if (st.song[0] && g_songVisible)
+    snprintf(top, sizeof top, "♪ %s", st.song);
+  else
+    snprintf(top, sizeof top, "%s  %s", d, tm);
+  textCentre(kSmall, W / 2, 0, top, warm, 240);
+  // the turn: far ones (over 1 km) straight on, as on the other themes
+  int turn = 0;
+  bool uturn = false;
+  bool known = turnOf(st, turn, uturn);
+  const char *name = maneuverName(st, turn, known, uturn);
+  bool arriveType = st.type == 10 || st.type == 12 || st.type == 24 || st.type == 25 || st.type == 27;
+  bool uType = st.type == 4 || st.type == 18 || st.type == 26;
+  int dm = shownM(st);
+  if (dm > kFarTurnM && !arriveType) {
+    known = true;
+    turn = 0;
+    uType = false;
+  }
+  // the lanes (the iPhone's own for this junction only, as v3.5), else two
+  int nl = st.laneOwn != 2 ? st.nl : 0;  // v3.43 (the driver: "the lanes sooner"): held ones of this junction too
+  int n = nl > 0 ? (nl > 6 ? 6 : nl) : 2;
+  int li = n >> 1, liA = -1, liB = -1;  // v3.43: the lanes to take, first .. last (the way spans them)
+  if (nl > 0) {
+    int first = -1, last = -1;
+    for (int pass = 2; pass >= 1 && first < 0; pass--)
+      for (int i = 0; i < n; i++)
+        if ((int)st.lanes[i].status == pass) {
+          first = first < 0 ? i : first;
+          last = i;
+        }
+    if (first >= 0)
+      li = turn > 0 ? last : turn < 0 ? first : (first + last) >> 1, liA = first, liB = last;
+  } else
+    li = turn < 0 ? 0 : 1;
+  // v3.20: the road. A turn ends our road at the junction (row yb): its lines stop there and a side road opens out to the turn's side
+  // (the driver: lanes running on past a turn read as "straight on"). Straight on: the whole road, its lanes dashed.
+  int yb = 82 - (dm < 0 ? 0 : dm > 300 ? 300 : dm) * 22 / 300;  // the junction: row 60 (300 m and more) .. 82 (at it)
+  bool junction = known && turn && !uType;
+  int dirT = turn > 0 ? 1 : -1;
+  {  // the street (the warning in its place); v3.35: row 25. v3.37 (the driver's photo: the way's head over the street): a turn's way
+     // rises into that row: the street then on the left, up to the picture (x 12 .. 140), scrolling when longer
+    const char *t2 = g_w.on && g_w.text[0] ? g_w.text : street;
+    Rgb c2 = g_w.on && g_w.text[0] ? (g_w.red ? kRed : kAmber) : warm;
+    if (t2[0]) {
+      if (junction)
+        textFit(kSmall, 20, 25, t2, c2, kMcL - 26);  // v3.60: x 20 (the turn signal's bar at the edge, now inside the HUD's sight)
+      else
+        textCentre(kSmall, W / 2, 25, t2, c2, 240);
+    }
+  }
+  int yTopRoad = junction ? yb + 7 : kMcT;  // our road's far end
+  // v3.35 (the driver: "the arrow and the road are drawn too differently"): every road line with a soft glow under it, as the way
+  vLine8(mcX(0, n, yTopRoad), yTopRoad, mcX(0, n, kMcB), kMcB, 22, yel, 3);
+  vLine8(mcX(0, n, yTopRoad) - 2, yTopRoad, mcX(0, n, kMcB) - 3, kMcB, 5, yel, 16);
+  vLine8(mcX(0, n, yTopRoad) + 1, yTopRoad, mcX(0, n, kMcB) + 2, kMcB, 5, yel, 16);
+  // v3.39 (the driver: "the straight line at the end like a lane: not shown"): no white edge on the right
+  for (int i = 1; i < n; i++)
+    for (int k = 0; k < 6; k += 2) {  // three dashes, longer near; none past the junction
+      int ya = kMcT + k * 8, yb2 = kMcT + (k + 1) * 8 + 2;
+      if (ya < yTopRoad)
+        continue;
+      vLine8(mcX(i, n, ya), ya, mcX(i, n, yb2), yb2, 14, kWhite, 2);
+      vLine8(mcX(i, n, ya), ya, mcX(i, n, yb2), yb2, 4, kGrey, 14);
+    }
+  if (junction) {  // the side road: its two edges out from our road to the card's side, its middle dashed
+    int edge = dirT > 0 ? mcX(n, n, yb) : mcX(0, n, yb), out = dirT > 0 ? W - 11 : kMcL - 22;  // v3.23: to x 266
+    hLine8(edge, yb - 9, out, yb - 9, 5, kWhite, 12);
+    hLine8(edge, yb + 7, out, yb + 7, 5, kWhite, 12);
+    for (int x = edge + dirT * 6; dirT > 0 ? x < out - 6 : x > out + 6; x += dirT * 12)
+      hLine8(x, yb - 1, x + dirT * 6, yb - 1, 3, kGrey, 12);
+    hLine8(mcX(0, n, yb) - 3, yb - 9, mcX(n, n, yb), yb - 9, 4, kGrey, 8);  // the far side of the junction, faint
+  }
+  // the way: a smooth path (v3.20: no sharp corner): up the lane to take, round a bend of radius 10 px into the turn's direction, out
+  // along it; the head at its end. Drawn twice: a soft glow, then the body. Headings in degrees, 0 up, 90 right.
+  // v3.43 (the driver: "several lanes to take: the guidance in each"): the way as wide as the lanes to take, up their middle
+  int span = liA >= 0 ? liB - liA + 1 : 1;
+  int lA = liA >= 0 ? liA : li, lB = liA >= 0 ? liB : li;
+  int cb = (mcX(lA, n, kMcB) + mcX(lB + 1, n, kMcB)) >> 1;
+  int ex = 0, ey = 0, hx = 0, hy = 0;  // the head's base and its tip
+  Rgb ac = g_arrowCol;
+  if (!known && !arriveType && !uType) {  // roundabouts and the rest: their own picture in the card
+    shapeBox(st, kMcL + 10, kMcT + 2, 80, ac);
+    ex = hx = kMcL + 50, ey = hy = kMcT + 20;
+  } else {
+    int yTop = junction ? yb : kMcT + 12;
+    int cTop = (mcX(lA, n, yTop) + mcX(lB + 1, n, yTop)) >> 1;
+    int target = uType ? -180 : junction ? turn : 0;  // the heading to end on
+    alignas(8) static P8 path[48];
+    int np = 0;
+    path[np++] = { cb * 8, kMcB * 8 };
+    int x8 = cTop * 8, y8 = yTop * 8, h = 0;
+    path[np++] = { x8, y8 };
+    int step = target > 0 ? 15 : -15;
+    for (int k = 0; target && k < 12 && h != target; k++) {  // the bend: 15 degrees a step, an arc of radius 10 px
+      int h2 = h + step;
+      int hm = h + step / 2;
+      x8 += hud::isin(hm) * 21 >> 10;  // 10 px x 15 degrees = 2.6 px a step (x8: 21)
+      y8 -= hud::icos(hm) * 21 >> 10;
+      h = h2;
+      path[np++] = { x8, y8 };
+    }
+    int outLen = uType ? 16 : junction ? ((turn < 0 ? -turn : turn) >= 120 ? 14 : (turn < 0 ? -turn : turn) >= 60 ? 30 : 18) : 0;
+    if (outLen) {
+      x8 += hud::isin(h) * outLen * 8 >> 10;
+      y8 -= hud::icos(h) * outLen * 8 >> 10;
+      path[np++] = { x8, y8 };
+    }
+    ex = x8 >> 3, ey = y8 >> 3;
+    hx = ex + (hud::isin(h) * 11 >> 10), hy = ey - (hud::icos(h) * 11 >> 10);
+    // v3.39 (the driver: "here too the way premium"): the body glass, faint at the bottom and fuller towards the head, fine white
+    // rims along both sides, the head with a bright rim and a pale core, a band of light running up the way every 1.8 s
+    u32 invNp = hud::udiv(1u << 12, (u32)(np > 1 ? np - 1 : 1));
+    alignas(8) const Rgb white = { 255, 255, 255 };
+    for (int glow = 1; glow >= 0; glow--) {
+      for (int i = 0; i + 1 < np; i++) {
+        u32 a = glow ? 3 : 4 + ((u32)i * invNp * 6 >> 12);  // v3.23: the path a faint rail; v3.39: 4 .. 10 up the way
+        int wide = (span - 1) * (i == 0 ? 60 : 30);  // v3.43: wider over several lanes (most at the bottom, narrowing up the way)
+        int w8a = (i == 0 ? 44 : 34) + glow * 24 + wide, w8b = 34 + glow * 24 + (span - 1) * 30;  // 5.5 px each side at the bottom, 4.2 up the path
+        P8 A = path[i], B = path[i + 1];
+        int dx = B.x - A.x, dy = B.y - A.y, adx = dx < 0 ? -dx : dx, ady = dy < 0 ? -dy : dy;
+        int len = adx > ady ? adx + (ady * 3 >> 3) : ady + (adx * 3 >> 3);
+        if (len <= 0)
+          continue;
+        int nx = -dy, ny = dx;  // the normal, scaled by w / len below
+        int oxa = (int)hud::udiv((nx < 0 ? -nx : nx) * w8a, len), oya = (int)hud::udiv((ny < 0 ? -ny : ny) * w8a, len);
+        int oxb = (int)hud::udiv((nx < 0 ? -nx : nx) * w8b, len), oyb = (int)hud::udiv((ny < 0 ? -ny : ny) * w8b, len);
+        oxa = nx < 0 ? -oxa : oxa, oya = ny < 0 ? -oya : oya, oxb = nx < 0 ? -oxb : oxb, oyb = ny < 0 ? -oyb : oyb;
+        P8 q[4] = { { A.x - oxa, A.y - oya }, { B.x - oxb, B.y - oyb }, { B.x + oxb, B.y + oyb }, { A.x + oxa, A.y + oya } };
+        long long ar = 0;
+        for (int k = 0; k < 4; k++)
+          ar += (long long)q[k].x * q[(k + 1) & 3].y - (long long)q[(k + 1) & 3].x * q[k].y;
+        if (ar < 0) {
+          P8 t = q[1];
+          q[1] = q[3];
+          q[3] = t;
+        }
+        fillConvexA(q, 4, ac, a);
+        if (i > 0)
+          disc8(A.x, A.y, w8b, w8b, ac, a);  // a round joint
+        if (!glow) {  // the rims
+          u32 ra = 5 + ((u32)i * invNp * 7 >> 12);
+          P8 l0 = { A.x - oxa, A.y - oya }, l1 = { B.x - oxb, B.y - oyb }, r0 = { A.x + oxa, A.y + oya }, r1 = { B.x + oxb, B.y + oyb };
+          edge8(l0, l1, 3, white, ra), edge8(r0, r1, 3, white, ra);
+        }
+      }
+      // v3.53 (the driver: "what is the triangle at the end": its solid head looked stuck on): no head; the way runs on 12 px past its
+      // end in four steps, narrowing to a point and fading out (the chevrons flowing in it show the way)
+      {
+        int fx = hud::isin(h), fy = -hud::icos(h);
+        int w0 = 34 + glow * 24 + (span - 1) * 30;
+        u32 a0 = glow ? 3u : 10u;
+        P8 A = { x8, y8 };
+        for (int s = 0; s < 4; s++) {
+          P8 B = { A.x + (fx * 24 >> 10), A.y + (fy * 24 >> 10) };  // 3 px a step
+          int wa = w0 * (4 - s) >> 2, wb = w0 * (3 - s) >> 2;
+          u32 a = a0 * (u32)(4 - s) >> 2;
+          if (!a)
+            break;
+          P8 q[4] = { { A.x + (-fy * wa >> 10), A.y + (fx * wa >> 10) }, { B.x + (-fy * wb >> 10), B.y + (fx * wb >> 10) },
+                      { B.x - (-fy * wb >> 10), B.y - (fx * wb >> 10) }, { A.x - (-fy * wa >> 10), A.y - (fx * wa >> 10) } };
+          long long ar = 0;
+          for (int k = 0; k < 4; k++)
+            ar += (long long)q[k].x * q[(k + 1) & 3].y - (long long)q[(k + 1) & 3].x * q[k].y;
+          if (ar < 0) {
+            P8 t = q[1];
+            q[1] = q[3];
+            q[3] = t;
+          }
+          fillConvexA(q, 4, ac, a);
+          A = B;
+        }
+      }
+    }
+    {  // v3.39: the band of light up the way
+      alignas(8) int segL2[48];
+      int L2 = 0;
+      for (int i = 0; i + 1 < np; i++) {
+        int dx = path[i + 1].x - path[i].x, dy = path[i + 1].y - path[i].y, adx = dx < 0 ? -dx : dx, ady = dy < 0 ? -dy : dy;
+        segL2[i] = adx > ady ? adx + (ady * 3 >> 3) : ady + (adx * 3 >> 3);
+        L2 += segL2[i];
+      }
+      int at = (int)(now % 1800u) * (L2 + 96) / 1800 - 48;
+      if (at > 0 && at < L2) {
+        int i = 0;
+        while (i + 1 < np - 1 && at >= segL2[i])
+          at -= segL2[i++];
+        int len = segL2[i] > 0 ? segL2[i] : 1;
+        int t = (int)hud::udiv((u32)(at << 10), (u32)len);
+        int bx = path[i].x + ((path[i + 1].x - path[i].x) * t >> 10), by = path[i].y + ((path[i + 1].y - path[i].y) * t >> 10);
+        disc8(bx, by, 40, 40, white, 5);
+        disc8(bx, by, 22, 22, white, 7);
+      }
+      g_fastUntil = now + 300;
+    }
+    cardChevrons(path, np, now);
+  }
+  // the box after the head: the exit's number, the finish's flag
+  if ((known || arriveType || uType) && (arriveType || st.exitNo[0])) {
+    int bw = arriveType ? 22 : textWidth(kSmall, st.exitNo) + 8, bh = 20;
+    int bx = hx + (hx >= ex ? 3 : -3 - bw), by = hy - bh / 2;
+    if (hy < ey - 4)
+      bx = hx - bw / 2, by = hy - bh - 2;
+    bx = bx < 10 ? 10 : bx + bw > W - 11 ? W - 11 - bw : bx;
+    by = by < 42 ? 42 : by;
+    if (arriveType)  // v3.13: the jewel pin, small
+      pinLux(bx + bw / 2, by + bh + 2, 6, kCyan, 16, true);
+    else {
+      boxFill(bx, by, bx + bw, by + bh, warm, 16);
+      text(kSmall, bx + 4, by - 1, st.exitNo, kDark);
+    }
+  }
+  // left: the maneuver in words (cyan), the distance to it when far, what is left (amber)
+  int lx = in.gearLine == 3 ? 36 : 20;  // v3.60: 20 (was 12: the turn signal's bar there)
+  textFit(kSmall, lx, 52, name, g_arrowCol, kMcL - 10 - lx);
+  if (st.remS[0]) {
+    alignas(8) char r2[48];
+    snprintf(r2, sizeof r2, "%s%s 남음", st.remS, unitName(st.remU));
+    textFit(kSmall, lx, 74, r2, kAmber, kMcL - 10 - lx);
+  }
+  // the orange line across, rising under the road; the gear under it left, the distance right
+  alignas(8) const Rgb orange = { 255, 110, 40 };
+  for (int glow = 1; glow >= 0; glow--) {
+    int h = glow ? 14 : 6;
+    u32 a = glow ? 4 : 16;
+    hLine8(10, 110, 70, 110, h, orange, a);  // v3.23: from x 10; v3.35: 6 rows up (the gear and the distance under it were cut off)
+    hLine8(70, 110, 104, 100, h, orange, a);
+    hLine8(104, 100, 246, 100, h, orange, a);
+    hLine8(246, 100, 254, 104, h, orange, a);
+  }
+  // v3.20: no speed here (the car's own HUD shows it under ours): the gear alone, bottom left
+  if (in.gearLine && g_gear != '-') {  // v3.57: the column choice too (the column ran over the street and the rest on the left)
+    alignas(8) char g[4] = { g_gear >= '1' && g_gear <= '8' ? 'D' : g_gear, g_gear >= '1' && g_gear <= '8' ? g_gear : 0, 0, 0 };
+    text(kSmall, 14, 112, g, kCyan);  // v3.35: 8 rows up
+  }
+  int dx = 256 - 40;  // where the turn signal's right arrow ends (left of the distance)
+  if (dm > kFarTurnM && !arriveType) {  // v3.43 (the driver: "is it the rest or the next junction?"): far, small and named
+    alignas(8) char nx[48];
+    snprintf(nx, sizeof nx, "%s %s%s", nextLabel(st), num, unitName(st.units));  // v3.52
+    int nw = textWidth(kSmall, nx);
+    text(kSmall, 256 - nw, 102, nx, kWhite);
+    dx = 256 - nw;
+  } else {
+    int w = textWidth(kBig, num), uw = textWidth(kSmall, unitName(st.units));
+    dx = 256 - w - uw - 2;  // right (the speed and the gear left need the room); v3.35: ends at x 256 (its unit was cut off)
+    text(kBig, dx, 90, num, kWhite);  // v3.35: 7 rows up (its foot was cut off)
+    text(kSmall, dx + w + 2, 106, unitName(st.units), kWhite);
+  }
+  // v3.35 (the driver: "the guidance and the turn signal overlap"): in the cards theme the turn signal's arrows sit in the bottom band,
+  // between the gear and the distance, clear of the maneuver's words and the map card (the screen's own side arrows are left out)
+  // v3.62: the bottom band's arrows gone: the edge bars (drawBlinkBar, amber, sequential) show the turn signal on this screen
+}
+// v3.11: a row of upright chevrons pointing into the turn, standing at the far side of the junction (zTurn + 70), from the road's
+// left of the middle to past its edge on the turn's side: 5 (a right angle), 4 (sharp), 3 (slight, a little higher each). They grow
+// as the turn comes nearer (the road's projection), fade in from 300 to 220 m and out under 20 m; a brighter one runs along them every
+// 500 ms. White cores, the glow in the drive mode's colour.
+Rgb modeGlow() { return modeLook().glow; }
+// v3.12: the chevron as in the driver's example: a sharp arrowhead with a notched back, a translucent body in the mode's deep colour,
+// a fine bright rim all round and a soft halo; the lit one fuller and whiter. Points in 1/8 px.
+// v3.12: the chevron as in the driver's example: a sharp arrowhead with a notched back, a translucent body in the mode's deep colour,
+// a fine bright rim all round and a soft halo; the lit one fuller and whiter. Points in 1/8 px. dir 1 right, -1 left, 2 up (straight on)
+alignas(8) int g_chevF[2] = { 0, -1024 };  // v3.23: dir 3: the forward way (x1024), along the cards theme's path
+alignas(8) int g_chevLean = 0;  // v3.48: the upright darts' lean (sideways px x1024 per px up), 0 upright
+inline P8 chevPt(int cx, int cy, int dir, int al, int ac) {  // al along the arrow (towards its tip), ac across it
+  P8 p;
+  if (dir == 3) {  // forward (fx, fy), across (-fy, fx)
+    p.x = cx + (al * g_chevF[0] >> 10) - (ac * g_chevF[1] >> 10);
+    p.y = cy + (al * g_chevF[1] >> 10) + (ac * g_chevF[0] >> 10);
+  } else if (dir == 2) {  // v3.48: leaning with g_chevLean (x1024 per px up: a shear, its wings staying level as on the road)
+    p.x = cx + ac + (al * g_chevLean >> 10);
+    p.y = cy - al;
+  } else {
+    p.x = cx + dir * al;
+    p.y = cy + ac;
+  }
+  return p;
+}
+void fillQuadW(P8 *q, Rgb c, u32 a16) {  // one winding for fillConvexA whatever the order
+  long long ar = 0;
+  for (int k = 0; k < 4; k++)
+    ar += (long long)q[k].x * q[(k + 1) & 3].y - (long long)q[(k + 1) & 3].x * q[k].y;
+  if (ar < 0) {
+    P8 t = q[1];
+    q[1] = q[3];
+    q[3] = t;
+  }
+  fillConvexA(q, 4, c, a16);
+}
+void chevQuads(int cx, int cy, int s8, int dir, int grow, Rgb c, u32 a16) {  // the shape, grown by grow (1/8 px) all round
+  int hs = (s8 >> 1) + grow, vs = (s8 * 154 >> 8) + grow, t = (s8 * 84 >> 8) + grow * 2;
+  // each arm a parallelogram: the back end (t wide along) to the tip and the notch (t behind the tip)
+  P8 up[4] = { chevPt(cx, cy, dir, -hs, -vs), chevPt(cx, cy, dir, -hs + t, -vs), chevPt(cx, cy, dir, hs, 0), chevPt(cx, cy, dir, hs - t, 0) };
+  P8 dn[4] = { chevPt(cx, cy, dir, hs - t, 0), chevPt(cx, cy, dir, hs, 0), chevPt(cx, cy, dir, -hs + t, vs), chevPt(cx, cy, dir, -hs, vs) };
+  fillQuadW(up, c, a16);
+  fillQuadW(dn, c, a16);
+}
+void edge8(P8 a, P8 b, int w8, Rgb c, u32 a16) {  // a thin line any way, w8 its half width (1/8 px)
+  int dx = b.x - a.x, dy = b.y - a.y, adx = dx < 0 ? -dx : dx, ady = dy < 0 ? -dy : dy;
+  int len = adx > ady ? adx + (ady * 3 >> 3) : ady + (adx * 3 >> 3);  // near enough (+-4 %)
+  if (len <= 0)
+    return;
+  int ox = (int)hud::udiv((u32)(ady * w8), (u32)len), oy = (int)hud::udiv((u32)(adx * w8), (u32)len);
+  ox = dy < 0 ? -ox : ox;  // the normal (-dy, dx), scaled to w8
+  oy = dx < 0 ? -oy : oy;
+  P8 q[4] = { { a.x - ox, a.y + oy }, { b.x - ox, b.y + oy }, { b.x + ox, b.y - oy }, { a.x + ox, a.y - oy } };
+  fillQuadW(q, c, a16);
+}
+void chevronLux(int cx, int cy, int s8, int dir, const ModeLook &ml, u32 a, bool lit) {
+  alignas(8) const Rgb rim = { 236, 246, 255 };
+  // the halo: three rings, wide and faint to near and less faint
+  chevQuads(cx, cy, s8, dir, 40, ml.glow, a * 2 >> 4);
+  chevQuads(cx, cy, s8, dir, 24, ml.glow, a * 3 >> 4);
+  chevQuads(cx, cy, s8, dir, 10, ml.glow, a * (lit ? 6u : 4u) >> 4);
+  // the body: translucent deep colour, a lighter core towards the tip
+  chevQuads(cx, cy, s8, dir, 0, ml.b, a * (lit ? 9u : 6u) >> 4);
+  P8 c2 = chevPt(cx, cy, dir, s8 >> 3, 0);
+  chevQuads(c2.x, c2.y, s8 * 3 >> 2, dir, 0, lit ? rim : ml.a, a * (lit ? 8u : 3u) >> 4);
+  // the rim, 1.2 px, all round
+  int hs = s8 >> 1, vs = s8 * 154 >> 8, t = s8 * 84 >> 8;
+  P8 T = chevPt(cx, cy, dir, hs, 0), N = chevPt(cx, cy, dir, hs - t, 0);
+  P8 A = chevPt(cx, cy, dir, -hs, -vs), B = chevPt(cx, cy, dir, -hs + t, -vs);
+  P8 D = chevPt(cx, cy, dir, -hs, vs), C = chevPt(cx, cy, dir, -hs + t, vs);
+  u32 ra = lit ? a : a * 13 >> 4;
+  Rgb rc = lit ? rim : ml.a;
+  edge8(B, T, 5, rc, ra);  // the outer edges to the tip
+  edge8(C, T, 5, rc, ra);
+  edge8(A, N, 5, rc, ra);  // the inner edges to the notch
+  edge8(D, N, 5, rc, ra);
+  edge8(A, B, 5, rc, ra);  // the two back ends
+  edge8(D, C, 5, rc, ra);
+}
+// v3.12: straight on (and a turn still farther than 300 m): upright chevrons pointing up, one behind the other down the middle of the
+// road, smaller and higher as they go; the bright one runs away from the car every 500 ms
+// v3.20 (the driver: "dynamic, the size changing", as an AR navigation's guidance): the chevrons flow. Each one is born small and
+// faint, glides along into the turn (or away up the road) growing to full size and brightness, and fades as the next comes: a
+// steady stream, one cycle every 1.2 s, redrawn every 80 ms while they show (g_fastUntil).
+alignas(8) u32 g_fastUntil = 0;
+// v3.23 (the driver: "the dynamic arrows on the other themes too"): the chevrons' colours by the theme: AR the drive mode's, carpet
+// cyan, neon cyan in a pink halo, cards cyan; red while a red warning blinks
+// v3.23: the cards theme's way: small chevrons streaming up the path to its head, each turning with the path, growing as they go
+void cardChevrons(const P8 *path, int np, u32 now) {
+  alignas(8) int segL[48];
+  int L = 0;
+  for (int i = 0; i + 1 < np; i++) {
+    int dx = path[i + 1].x - path[i].x, dy = path[i + 1].y - path[i].y, adx = dx < 0 ? -dx : dx, ady = dy < 0 ? -dy : dy;
+    segL[i] = adx > ady ? adx + (ady * 3 >> 3) : ady + (adx * 3 >> 3);
+    L += segL[i];
+  }
+  if (L < 16 * 8)
+    return;
+  g_fastUntil = now + 400;
+  ModeLook ml = arrowLook();
+  const int gap = 15 * 8;  // 15 px apart
+  int ph = (int)(now % 900u) * gap / 900;  // one place on every 0.9 s
+  int end = L - 6 * 8;  // short of the head
+  u32 invL = hud::udiv(1u << 16, (u32)end);  // 2^16 / end: the size by the place, no variable division in the loop
+  int lead = ph + ((end - ph - 1) / gap) * gap;  // the last one, nearest the head (a constant divisor)
+  for (int sp = ph; sp < end; sp += gap) {
+    int i = 0, rem = sp;
+    while (i + 1 < np - 1 && rem >= segL[i]) {
+      rem -= segL[i];
+      i++;
+    }
+    int len = segL[i];
+    if (len <= 0)
+      continue;
+    int dx = path[i + 1].x - path[i].x, dy = path[i + 1].y - path[i].y;
+    int fx = (int)hud::udiv((u32)((dx < 0 ? -dx : dx) << 10), (u32)len), fy = (int)hud::udiv((u32)((dy < 0 ? -dy : dy) << 10), (u32)len);
+    g_chevF[0] = dx < 0 ? -fx : fx, g_chevF[1] = dy < 0 ? -fy : fy;
+    int t = (int)hud::udiv((u32)(rem << 10), (u32)len);  // 0 .. 1024 along the piece
+    int cx = path[i].x + (dx * t >> 10), cy = path[i].y + (dy * t >> 10);
+    int f = (int)((u32)sp * invL >> 8);  // 0 .. 256 along the whole way
+    int s8 = 56 + (f * 24 >> 8);  // 7 .. 10 px
+    u32 a = sp < gap ? (u32)(4 + sp * 12 / gap) : 16u;  // fading in at the start
+    chevronLux(cx, cy, s8, 3, ml, a, sp == lead);
+  }
+}
+ModeLook arrowLook() {
+  alignas(8) const Rgb rA = { 255, 190, 180 }, rB = { 255, 70, 60 }, rG = { 255, 40, 30 };
+  if (g_arrowCol.r == kRed.r && g_arrowCol.g == kRed.g && g_arrowCol.b == kRed.b)
+    return { rA, rB, rG, "" };
+  if (g_theme == 6)
+    return modeLook();
+  alignas(8) const Rgb nA = { 200, 250, 255 }, cA = { 210, 245, 255 }, cG = { 30, 150, 200 };
+  if (g_theme == 1)
+    return { nA, kNeonCyan, kNeonPink, "" };
+  return { cA, kCyan, cG, "" };
+}
+// v3.24 (the driver: "in AR the arrows need a floating movement"): in the AR theme the chevrons hover over the road: lifted about
+// 3 px off their light on the ground and bobbing up and down 2 .. 3 px (by their size) once every 1.6 s, each a little after the one
+// before (a ripple along the stream); their light below shrinks and dims as they rise. The other themes: on the ground as before.
+inline void chevFloat(int s8, int p, u32 now, int &lift8, int &shadow) {
+  if (g_theme == 4) {  // v3.28: every theme floats them (the cards' small ones on their path excepted)
+    lift8 = 0, shadow = 256;
+    return;
+  }
+  // v3.34 (the driver: "it looks like a wave, not floating"): all of them together, slowly (2 s), 2 px up and down (each its own
+  // phase read as a ripple along the row)
+  (void)p;
+  int sv = hud::isin((int)(now % 2000u) * 360 / 2000);  // -1024 .. 1024
+  lift8 = (s8 >> 3) + (sv * 16 >> 10);
+  shadow = 224 - (sv * 32 >> 10);  // 192 .. 256 of 256
+}
+void chevronTall(int cx, int cy, int h8, int dir, const ModeLook &ml, u32 a, bool lit, int sweep = -1, int lenQ = 164);  // below
+// v3.34 (the driver: "straight on, the near arrow bigger and the same shape as the turn's"): straight on as the turn's glass darts,
+// pointing up the road, one behind the other: the near one ~50 px wide (was 26), smaller up the road, born near and gliding away
+// (1.2 s a place), the second lit with the band of light; all floating together over their light on the ground; the near one never
+// below row 114 (the bottom line under it).
+// v3.35 (the driver: "draw the lane information well and use it", the basic theme): the lanes to take glow as a strip up the road
+// from the car to the junction (a faint fill, brighter edges), so the way to go reads before the turn's darts come
+void laneStrip(int n, const bool *take, int zTo) {
+  int lw = 512 * kInvN[n] >> 12;
+  ModeLook ml = arrowLook();
+  for (int i = 0; i < n; i++) {
+    if (!take[i])
+      continue;
+    int ua = -256 + i * lw, ub = ua + lw;
+    gQuad(ua + 6, 270, ub - 6, 270, ub - 6, zTo, ua + 6, zTo, ml.glow, 3);
+    gQuad(ua + 4, 270, ua + 14, 270, ua + 14, zTo, ua + 4, zTo, ml.b, 7);
+    gQuad(ub - 14, 270, ub - 4, 270, ub - 4, zTo, ub - 14, zTo, ml.b, 7);
+  }
+}
+int g_straightU = 0;  // v3.35: the straight darts' lane (road units, 0 the middle)
+int g_laneHalfU = 0;  // v3.50: half the width of the lanes the darts go up (road units; 0 no lanes: no limit)
+void straightChevrons(u32 now, int scale = 256) {  // v3.43: scale (x256): smaller when there are several lanes to take
+  ModeLook ml = arrowLook();
+  g_fastUntil = now + 400;
+  // v3.44 (the driver chose B of the drafts: v3.43's stream looked "creepy", four overlapping, eight with two lanes): three a lane,
+  // far apart (none over another), one place every 1.5 s, 30 px half-width near .. 12 far, fading in near and out far
+  u32 ph = now % 1500u * 256u / 1500u;  // 0 .. 255 through a cycle
+  P8 base = gp(g_straightU, 260);       // the lane to take (else the road's middle) near the car
+  // v3.48 (the driver: "the floating arrows tilted to match the road: they look apart from it"): each points up its lane, towards
+  // the vanishing point (g_roadX, kHorizon), as the lane's own lines lean (dir 3 along g_chevF)
+  int vx = g_roadX * 8 - base.x, vy = kHorizon * 8 - base.y;  // vy < 0
+  int avx = vx < 0 ? -vx : vx, avy = vy < 0 ? -vy : vy;
+  int vlen = avx > avy ? avx + (avy * 3 >> 3) : avy + (avx * 3 >> 3);
+  vlen = vlen < 8 ? 8 : vlen;
+  (void)vlen;
+  int lean = (int)hud::udiv((u32)(avx << 10), (u32)(avy > 8 ? avy : 8));  // sideways per px up, x1024
+  lean = (vx < 0 ? -lean : lean) >> 1;  // half the lane's own lean: matching the road without lying flat
+  bool upright = g_markTop8 < 99999;  // v3.78: over the upright lane marks the darts upright too, straight above their lane's mark
+  if (upright)
+    lean = 0;
+  // v3.78 (the driver's photo: "the lanes and the floating ones still overlap", straight on): with lane marks the stream starts
+  // above them (6 px clear), its near row raised and its darts smaller to match (were from row 112, through the marks)
+  int nearY = 112, nearH = 30;
+  if (g_markTop8 < 99999) {
+    int lim = (g_markTop8 >> 3) - 6;
+    if (lim < nearY) {
+      nearH = 30 - (nearY - lim) * 18 / 50;  // as the row it starts on
+      nearY = lim < 70 ? 70 : lim;
+      nearH = nearH < 14 ? 14 : nearH;
+    }
+  }
+  for (int k = 2; k >= 0; k--) {  // far first: the near ones over them
+    int p = k * 256 + (int)ph;  // its place along the stream, x256: 0 just born near, 768 gone far off
+    int gy = nearY * 8 - (p * (nearY - 62) * 8 / 768);   // its ground row: nearY (112 without marks) .. 62 (far), evenly apart
+    int h8 = nearH * 8 - (p * (nearH - 12) * 8 / 768);   // half its width: nearH (30) .. 12 far
+    h8 = h8 * scale >> 8;
+    // v3.50 (the driver: "the arrows' lean"): no wider than its lane at its row (the lane narrows towards the horizon as the darts lean
+    // with it; a side lane's darts stood out over the next lane, two lanes' streams overlapped)
+    if (g_laneHalfU > 0) {
+      int sp = base.y - kHorizon * 8, ab = gy - kHorizon * 8;
+      int lw8 = gp(g_straightU + g_laneHalfU, 260).x - base.x;  // half the lane's width near (1/8 px)
+      lw8 = lw8 < 0 ? -lw8 : lw8;
+      int cap = (int)((long long)lw8 * (ab > 0 ? ab : 0) * (int)hud::udiv(65536, (u32)(sp > 8 ? sp : 8)) >> 16) * 7 >> 3;
+      cap = cap < 40 ? 40 : cap;
+      h8 = h8 > cap ? cap : h8;
+    }
+    // up the lane towards the vanishing point (g_roadX, kHorizon), by how far up the ground row is (base.y .. the horizon)
+    int span = base.y - kHorizon * 8, up = base.y - gy;
+    up = up < 0 ? 0 : up;
+    int cx = upright ? base.x : base.x + (int)((long long)(g_roadX * 8 - base.x) * up * (int)hud::udiv(65536, (u32)(span > 8 ? span : 8)) >> 16);
+    u32 a = p < 128 ? (u32)(p * 16 >> 7) : p > 640 ? (u32)((768 - p) * 16 / 128) : 16u;  // fading in near, out far
+    if (!a)
+      continue;
+    bool lit = p >= 256 && p < 512;
+    int hs = h8 * 110 >> 8;  // half its length up the road: flatter than the turn's (no overlap with the next)
+    int lift8, sh;
+    chevFloat(h8 * 2, p, now, lift8, sh);
+    disc8(cx, gy, (h8 * 9 >> 3) * sh >> 8, (h8 >> 2) * sh >> 8, ml.glow, (a * (lit ? 6u : 3u) >> 4) * (u32)sh >> 8);  // its light on the ground
+    int sweep = lit ? (p - 256) * (hs * 2) >> 8 : -1;
+    g_chevLean = lean;
+    chevronTall(cx + ((hs + 4) * lean >> 10), gy - hs - lift8 - 4, h8, 2, ml, a, lit, sweep, 110);
+    g_chevLean = 0;
+  }
+}
+// v3.28 (the driver's photo: a row of tall "<" across the view, pale blue-white with a glow): the turn within 300 m as a row of tall
+// chevrons floating over the road, the same size side by side (no perspective), growing as the turn comes nearer (28 px tall at
+// 300 m, 46 at the turn). They flow towards the turn's side, one place every second: each is born faint at the far end, grows a
+// little and brightens as it goes, the one in front lit white, and fades out past the last place. Each bobs up and down on its own
+// (chevFloat, a ripple along the row) over its soft light on the ground, which shrinks and dims as it rises. Faded in from 300 to
+// 220 m and out under 20 m as before. Colours by the theme (arrowLook).
+void chevQuadsT(int cx, int cy, int hs, int vs, int t, int dir, int grow, Rgb c, u32 a16) {  // a tall chevron, grown by grow (1/8 px)
+  hs += grow, vs += grow, t += grow * 2;
+  P8 up[4] = { chevPt(cx, cy, dir, -hs, -vs), chevPt(cx, cy, dir, -hs + t, -vs), chevPt(cx, cy, dir, hs, 0), chevPt(cx, cy, dir, hs - t, 0) };
+  P8 dn[4] = { chevPt(cx, cy, dir, hs - t, 0), chevPt(cx, cy, dir, hs, 0), chevPt(cx, cy, dir, -hs + t, vs), chevPt(cx, cy, dir, -hs, vs) };
+  fillQuadW(up, c, a16);
+  fillQuadW(dn, c, a16);
+}
+// v3.29 (the driver: "the ends are pointed there, flat here"): the photo's arrow is a dart, not a bent bar: a sharp tip, two sharp
+// back points, the back cut in deeply to a notch about a third of the way from the tip; a bright fine rim all round over a translucent
+// pale body and a soft halo. Its points: T the tip, A / D the back points, N the notch (1/8 px; dir as chevPt).
+// the dart filled in one pass (its two triangles' union, 4 x 4 samples a pixel): drawn as two triangles, their shared edge (tip to
+// notch) was blended twice and showed as a line down the middle
+inline bool inTri(int px, int py, P8 a, P8 b, P8 c) {
+  long long d1 = (long long)(b.x - a.x) * (py - a.y) - (long long)(b.y - a.y) * (px - a.x);
+  long long d2 = (long long)(c.x - b.x) * (py - b.y) - (long long)(c.y - b.y) * (px - b.x);
+  long long d3 = (long long)(a.x - c.x) * (py - c.y) - (long long)(a.y - c.y) * (px - c.x);
+  return (d1 >= 0 && d2 >= 0 && d3 >= 0) || (d1 <= 0 && d2 <= 0 && d3 <= 0);
+}
+// samples: 4 (4 x 4 a pixel, the body) or 1 (the pixel's middle: the faint halos, where it does not show; 16 x cheaper)
+// grad: the body's glass: the strength rises from 0.3 at the back to full at the tip and the colour from c to c2; a band of light
+// (sweep, along the dart in 1/8 px from the tip; < 0: none) crosses the lit one. squash: the height x squash / 256 (the reflection)
+struct DartLook {
+  Rgb c, c2;
+  u32 a16;
+  int samples, grad, sweep, squash;
+};
+void dartFill(int cx, int cy, int hs, int vs, int nal, int dir, int grow, const DartLook &lk) {
+  int vq = (vs + grow) * lk.squash >> 8;
+  P8 T = chevPt(cx, cy, dir, hs + grow * 3 / 2, 0), N = chevPt(cx, cy, dir, nal - grow, 0);
+  P8 A = chevPt(cx, cy, dir, -hs - (grow >> 1), -vq), D = chevPt(cx, cy, dir, -hs - (grow >> 1), vq);
+  int x0 = T.x < A.x ? T.x : A.x, x1 = T.x > A.x ? T.x : A.x, y0 = A.y < D.y ? A.y : D.y, y1 = A.y > D.y ? A.y : D.y;
+  x0 = D.x < x0 ? D.x : x0, x1 = D.x > x1 ? D.x : x1, y0 = T.y < y0 ? T.y : y0, y1 = T.y > y1 ? T.y : y1;  // v3.36: any way (dir 3)
+  x0 = (x0 >> 3) - 1, x1 = (x1 >> 3) + 1, y0 = (y0 >> 3) - 1, y1 = (y1 >> 3) + 1;
+  x0 = x0 < 7 ? 7 : x0, x1 = x1 > 269 ? 269 : x1, y0 = y0 < 0 ? 0 : y0, y1 = y1 > 148 ? 148 : y1;
+  int len = 2 * hs + grow * 2;
+  u32 inv = hud::udiv(1u << 16, (u32)(len > 8 ? len : 8));  // 2^16 / its length: no division by a variable in the loop
+  int st = lk.samples == 1 ? 8 : 2, s0 = lk.samples == 1 ? 4 : 1;
+  for (int y = y0; y <= y1; y++)
+    for (int x = x0; x <= x1; x++) {
+      u32 n = 0;
+      for (int sy = s0; sy < 8; sy += st)
+        for (int sx = s0; sx < 8; sx += st) {
+          int qx = x * 8 + sx, qy = y * 8 + sy;
+          n += inTri(qx, qy, T, A, N) || inTri(qx, qy, T, N, D) ? 1u : 0u;
+        }
+      if (!n)
+        continue;
+      u32 cov = lk.samples == 1 ? 16u : n;  // of 16
+      if (!lk.grad) {
+        blend(x, y, lk.c, cov * lk.a16 >> 4);
+        continue;
+      }
+      // the place along the dart: 0 at the back, 256 at the tip
+      int al = dir == 3 ? ((x * 8 + 4 - cx) * g_chevF[0] + (y * 8 + 4 - cy) * g_chevF[1]) >> 10 : dir == 2 ? cy - (y * 8 + 4) : dir * (x * 8 + 4 - cx);  // v3.36: dir 3
+      int f = (int)((u32)(al + hs + grow / 2 < 0 ? 0 : al + hs + grow / 2) * inv >> 8);
+      f = f > 256 ? 256 : f;
+      u32 a = (u32)(77 + (f * 179 >> 8));  // 0.3 .. 1 (of 256)
+      Rgb c = { (u8)(lk.c.r + ((lk.c2.r - lk.c.r) * f >> 8)), (u8)(lk.c.g + ((lk.c2.g - lk.c.g) * f >> 8)), (u8)(lk.c.b + ((lk.c2.b - lk.c.b) * f >> 8)) };
+      if (lk.sweep >= 0) {  // the band of light across the lit one, 6 px wide, soft
+        int dd = (hs - al) - lk.sweep;
+        dd = dd < 0 ? -dd : dd;
+        if (dd < 48) {
+          u32 b = (u32)(48 - dd) * 5;  // up to 240 of 256 to white
+          c = { (u8)(c.r + ((255 - c.r) * b >> 8)), (u8)(c.g + ((255 - c.g) * b >> 8)), (u8)(c.b + ((255 - c.b) * b >> 8)) };
+          a = a + ((256 - a) * b >> 8);
+        }
+      }
+      blend256(x, y, c, cov * lk.a16 * a >> 8);  // (of 16) x (of 16) x (of 256) -> of 256
+    }
+}
+// v3.30 (the driver: "more premium"): the dart as glass: a soft five-ring halo, the body a gradient from deep and faint at the back to
+// pale and full at the tip, a bright white rim with a coloured outer line, a fine inner bevel line, a specular glint along the upper
+// outer edge, and on the lit (front) one a band of light sweeping from tip to back. Its reflection on the ground (squashed, faint)
+// with a small light, both fading as it rises (shadow: 256 on the ground).
+void chevronTall(int cx, int cy, int h8, int dir, const ModeLook &ml, u32 a, bool lit, int sweep, int lenQ) {  // h8: half its height; lenQ: its length / 256
+  alignas(8) const Rgb white = { 246, 250, 255 };
+  int hs = h8 * lenQ >> 8, vs = h8;     // half width 0.64 of the half height (the photo's 80 x 125); straight on: flatter
+  int nal = -(hs * 66 >> 8);            // the notch 0.37 of the width from the tip
+  alignas(8) static const int kRing[5] = { 64, 44, 28, 16, 8 };
+  alignas(8) static const u32 kRingA[5] = { 1, 2, 2, 3, 4 };
+  for (int i = 0; i < 5; i++) {
+    DartLook h = { ml.glow, ml.glow, a * kRingA[i] * (lit ? 3u : 2u) >> 5, 1, 0, -1, 256 };
+    dartFill(cx, cy, hs, vs, nal, dir, kRing[i], h);
+  }
+  DartLook body = { ml.b, lit ? white : ml.a, a * (lit ? 11u : 8u) >> 4, 4, 1, lit ? sweep : -1, 256 };
+  dartFill(cx, cy, hs, vs, nal, dir, 0, body);
+  P8 T = chevPt(cx, cy, dir, hs, 0), N = chevPt(cx, cy, dir, nal, 0);
+  P8 A = chevPt(cx, cy, dir, -hs, -vs), D = chevPt(cx, cy, dir, -hs, vs);
+  // the rim: a coloured outer line, a white one on it, joints round
+  edge8(T, A, 9, ml.a, a * 9 >> 4), edge8(T, D, 9, ml.a, a * 9 >> 4), edge8(A, N, 9, ml.a, a * 9 >> 4), edge8(D, N, 9, ml.a, a * 9 >> 4);
+  u32 ra = lit ? a : a * 13 >> 4;
+  edge8(T, A, 5, white, ra), edge8(T, D, 5, white, ra), edge8(A, N, 5, white, ra), edge8(D, N, 5, white, ra);
+  disc8(T.x, T.y, 5, 5, white, ra), disc8(N.x, N.y, 5, 5, white, ra);
+  // the inner bevel: a fine faint line 2 px inside
+  int g = -16;
+  P8 Ti = chevPt(cx, cy, dir, hs + g * 3 / 2, 0), Ni = chevPt(cx, cy, dir, nal - g, 0);
+  P8 Ai = chevPt(cx, cy, dir, -hs - (g >> 1) + 10, -vs - g), Di = chevPt(cx, cy, dir, -hs - (g >> 1) + 10, vs + g);
+  u32 ba = a * (lit ? 6u : 4u) >> 4;
+  edge8(Ti, Ai, 3, white, ba), edge8(Ti, Di, 3, white, ba), edge8(Ai, Ni, 3, white, ba), edge8(Di, Ni, 3, white, ba);
+  // the glint: the upper outer edge's middle, brighter and finer
+  P8 g0 = { T.x + ((A.x - T.x) * 3 >> 3), T.y + ((A.y - T.y) * 3 >> 3) }, g1 = { T.x + ((A.x - T.x) * 6 >> 3), T.y + ((A.y - T.y) * 6 >> 3) };
+  edge8(g0, g1, 4, white, a);
+}
+void dartReflection(int cx, int ground, int h8, int dir, const ModeLook &ml, u32 a, int shadow) {
+  int hs = h8 * 164 >> 8, vs = h8, nal = -(hs * 66 >> 8);
+  DartLook r = { ml.glow, ml.b, (a * 3 >> 4) * (u32)shadow >> 8, 4, 1, -1, 70 };  // 0.27 of its height, faint, the tip brighter
+  if (r.a16)
+    dartFill(cx, ground, hs * shadow >> 8, vs, nal * shadow >> 8, dir, 0, r);
+  disc8(cx, ground, (hs * 5 >> 2) * shadow >> 8, (h8 >> 3) * shadow >> 8, ml.glow, (a * 3 >> 4) * (u32)shadow >> 8);
+}
+void standChevrons(int turn, int zTurn, int dm, u32 now) {
+  (void)zTurn;
+  // v3.73 (the driver: "the floating arrows still odd: no bending, just the turn's way, bigger as it comes"): three darts in a row
+  // pointing the turn's way (30 .. 150 degrees from straight on), over the road's middle, no path, no bend; their size by the
+  // distance (half height 9 px at 300 m .. 22 px at the turn); a light runs through them in the turn's way (0.8 s)
+  int dmc = dm > 300 ? 300 : dm < 0 ? 0 : dm;
+  u32 a = dmc > 260 ? 8u + (u32)((300 - dmc) * 205 >> 10) : dm < 8 ? 0u : dm < 20 ? (u32)((dm - 8) * 4 * 683 >> 11) : 16u;
+  if (!a)
+    return;
+  g_fastUntil = now + 400;
+  int dir = turn > 0 ? 1 : -1;
+  int ang = turn < 0 ? -turn : turn;
+  // v3.76 (the driver: "the floating arrows' direction is odd"): at most 90 degrees (a sharp turn pointed down and back, as if
+  // reversing): a sharp turn points straight to its side, a slight one up to it at its angle (30 .. 90)
+  ang = ang < 30 ? 30 : ang > 90 ? 90 : ang;
+  int sa = hud::isin(ang), ca = hud::icos(ang);
+  int fx = dir * sa, fy = -ca;                                    // the turn's way (x1024)
+  // v3.76 (the driver: "more floating, the size change more visible"): 5 px at 300 m .. 26 px at the turn, growing faster near it
+  // (eased: the last 100 m bring half the growth), the row coming down the road as it nears (row 50 far .. 76 near)
+  int nq = 300 - dmc;                                             // 0 far .. 300 at the turn
+  int ease = nq * nq / 300;                                       // 0 .. 300, slow far, fast near
+  int h8 = (5 * 8) + ease * 27 * 8 / 300;                          // half height, 1/8 px (v3.79: up to 32 px at the turn)
+  // v3.80 (the driver: "for left / right more arrows, not longer ones"): a turn of 60 degrees and more as five darts (three for a
+  // slight one), the usual shape; the row within the HUD's width (4 gaps and a dart: 8.8 half heights, at most 26 px: 229 px)
+  const int lenQ = 164;
+  int nD = ang >= 60 ? 5 : 3;
+  if (nD == 5 && h8 > 26 * 8)
+    h8 = 26 * 8;
+  int gap8 = h8 * 15 >> 3;                                        // centre to centre
+  ModeLook ml = arrowLook();
+  int cx8 = (W / 2) * 8, cy8 = (50 + ease * 26 / 300) * 8;        // the row's middle
+  {  // v3.74: the row fitted between the distance's line (row 40) and the lane marks (4 px clear), smaller if it must be
+    int lim8 = g_markTop8 < 99999 ? g_markTop8 - 4 * 8 - 6 * 8 : (kSafeBottom - 6) * 8;  // 6 px for the light under it
+    int fyA = fy < 0 ? -fy : fy;
+    (void)fyA;
+    int ext = h8 * 266 >> 8;                                      // half the row's height (the lit one larger): the row is level
+    int room = lim8 - 40 * 8;
+    if (room < 8 * 8)
+      room = 8 * 8;
+    if (2 * ext > room) {
+      h8 = (int)hud::udiv((u32)h8 * (u32)room, (u32)(2 * ext));
+      gap8 = h8 * 15 >> 3;
+      ext = h8 * 266 >> 8;
+    }
+    if (cy8 + ext > lim8)
+      cy8 = lim8 - ext;
+    if (cy8 - ext < 40 * 8)
+      cy8 = 40 * 8 + ext;
+  }
+  int ph = (int)(now % 1200u);  // the light: dart 0, 1, 2 .. in turn (each 200 ms), then a pause; one constant (two picked by nD became a division call)
+  disc8(cx8, cy8 + h8 + 6 * 8, gap8 * (nD == 5 ? 3 : 2), h8 >> 2, ml.glow, a * 2 >> 4);  // their light on the ground
+  for (int k = 0; k < nD; k++) {
+    // v3.74: the row level (side by side towards the turn's side), each dart pointing the turn's way (a diagonal row ran into the
+    // lane marks and had to shrink); v3.76: each floats up and down 3 px (1.6 s, a little after the one before: a slow wave)
+    int bobDeg = (int)((now + (u32)k * 220) % 1600u) * 360 / 1600;
+    int bob8 = hud::isin(bobDeg) * 3 * 8 >> 10;
+    int x8 = cx8 + dir * (k - (nD >> 1)) * gap8, y8 = cy8 - 3 * 8 + bob8;
+    bool lit = ph >= k * 200 && ph < k * 200 + 200;
+    // v3.80 (the driver: "fade out at the left and right, classy and natural"): strongest in the middle, fading to both ends
+    int dk = k - (nD >> 1);
+    dk = dk < 0 ? -dk : dk;
+    u32 ak = a * (u32)(dk == 0 ? 16 : dk == 1 ? (nD == 5 ? 11 : 9) : 5) >> 4;
+    ak = ak > 16 ? 16 : ak;
+    int sweep = lit ? (ph - k * 200) * (h8 * 3 >> 1) / 200 : -1;
+    g_chevF[0] = fx, g_chevF[1] = fy;
+    chevronTall(x8, y8, lit ? h8 * 266 >> 8 : h8, 3, ml, ak, lit, sweep, lenQ);
+  }
+}
+// v3.14: the arrival: the car seen from behind on the road, driving up to the destination as the distance shrinks (150 m and more:
+// at the bottom, 0 m: at the finish line), turning to its side at the end when the destination is left or right of the road (the pin
+// stands there); its lamps as the car's (the tail lights, the brake, the turn signal), its lines in the theme's colour
+const int kArrZ = 640, kArrM = 150;
+const int kArrSideM = 300;  // v3.38: the side arrival's car from 300 m (was 150: it hardly moved)
+const Pic &rearPic(int sig);  // below, with the rear car
+void pictureScaled(const Pic &pc, int cx, int bottom, int dw, int tintMode, Rgb tint, bool mirror = false) {  // dw px wide, area-averaged
+  if (dw < 4)
+    return;
+  int dh = (int)hud::udiv(pc.h * (u32)dw, pc.w);
+  u32 step = hud::udiv(pc.w << 16, (u32)dw);  // source px per destination px, x65536
+  int x0 = cx - dw / 2, y0 = bottom - dh;
+  for (int dy = 0; dy < dh; dy++) {
+    u32 sy0 = (u32)dy * step >> 16, sy1 = (u32)(dy + 1) * step >> 16;
+    sy1 = sy1 <= sy0 ? sy0 + 1 : sy1 > pc.h ? pc.h : sy1;
+    for (int dx = 0; dx < dw; dx++) {
+      u32 sx0 = (u32)dx * step >> 16, sx1 = (u32)(dx + 1) * step >> 16;
+      sx1 = sx1 <= sx0 ? sx0 + 1 : sx1 > pc.w ? pc.w : sx1;
+      u32 r = 0, g = 0, b = 0, cov = 0, all = 0, lamp = 0;
+      for (u32 y = sy0; y < sy1; y++)
+        for (u32 x = sx0; x < sx1; x++) {
+          all++;
+          u32 i = picIdx(pc, x, y);
+          if (!i)
+            continue;
+          const u8 *c = pc.pal + i * 4;  // b, g, r
+          if (g_lampOnly && (!(lampKind(c) & g_lampOnly) || !onCar(g_lampMask, x, y)))
+            continue;  // v3.56
+          cov++;
+          if (isLamp(c)) {  // a lamp keeps its colour (v3.37: lampCol)
+            lamp++;
+            Rgb lc = lampCol(c);
+            r += lc.r, g += lc.g, b += lc.b;
+          } else if (tintMode) {
+            u32 v = c[0] > c[1] ? (c[0] > c[2] ? c[0] : c[2]) : (c[1] > c[2] ? c[1] : c[2]);
+            if (g_metal) {  // v3.38: metal (the close-up car): its deep colour, the brightest lines with a light sheen
+              int sxp = mirror ? x0 + dw - 1 - dx : x0 + dx;
+              Rgb m = g_swOn ? sweepMix(sxp, tint, g_swOld, g_swX, v) : metalTint(tint, v);  // v3.44: from the middle out
+              r += m.r, g += m.g, b += m.b;
+              continue;
+            }
+            r += tint.r * v >> 8, g += tint.g * v >> 8, b += tint.b * v >> 8;
+          } else
+            r += c[2], g += c[1], b += c[0];
+        }
+      if (!cov)
+        continue;
+      Rgb o = { (u8)hud::udiv(r, cov), (u8)hud::udiv(g, cov), (u8)hud::udiv(b, cov) };
+      u32 a = hud::udiv(cov * 16 + all / 2, all);
+      if (lamp)  // thin lamp lines shrunk: keep them bright
+        a = a < 12 ? 12 : a;
+      if (g_lampOnly && g_layerOn) {  // v3.62: into the layer (layerLamp draws the shape)
+        int px = mirror ? x0 + dw - 1 - dx : x0 + dx, py = y0 + dy;
+        if (px >= 0 && py >= 0 && px < W && py < H && a > g_layer[py * W + px])
+          g_layer[py * W + px] = (u8)a;
+        continue;
+      }
+      if (g_lampOnly) {  // v3.56: the lamps alone, eased, with a little halo
+        int px = mirror ? x0 + dw - 1 - dx : x0 + dx, py = y0 + dy;
+        u32 a256 = (a * 16) * g_lampA >> 8;
+        bool tn = (g_lampOnly & 2) != 0;  // v3.60: the turn signal: halo only over dark, its pixel cleared first (no orange)
+        for (int hy = -1; hy <= 1; hy++)
+          for (int hx = -2; hx <= 2; hx++) {
+            if (!hx && !hy)
+              continue;
+            int qx = px + hx, qy = py + hy;
+            if (tn && qx >= 0 && qy >= 0 && qx < W && qy < H) {
+              const u8 *q = g_hud + (qy * W + qx) * 4;
+              if (q[2] > 60 || q[1] > 60 || q[0] > 60)
+                continue;
+            }
+            blend256(qx, qy, o, a256 * 18 >> 8);
+          }
+        if (tn && px >= 0 && py >= 0 && px < W && py < H) {
+          u8 *q = g_hud + (py * W + px) * 4;
+          q[0] = q[1] = q[2] = 0;
+        }
+        blend256(px, py, o, a256);
+        continue;
+      }
+      blend(mirror ? x0 + dw - 1 - dx : x0 + dx, y0 + dy, o, a);
+    }
+  }
+}
+// v3.15 (the driver): the arrival from the side. A ground line across, the destination's pin on it at the destination's side (the
+// right, or the left; straight ahead: the right), the car seen from the side driving towards it as the distance shrinks (150 m and
+// more: at the far edge, 0 m: just before the pin, never over it), its wheels turning with the distance; the tag under the pin
+void ringFlat(int cx, int cy, int rx, int ry, Rgb c, u32 a) {  // an ellipse's outline, px
+  for (int k = 0; k < 16; k++) {
+    int k2 = (k + 1) & 15;
+    P8 p = { cx * 8 + (kCos16[k] * rx * 8 >> 10), cy * 8 + (kCos16[(k + 4) & 15] * ry * 8 >> 10) };
+    P8 q = { cx * 8 + (kCos16[k2] * rx * 8 >> 10), cy * 8 + (kCos16[(k2 + 4) & 15] * ry * 8 >> 10) };
+    edge8(p, q, 5, c, a);
+  }
+}
+void arriveSide(const State &st, int dm, u32 now) {
+  alignas(8) static u32 tFirst = 0, tLast = 0;
+  if (!tLast || now - tLast > 3000)
+    tFirst = now;
+  tLast = now;
+  u32 a = now - tFirst >= 600 ? 16u : 2u + (now - tFirst) * 14u / 600u;
+  const int G = 96;  // the ground's row
+  bool left = st.type == 24;  // the destination on the left: the pin left, the car from the right facing left
+  Rgb col = g_theme == 1 ? kNeonPink : accent();
+  Rgb ring = g_theme == 1 ? kNeonCyan : col;
+  alignas(8) const Rgb white = { 255, 255, 255 };
+  // the ground: a bright line with a soft glow over and under it, fading at both ends
+  for (int x = 10; x < W - 10; x++) {  // v3.23: x 10 .. 266
+    int e = x < 46 ? x - 10 : x > W - 50 ? W - 11 - x : 36;
+    u32 m = (u32)(e * 7);  // 0 .. 252
+    blend256(x, G, col, m);
+    blend256(x, G + 1, col, m >> 1);
+    for (int k = 1; k <= 4; k++) {
+      blend256(x, G - k, col, m * (u32)(5 - k) >> 5);
+      blend256(x, G + 1 + k, col, m * (u32)(5 - k) >> 5);
+    }
+  }
+  // the pin at the destination's side, its light and rings on the ground
+  int px = left ? 40 : W - 41;  // v3.23: its rings (29 px) inside x 10 .. 266
+  int st8 = (int)((now / 125) & 7);
+  for (int k = 0; k < 2; k++) {
+    int s2 = (st8 + k * 4) & 7;
+    ringFlat(px, G, 8 + s2 * 3, 2 + (s2 >> 1), ring, a * (u32)(9 - s2) >> 4);
+  }
+  disc8(px * 8, G * 8, 22 * 8, 3 * 8, col, a * 5 >> 4);
+  alignas(8) static const u8 kBob[4] = { 0, 1, 2, 1 };
+  pinLux(px, G - 2 - kBob[(now / 250) & 3], 11, col, a, true);
+  // the car: from the far edge to just before the pin (its nose 20 px short of the pin's middle)
+  // v3.38 (the driver: "near the destination the car should be seen moving"): the distance carried on by the car's speed between the
+  // iPhone's figures (they come in steps), the car's place eased towards it every frame, its wheels by the distance
+  alignas(8) static int dEstMm = -1, dmSeen = -1, xShown = -1;
+  alignas(8) static u32 tEst = 0;
+  u32 dte = tEst && now - tEst < 1000 ? now - tEst : 0;
+  tEst = now;
+  if (dm != dmSeen || dEstMm < 0) {
+    dmSeen = dm;
+    dEstMm = (dm < 0 ? 0 : dm) * 1000;
+  } else if (st.speed > 0)
+    dEstMm -= (int)((u32)st.speed * dte / 36);  // km/h x10 over ms: mm
+  int floorMm = ((dm < 0 ? 0 : dm) - 25) * 1000;  // never more than 25 m ahead of the figure
+  dEstMm = dEstMm < floorMm ? floorMm : dEstMm < 0 ? 0 : dEstMm;
+  int dmm = dEstMm > kArrSideM * 1000 ? kArrSideM * 1000 : dEstMm;
+  int d = dmm / 1000;
+  int t = (kArrSideM * 1000 - dmm) / (kArrSideM * 1000 / 256);
+  const int dw = 116;
+  int dh = 81 * dw / 233;
+  int xs = 10 + dw / 2, xe = px - 20 - dw / 2;  // facing right: from the left (v3.23: from x 10)
+  if (left)
+    xs = W - 11 - dw / 2, xe = px + 20 + dw / 2;
+  int cxT = xs + ((xe - xs) * t >> 8);
+  if (xShown < 0 || now - tLast > 3000 || tFirst == now)
+    xShown = cxT * 16;
+  xShown += (cxT * 16 - xShown) >> 2;  // a quarter of the way a frame
+  int cx = xShown >> 4;
+  if (cx != cxT)
+    g_fastUntil = now + 300;
+  Rgb tint = g_theme == 1 ? kNeonCyan : g_theme == 6 ? modeLook().a : kWhite;
+  disc8(cx * 8, G * 8, dw * 4, 3 * 8, col, 3);  // its light on the ground
+  // v3.73 (the driver: "the wheels roll backwards"): the step by the distance driven (it was by the distance left: backwards)
+  pictureScaled(*kSide[(u32)((kArrSideM * 1000 - dmm) / 400) & 3], cx, G + 1, dw, g_theme == 1 || g_theme == 6, tint, left);  // v3.38: a wheel step every 0.4 m
+  (void)d;
+  (void)dh;
+  // the tag under the pin
+  if (dm <= 50) {
+    const char *lab = st.type == 24 ? "왼쪽 도착" : st.type == 25 ? "오른쪽 도착" : "도착";
+    int lw = textWidth(kSmall, lab) + 14;
+    int lx = px - lw / 2;
+    lx = lx < 4 ? 4 : lx + lw > W - 4 ? W - 4 - lw : lx;
+    text(kSmall, lx + 7, G + 3, lab, white);  // v3.38 (the driver): no box round it
+    (void)col;
+  }
+}
+void screenRoute(const State &st, const Info &in, u32 now) {
+  if (g_routeArrow == 2) {  // v3.37: by the route style (the theme's by default)
+    screenCards(st, in, now);
+    return;
+  }
+  // v1.0 (larger after the first drive): the distance in 40 px figures top left; top right one 20 px line, in turn every 4 s: the
+  // street (with the exit) and the chosen info (the song, the time ..., what is left of the route); the road and the arrow under row 40
+  alignas(8) static char num[32];
+  u32 k = 0;
+  for (const char *p = st.distS; *p && k + 1 < sizeof num; p++)
+    if ((*p >= '0' && *p <= '9') || *p == '.' || *p == ',')
+      num[k++] = *p;
+  num[k] = 0;
+  if (!k)
+    snprintf(num, sizeof num, "%d", st.dist);
+  const int kRL = 12, kRR = W - 12;  // v1.1: 10 px in from each side (the HUD cut the edges off)
+  // v3.43 (the driver): near the end (60 m left of the route) the arrival, with what is left (the iPhone kept the last turn as the
+  // maneuver to 12 m and the route ended before its arrival came); far (over 300 m) the next guidance's distance small and named
+  bool arrT = st.type == 10 || st.type == 12 || st.type == 24 || st.type == 25 || st.type == 27;
+  int remM = remShownM(st);
+  bool nearEnd = remM >= 0 && remM <= 60;
+  bool farNext = !nearEnd && !arrT && shownM(st) > kFarTurnM;
+  int unitsShown = st.units;
+  if (nearEnd)
+    snprintf(num, sizeof num, "%d", remM), unitsShown = 2;
+  int w = 0, uw = 0;
+  if (farNext) {
+    alignas(8) char nx[48];
+    snprintf(nx, sizeof nx, "%s %s%s", nextLabel(st), num, unitName(st.units));  // v3.52
+    w = text(kSmall, kRL, 4, nx, g_theme == 1 ? kNeonCyan : kWhite);
+  } else {
+    if (g_theme == 1)  // v3.3 neon: the distance in cyan with a pink glow
+      for (int k = 0; k < 4; k++)
+        text(kBig, kRL + (k == 0 ? -1 : k == 1 ? 1 : 0), -6 + (k == 2 ? -1 : k == 3 ? 1 : 0), num, kNeonPink);
+    w = text(kBig, kRL, -6, num, g_theme == 1 ? kNeonCyan : kWhite);
+    uw = text(kSmall, kRL + w + 1, 10, unitName(unitsShown), g_theme == 1 ? kNeonPink : kWhite);
+  }
+  int rx = kRL + w + uw + 12;  // the right line: from after the distance to the right edge
+  rx = rx < 110 ? 110 : rx;
+  int cw = kRR - rx;
+  alignas(8) static char rem[48], street[160];
+  rem[0] = 0;
+  if (st.remS[0])
+    snprintf(rem, sizeof rem, "남은 거리 %s%s", st.remS, unitName(st.remU));  // v2.7: "남은 거리 5.5km"
+  if (st.exitNo[0])
+    snprintf(street, sizeof street, "출구 %s %s", st.exitNo, st.road);
+  else
+    snprintf(street, sizeof street, "%s", st.road);
+  // v1.4: the car's speed warning during a route: the route stays, the arrow blinks red (every 300 ms) and the warning's text
+  // takes the top line, red
+  // v2.1: the warning shown (g_w: the car's, red; or a camera ahead from the police's list, amber, red over its limit)
+  g_arrowCol = g_w.on && g_w.red && ((now / 300) & 1) ? kRed : accent();
+  if (g_w.on && g_w.text[0]) {
+    int lw = textWidth(kSmall, g_w.text);
+    lw = lw > cw ? cw : lw;
+    textFit(kSmall, kRR - lw, 4, g_w.text, g_w.red ? kRed : kAmber, cw);
+  } else if (in.gearLine == 1) {  // v3.3: the gear row in the top line's place
+    drawGearRow(rx, cw, 4);
+  } else {  // v2.1: the route's own top items (the street, what is left, the seven), in turn or joined as set
+    u32 n = routeItems(st, in, 1, street, rem);
+    drawItems(n, in.rmode[0], rx, cw, 4, 1, strHash(lineKey(st, in, 1), street), now);
+  }
+  // v1.7: the bottom line's items under the route (rows 121..148; v1.3: the song), the road ending at row 118
+  // v1.9: with the lane marks too (until v1.8 the bottom line waited while they were there: the song went at every junction)
+  g_roadBottom = kSafeBottom;
+  g_roadHalf = kRoadHalf;
+  // v3.5: only the lanes the iPhone shows now for the turn's own junction (not a held set, not another junction's on the way: the
+  // driver found the lanes on the HUD often not the road's)
+  int nlShow = st.laneOwn != 2 ? st.nl : 0;  // v3.43 (the driver: "the lanes sooner"): held ones of this junction too
+  if (nlShow > 0)
+    g_roadHalf = nlShow >= 5 ? 112 : nlShow >= 4 ? 128 : 150;  // v1.5: the lane marks: the whole road on screen (v3.23: narrower: the outer lanes' marks and the edges inside x 10 .. 266)
+  if (in.gearLine == 2) {  // v3.3: the gear row in the bottom line's place
+    drawGearRow(kSongL, kSongR - kSongL, kSongY);
+    g_roadBottom = 118;
+  } else {
+    u32 n = routeItems(st, in, 2, street, rem);  // v2.1: the route's own bottom items
+    if (n) {
+      drawItems(n, in.rmode[1], kSongL, kSongR - kSongL, kSongY, 0, lineKey(st, in, 2), now);
+      g_roadBottom = 118;
+    }
+  }
+  int turn = 0;
+  bool uturn = false;
+  bool known = turnOf(st, turn, uturn);
+  // v1.9: a turn more than 1 km ahead is shown as the road straight on (the arrow, no junction); it turns within 1 km. Not the
+  // arrival (its flag at the end of the road)
+  bool arriveType = st.type == 10 || st.type == 12 || st.type == 24 || st.type == 25 || st.type == 27;
+  if (shownM(st) > kFarTurnM && !arriveType) {  // v3.3: by the distance shown (the iPhone's text), not only the number
+    known = true;
+    turn = 0;
+    uturn = false;
+  }
+  // the lanes: the preferred ones to take, else the good ones. v1.5: none from the iPhone (TMAP sends them near a junction only):
+  // the road's edges alone and the arrow in the middle, no made-up lanes (until v1.4: three lanes, the middle one)
+  bool laneInfo = nlShow > 0;
+  int n = laneInfo ? (nlShow > 8 ? 8 : nlShow) : 1;
+  bool take[8] = { false };
+  bool any = false;
+  for (int pass = 2; pass >= 1 && !any && laneInfo; pass--)
+    for (int i = 0; i < n; i++)
+      if ((int)st.lanes[i].status == pass) {
+        take[i] = true;
+        any = true;
+      }
+  // the turn comes nearer with the distance: z 2.4 from 300 m on (farther, the turn would be too small to read), z 1.5 at 0 m
+  int dm = shownM(st);  // v3.7: the distance shown (the number alone was 0 at times: the turn came to the bottom far off)
+  int d = dm < 0 ? 0 : dm > 300 ? 300 : dm;
+  int zTurn = 340 + d * 220 / 300;  // v3.3: 330 .. 490 (v1.0: 400 .. 580: the driver, 2026-12-17: the arrow stood too high on the road)
+  g_roadX = turn > 0 ? 98 : turn < 0 ? 178 : 138;
+  if (laneInfo)
+    g_roadX = turn > 0 ? 122 : turn < 0 ? 154 : 138;  // v1.5: the lanes all on screen (v3.23: shifted from the turn: its head in sight)
+  // v1.5: the lane marks painted 200 before the turn (clear of the arrow): far at z 380..400 (their smallest, still readable),
+  // nearer they come down the road and grow, at the bottom (z 278) from about 130 m, as large as they get
+  int zm = (known ? zTurn : 580) - 200;
+  zm = zm < 278 ? 278 : zm > 400 ? 400 : zm;
+  bool arrive = !known && arriveType;
+  if (arrive || nearEnd) {  // v3.15: the arrival seen from the side (no road in perspective); v3.43: near the end too
+    arriveSide(st, nearEnd ? remM : dm, now);
+    return;
+  }
+  // v3.68 (the driver: "the floating arrows and the route picture overlap: keep the floating ones; the lanes by colour only, not
+  // painted"): in the floating style no road and no junction under the darts
+  if (!(known && !uturn && g_routeArrow == 1))
+    drawRoad(n, take, known || arrive ? zTurn : 1280, known && turn && !uturn ? zTurn : 0, arrive, now);  // v1.5: a turn: the junction
+  if (!known) {
+    if (laneInfo)
+      drawLaneMarks(st, n, zm);
+    shapePicture(st);
+    return;
+  }
+  // v3.11 the drive theme: from 300 m the turn as upright chevrons across the far side of the junction (no carpet bend)
+  // v3.37 (the driver's photo: "the basic theme's arrow was that"): the basic and the close-up theme the carpet on the road again
+  // (below); the floating darts in neon and AR
+  if (!uturn && g_routeArrow == 1) {  // v3.37: by the route style  // v3.12: straight on too, as upright chevrons up the road (v3.23: every theme, not AR alone)
+    g_markTop8 = 99999;  // v3.74 (the driver: "the road arrows and the floating ones must not overlap"): the darts kept above the marks
+    zm = 278;            // the marks at their nearest place, at the bottom (they rose with the distance into the darts' row)
+    g_straightU = 0;
+    g_laneHalfU = 0;
+    if (laneInfo) {
+      bool tk[8] = { false };
+      bool anyTk = false;
+      for (int i = 0; i < n; i++)
+        tk[i] = take[i], anyTk = anyTk || take[i];
+      if (anyTk) {
+        // v3.68: no glowing strip over the lanes to take (their marks in colour only)
+        int first = -1, last = -1;
+        for (int i = 0; i < n; i++)
+          if (tk[i])
+            first = first < 0 ? i : first, last = i;
+        g_straightU = -256 + ((first + last + 1) * 256 * kInvN[n] >> 12);  // their middle
+        g_laneHalfU = (last - first + 1) * 256 * kInvN[n] >> 12;  // v3.50
+      }
+      drawLaneMarks(st, n, zm);
+      // v3.43 (the driver: "several lanes to take: the guidance in each"): straight on, a stream up every lane to take
+      if (anyTk && !(turn && dm <= 300)) {
+        int cnt = 0;
+        for (int i = 0; i < n; i++)
+          cnt += tk[i] ? 1 : 0;
+        if (cnt > 1) {
+          int sc = cnt >= 3 ? 130 : 180;  // narrower: each inside its lane (v3.44: B's size)
+          for (int i = 0; i < n; i++)
+            if (tk[i]) {
+              g_straightU = -256 + ((2 * i + 1) * 256 * kInvN[n] >> 12);
+              g_laneHalfU = 256 * kInvN[n] >> 12;  // v3.50: each in its own lane
+              straightChevrons(now, sc);
+            }
+          return;
+        }
+      }
+    }
+    if (turn && dm <= 300)
+      standChevrons(turn, zTurn, dm, now);
+    else
+      straightChevrons(now);
+    return;
+  }
+  int u0 = 0, hw = 56, li = -1;  // no lane information: the middle (v3.7: 56, was 76: the carpet filled the road's bottom)
+  if (laneInfo) {
+    if (!any)
+      take[n >> 1] = true;
+    // the arrow starts in the lane to take nearest the turn's side
+    int first = -1, last = -1;
+    for (int i = 0; i < n; i++)
+      if (take[i]) {
+        first = first < 0 ? i : first;
+        last = i;
+      }
+    li = turn > 0 ? last : turn < 0 ? first : (first + last) >> 1;
+    u0 = -256 + ((2 * li + 1) * 256 * kInvN[n] >> 12);
+    hw = (512 * kInvN[n] >> 12) * 45 / 100;  // 0.45 of a lane (v1.0: larger after the first drive)
+    hw = hw < 56 ? 56 : hw > 110 ? 110 : hw;
+  }
+  // v1.5: with the lane marks the arrow runs up its own lane from the bottom, as without them, and that lane's mark is left out
+  // (the arrow is the way to take there; a draft started the arrow past the marks, and the two did not meet); the other lanes' marks
+  if (laneInfo) {
+    // v3.43 (the driver: "several lanes to take: the guidance in each"): a carpet up every lane to take, turning side by side
+    u32 mask = 0;
+    for (int i = 0; i < n; i++)
+      if (take[i])
+        mask |= 1u << i;
+    if (!uturn && !turn && (mask & (mask - 1))) {  // v3.48: straight on only (several bends side by side overlapped, the driver)
+      for (int i = 0; i < n; i++)
+        if (mask >> i & 1)
+          drawArrow(-256 + ((2 * i + 1) * 256 * kInvN[n] >> 12), zTurn, turn, uturn, hw * 6 / 10, now);
+      drawLaneMarks(st, n, zm, mask);
+    } else if (!uturn && (mask & (mask - 1))) {  // v3.48: a turn from several lanes: the other lanes to take glow, one bend
+      laneStrip(n, take, zTurn);
+      drawArrow(u0, zTurn, turn, uturn, hw * 7 / 10, now);
+      drawLaneMarks(st, n, zm, mask);
+    } else {
+      drawArrow(u0, zTurn, turn, uturn, hw * 7 / 10, now);
+      drawLaneMarks(st, n, zm, 1u << li);
+    }
+  } else
+    drawArrow(u0, zTurn, turn, uturn, hw, now);
+}
+
+#include "nexthudcds.h"  // v2.5: the read-only look at the car data service
+
+// v3.2: the greeting, once a boot when NEXTHUD first has the HUD (and when the car picture is set to the front): the car drives in
+// from the right as the side view (the driver's new drawings: intro_side.png, intro_sheet.png), slows down and turns to the driver
+// 90 -> 80 -> .. -> 10 degrees (three frames each) while still rolling, its wheels turning with the distance it moves (at most one
+// 18-degree step a frame, so they never strobe backwards), fades into the front car and flashes its headlights twice. 40 ms a frame.
+const int kIntroMoveN = 48;                 // frames of the drive and the turn: 24 side, then 8 angles x 3
+const int kIntroStart = W + 124, kIntroEnd = W / 2;
+inline int introCx(int f) {                 // ease-out to the middle (constant divisor only)
+  int rem = kIntroMoveN - f;
+  return kIntroEnd + (kIntroStart - kIntroEnd) * rem * rem / (kIntroMoveN * kIntroMoveN);
+}
+void introCar(int i, int cx, int phase, u32 a16) {
+  const Pic &pc = *kIntroPic[i];
+  int x = cx - (int)pc.w / 2, y = kCarBottom + 1 - (int)pc.h;  // standing on row 90, as the front car
+  pictureA(pc, x, y, false, a16);
+  for (int k = 0; k < kIntroWheelN[i]; k++)
+    pictureA(*kIntroWheel[i][k * 4 + phase], x + kIntroWX[i][k], y + kIntroWY[i][k], false, a16);
+}
+// v3.5: the side view on to the rear: 0 .. 7 = 100 .. 170 degrees (rear_sheet.png), the same way
+void rearTurnCar(int i, int cx, int phase, u32 a16) {
+  const Pic &pc = *kRTPic[i];
+  int x = cx - (int)pc.w / 2, y = kCarBottom + 1 - (int)pc.h;
+  pictureA(pc, x, y, false, a16);
+  for (int k = 0; k < kRTWheelN[i]; k++)
+    pictureA(*kRTWheel[i][k * 4 + phase], x + kRTWX[i][k], y + kRTWY[i][k], false, a16);
+}
+// v3.5: the rear car in its lamps: the brake lights (brake), else the tail lights (headlights on), the turn signal lit (1 left,
+// 2 right, 3 both, 0 none); in the neon theme its lines cyan
+const Pic &rearPic(int sig) {
+  return *kRearPic[g_brake ? 2 : g_lights ? 1 : 0][sig < 0 || sig > 3 ? 0 : sig];
+}
+void drawRear(int sig, u32 a16) {
+  if (a16 < 16) {  // fading in or out (the turns): as before
+    const Pic &pc = rearPic(sig);
+    pictureA(pc, (W - (int)pc.w) / 2, kCarY, false, a16);
+    return;
+  }
+  const Pic &pc = *kRearPic[0][0];  // v3.62: unlit; its lamps over it as clean shapes (rearLamps)
+  int x = (W - (int)pc.w) / 2;
+  if (g_theme == 1)
+    pictureTint(pc, x, kCarY, kNeonCyan);
+  else
+    picture(pc, x, kCarY);
+  rearLamps(sig, x, kCarY);
+}
+// v3.5: one step of the front car's turn to its rear (0 the front .. 18 the rear): 1 .. 8 the greeting's 10 .. 80 degrees, 9 the
+// side view, 10 .. 17 the rear sheet's 100 .. 170 degrees; all standing on row 90, in the middle
+const int kRotN = 19;
+void rotFrame(int k, u32 a16 = 16) {
+  if (k <= 0)
+    pictureA(kCarOff140, (W - (int)kCarOff140.w) / 2, kCarY, false, a16);
+  else if (k <= 9)
+    introCar(9 - k, W / 2, 0, a16);
+  else if (k <= 17)
+    rearTurnCar(k - 10, W / 2, 0, a16);
+  else
+    drawRear(0, a16);
+}
+
+// the car's warning: the car with its headlights blinking, the number from the warning's text
+// v2.1: the text, a camera's limit (0: the car's warning, its number read from its text) and red (blinking) or not (a camera ahead
+// under its limit: the car still, the sign and the text amber)
+// v3.3: only the amber (turn signal) pixels of a picture: the warning's car (tinted red or not) with its turn signal over it
+void pictureAmber(const Pic &pc, int x0, int y0) {
+  for (u32 y = 0; y < pc.h; y++)
+    for (u32 x = 0; x < pc.w; x++) {
+      u32 i = picIdx(pc, x, y);
+      if (!i)
+        continue;
+      const u8 *c = pc.pal + i * 4;  // b, g, r
+      if (c[2] > 150 && c[1] < 170 && c[0] < 60) {
+        Rgb rgb = lampCol(c);  // v3.37
+        blend(x0 + (int)x, y0 + (int)y, rgb, 16);
+      }
+    }
+}
+// v3.3: ownLim: the limit there from the police's cameras or a kept warning (0 none), speed10: the car's speed (km/h x10, -1 none):
+// for a warning whose text has no number ("과속주의": the 2026-12-17 arrival showed the car and no figure)
+void screenWarning(const char *warnS, int lim, bool blink, u32 now, int ownLim = 0, int speed10 = -1) {
+  // v1.4: the car blinks red with its headlights on (every 300 ms: red and lit, then its own white lines), to be seen at a glance
+  bool red = blink && ((now / 300) & 1);
+  if (red)
+    pictureTint(kCarOff140, 8, kCarY, kRed);
+  else
+    picture(kCarOff140, 8, kCarY);
+  {  // v3.56: its headlights lit with the red (the LED lines), the turn signal swept over
+    u32 he = g_headE;
+    g_headE = red ? 256u : he;
+    frontLamps(g_turnNow && g_blinkLit ? sigPic140(g_turnNow) : 0, 8, kCarY, (int)kCarOff140.w, (int)kCarOff140.h, 91);
+    g_headE = he;
+  }
+  if (g_turnNow && g_blinkLit)  // v3.3: the turn signal on this car too (the arrows at the edge ran over it)
+    g_carSignal = true;
+  const char *kmh = 0;
+  for (const char *p = warnS; *p; p++)
+    if (startsWith(p, "km/h")) {
+      kmh = p;
+      break;
+    }
+  alignas(8) static char num[8];
+  num[0] = 0;
+  if (kmh) {
+    const char *b = kmh;
+    while (b > warnS && b[-1] == ' ')
+      b--;
+    const char *a = b;
+    while (a > warnS && a[-1] >= '0' && a[-1] <= '9' && b - a < 3)
+      a--;
+    u32 k = 0;
+    for (const char *p = a; p < b && k + 1 < sizeof num; p++)
+      num[k++] = *p;
+    num[k] = 0;
+  }
+  bool section = false;
+  for (const char *p = warnS; *p; p++)
+    if (startsWith(p, "구간"))
+      section = true;
+  if (lim > 0) {  // v2.1: a camera: its limit's sign always
+    snprintf(num, sizeof num, "%d", lim);
+    section = true;
+  }
+  bool cur = false;
+  if (!num[0] && ownLim > 0) {  // v3.3: no number in the car's text: the limit there, if known
+    snprintf(num, sizeof num, "%d", ownLim);
+    section = true;
+  } else if (!num[0] && speed10 >= 0) {  // v3.3: else the car's own speed now
+    snprintf(num, sizeof num, "%d", (speed10 + 5) / 10);
+    cur = true;
+  }
+  const int cx = 210, cy = 50, R = 42;  // v3.7: 8 px clear of the top (the HUD cut the sign's top off at cy 46, R 46)
+  if (num[0] && section) {  // the limit sign: a red ring, the number
+    for (int y = -R; y <= R; y++)
+      for (int x = -R; x <= R; x++) {
+        int r2 = x * x + y * y;
+        if (r2 <= R * R)
+          blend(cx + x, cy + y, r2 >= (R - 9) * (R - 9) ? kRed : kWhite, 16);
+      }
+    int w = textWidth(kBig, num);
+    text(kBig, cx - w / 2, cy - 30, num, kDark);
+  } else if (num[0]) {  // the section's average speed (v3.3: or the speed now, red)
+    textCentre(kSmall, cx, 2, cur ? "현재 속도" : "평균", cur ? kRed : kWhite, 120);
+    int w = textWidth(kBig, num);
+    text(kBig, cx - w / 2, 26, num, cur ? kRed : kWhite);
+    textCentre(kSmall, cx, 72, "km/h", kWhite, 120);
+  }
+  if (!num[0] || section || cur)
+    textCentre(kSmall, W / 2, kInfoY, warnS, lim > 0 && blink ? kRed : kAmber, kRight - kLeft);
+}
+
+// v1.1 test: a cyan corner mark in the bottom right, rows 126..156, under the safe area: is it clear of the car's red speed line
+// there, while driving? (the driver's question: could the space under the picture be used)
+void testMark() {
+  for (int i = 0; i < 30; i++)
+    for (int k = 0; k < 2; k++) {
+      blend(W - 12 - i, 156 - k, kCyan, 16);  // the bottom edge
+      blend(W - 12 - k, 156 - i, kCyan, 16);  // the right edge
+    }
+  text(kSmall, W - 52, 126, "T", kCyan);
+}
+
+// v1.3: the USB log's signal test (boot.sh, with a folder TEST in NEXTHUD_LOG): it writes what to do now to /dev/shmem/nexthud.test
+// ("3/9|왼쪽 깜빡이를 켜세요"), and removes it at the end; while it is there, it takes the whole picture
+bool readTest(char *d, u32 cap) {
+  int fd = open("/dev/shmem/nexthud.test", 0, 0);
+  if (fd < 0)
+    return false;
+  long n = read(fd, d, cap - 1);
+  close(fd);
+  if (n <= 0)
+    return false;
+  d[n] = 0;
+  for (long i = 0; i < n; i++)
+    if (d[i] == '\n' || d[i] == '\r')
+      d[i] = 0;
+  return d[0] != 0;
+}
+// v3.28: the USB install's steps on the HUD (update.sh, boot.sh helper: /dev/shmem/nexthud.note "title|message", removed after
+// a few seconds by its writer and at boot): the driver sees the press taken, the patch found, or why it stopped
+bool readNote(char *d, u32 cap) {
+  int fd = open("/dev/shmem/nexthud.note", 0, 0);
+  if (fd < 0)
+    return false;
+  long n = read(fd, d, cap - 1);
+  close(fd);
+  if (n <= 0)
+    return false;
+  d[n] = 0;
+  for (long i = 0; i < n; i++)
+    if (d[i] == '\n' || d[i] == '\r')
+      d[i] = 0;
+  return d[0] != 0;
+}
+void screenNote(char *note) {
+  char *msg = note;
+  for (char *p = note; *p; p++)
+    if (*p == '|') {
+      *p = 0;
+      msg = p + 1;
+      break;
+    }
+  textCentre(kSmall, W / 2, 30, msg == note ? "USB 설치" : note, kCyan, kRight - kLeft);
+  textCentre(kSmall, W / 2, 66, msg, kWhite, kRight - kLeft);
+}
+// v3.28: the update helper again when an install request waits (the menu's "Install from USB"): after a wake from standby the helper
+// loop could be gone, and only the KOMBI worker (running with the iPhone's route guidance) or the USB logger's beat (a stick put in
+// again) started it: the driver had to take the stick out and put it back. NEXTHUD runs whenever the HUD is ours: a request still
+// there after 4 s (a live helper takes it within 2 s) starts "boot.sh helper" (it keeps the request and does it). At most once in
+// 15 s. spawn() found by dlsym (no new import); every buffer handed to it 8-byte aligned (info15/16: SIGBUS on a misaligned one).
+typedef int (*SpawnFn)(const char *, int, const int *, const void *, char *const *, char *const *);
+alignas(8) static SpawnFn g_spawn = nullptr;
+alignas(8) static int g_spawnMap[3] = { -1, -1, -1 };
+alignas(8) static unsigned long long g_spawnInherit[64];  // all zero: defaults; spawn() reads it as a struct
+alignas(8) static char g_spA0[] = "ksh";
+alignas(8) static char g_spA1[] = "-c";
+alignas(8) static char g_spA2[] = "B=/var/opt/hmi/data/rw/Plugins/CarPlayMenu/boot.sh; [ -f $B ] || B=/fs/sda1/opt/hmi/data/ID5/Plugins/CarPlayMenu/boot.sh; "
+                                  "[ -f $B ] && exec /bin/ksh $B helper";
+alignas(8) static char *g_spArgv[] = { g_spA0, g_spA1, g_spA2, 0 };
+alignas(8) static char g_spE0[] = "PATH=/bin:/usr/bin:/sbin:/usr/sbin:/proc/boot";
+alignas(8) static char *const g_spEnvp[] = { g_spE0, 0 };
+alignas(8) static const char g_spKsh[] = "/bin/ksh";
+void helperKick(u32 now) {
+#ifdef NEXTHUD_SIM
+  (void)now;
+  return;
+#endif
+  alignas(8) static u32 tLook, tSeen, tKick;
+  if (tLook && now - tLook < 1000)
+    return;
+  tLook = now ? now : 1;
+  int fd = open("/dev/shmem/carplaymenu-update.req", 0, 0);
+  if (fd < 0) {
+    tSeen = 0;
+    return;
+  }
+  close(fd);
+  if (!tSeen) {
+    tSeen = now ? now : 1;
+    return;
+  }
+  if (now - tSeen < 4000 || (tKick && now - tKick < 15000))
+    return;
+  tKick = now ? now : 1;
+  if (!g_spawn) {
+    void *h = dlopen("libc.so.3", 2);
+    g_spawn = h ? (SpawnFn)dlsym(h, "spawn") : nullptr;
+  }
+  int pid = g_spawn ? g_spawn(g_spKsh, 3, g_spawnMap, g_spawnInherit, g_spArgv, g_spEnvp) : -1;
+  logLine(pid == -1 ? "nexthud: install request waits 4 s: the update helper could not be started"
+                    : "nexthud: install request waited 4 s (no helper): the update helper started (boot.sh helper)");
+}
+// v3.50 (the driver: "a gear test button, for when I can"): the gear lever test (menu Update and tools, CarPlayMenu logs the values):
+// 5 s to get ready, nine steps of 15 s, 5 s done; as the signal test's screen ("n/9|what to do")
+const char *g_testHead = "신호 시험";
+const u32 kGtTotal = 115000;  // v3.72: 5 s, seven steps of 15 s, 5 s "done" (was nine: 145 s)
+bool gearTest(char *d, u32 cap, u32 now) {
+  // v3.72 (the driver: "only M and S: the rest is known"): D S D M M+ M- D (the 2026-12-19 14:14 test: P 3, N 1, D 5; S changed
+  // nothing; M at a standstill 5 or 6 by + / -)
+  alignas(8) static const char *const kStep[7] = { "D 로 바꾸세요", "S 로 바꾸세요", "D 로 바꾸세요", "M 으로 바꾸세요", "M 에서 + 한 번",
+                                                    "M 에서 - 한 번", "D 로 바꾸세요" };
+  alignas(8) static int last = -2;
+  alignas(8) static u32 tAsked = 0, tSaved = 0, startWas = 0;
+  u32 el = now - g_gtStart;
+  if (g_gtStart && g_gtStart != startWas) {  // v3.69: a new test: the logs' copy not asked yet
+    startWas = g_gtStart;
+    tAsked = tSaved = 0;
+    unlink("/dev/shmem/nexthud.logsaved");
+  }
+  // v3.69 (the 2026-12-19 test: the logs on the stick stopped at step 4, a minute old): at the end (CarPlayMenu's summary written at
+  // 145 s) NEXTHUD asks the USB logger for a copy at once (nexthud.logwant) and shows "saving" until it is done (nexthud.logsaved),
+  // then "USB 빼도 됩니다" 6 s; at most 100 s more
+  if (g_gtStart && (int)el >= 0 && el >= kGtTotal + 1000 && el < kGtTotal + 300000) {
+    alignas(8) static bool noLogger = false;
+    if (!tAsked) {
+      tAsked = now ? now : 1;
+      alignas(8) char ld[8];
+      // v3.71: the USB logger writes nexthud.logdir while it logs to a stick; none: no copy will come ("USB 로그 없음" 6 s)
+      noLogger = readFile("/dev/shmem/nexthud.logdir", ld, sizeof ld) <= 0;
+      if (!noLogger)
+        writeFile("/dev/shmem/nexthud.logwant", "gear test\n");
+      logLine(noLogger ? "nexthud: gear test: no USB logger (no nexthud.logdir): no copy" : "nexthud: gear test: the logs' copy asked for (nexthud.logwant)");
+    }
+    if (noLogger) {
+      if (now - tAsked < 6000) {
+        snprintf(d, cap, "끝|USB 로그 없음 (NEXTHUD_LOG 폴더)");
+        g_testHead = "기어 변속 시험";
+        return true;
+      }
+    } else
+    {
+    alignas(8) char sv[8];
+    if (!tSaved && readFile("/dev/shmem/nexthud.logsaved", sv, sizeof sv) > 0) {
+      tSaved = now ? now : 1;
+      logLine("nexthud: gear test: the logs are on the stick");
+    }
+    bool show = tSaved ? now - tSaved < 6000 : now - tAsked < 100000;
+    if (show) {
+      snprintf(d, cap, tSaved ? "끝|저장됨 · USB 빼도 됩니다" : "끝|로그 저장 중 · USB 빼지 마세요");
+      g_testHead = "기어 변속 시험";
+      return true;
+    }
+    }
+  }
+  if (!g_gtStart || el >= kGtTotal) {
+    if (last != -2 && g_gtStart) {
+      logLine("nexthud: gear test: done");
+      last = -2;
+    }
+    return false;
+  }
+  int k = el < 5000 ? -1 : el >= 110000 ? 7 : (int)((el - 5000) / 15000);
+  u32 left = k < 0 ? 5 - el / 1000 : k < 7 ? 15 - (el - 5000 - (u32)k * 15000) / 1000 : 0;
+  if (k == -1)
+    snprintf(d, cap, "준비|곧 시작합니다 %u", left);
+  else if (k < 7)
+    snprintf(d, cap, "%d/7|%s  %u", k + 1, kStep[k], left);
+  else
+    snprintf(d, cap, "끝|잠시 후 로그 저장");
+  g_testHead = "기어 변속 시험";
+  if (k != last) {
+    last = k;
+    alignas(8) char m[120];
+    snprintf(m, sizeof m, "nexthud: gear test: t=%u step %d %s (gear value %d)", now / 1000, k + 1, k >= 0 && k < 7 ? kStep[k] : "-", g_carGear);
+    logLine(m);
+  }
+  return true;
+}
+void screenTest(char *step, u32 now) {
+  char *msg = step;
+  for (char *p = step; *p; p++)
+    if (*p == '|') {
+      *p = 0;
+      msg = p + 1;
+      break;
+    }
+  alignas(8) static char head[48];
+  snprintf(head, sizeof head, "%s %s", g_testHead, msg == step ? "" : step);
+  textCentre(kSmall, W / 2, 8, head, kCyan, kRight - kLeft);
+  bool on = (now / 500) & 1;
+  textCentre(kSmall, W / 2, 56, msg, on ? kWhite : kAmber, kRight - kLeft);
+  textCentre(kSmall, W / 2, 104, "브레이크를 밟고 정차한 채로", kGrey, kRight - kLeft);
+}
+
+// v3.52 (the driver: "smoother animation"): the moving arrows' frames by what the drawing costs on this head unit: every 40 ms (25 a
+// second) while a frame takes under 12 ms on average, 60 ms under 20 ms, else 80 ms as before (CarPlay's audio shares this process:
+// never more than about half the time drawing). The average (x16) and the minute's longest logged once a minute.
+alignas(8) u32 g_drawAvg16 = 20 * 16, g_drawMax = 0, g_drawN = 0, g_drawLog = 0;
+u32 fastGap() {
+  return g_drawAvg16 < 12 * 16 ? 40u : g_drawAvg16 < 20 * 16 ? 60u : 80u;
+}
+void drawTimed(u32 ms, u32 now) {
+  ms = ms > 500 ? 500 : ms;
+  g_drawAvg16 = g_drawAvg16 - (g_drawAvg16 >> 4) + ms;  // the average of the last 16 or so, x16
+  g_drawMax = ms > g_drawMax ? ms : g_drawMax;
+  g_drawN++;
+  if (!g_drawLog)
+    g_drawLog = now;
+  if (now - g_drawLog >= 60000) {
+    alignas(8) char m[120];
+    snprintf(m, sizeof m, "nexthud: drawing: %u frames, average %u.%u ms, longest %u ms, streams every %u ms", g_drawN, g_drawAvg16 >> 4,
+             (g_drawAvg16 & 15) * 10 >> 4, g_drawMax, fastGap());
+    logLine(m);
+    g_drawLog = now, g_drawMax = 0, g_drawN = 0;
+  }
+}
+// v3.56: the lamps' strengths this frame (see g_headE)
+void lampEnvelopes(int turn, u32 now) {
+  alignas(8) static u32 last = 0;
+  u32 dt = last ? now - last : 0;
+  last = now;
+  dt = dt > 200 ? 200 : dt;
+  // the turn signal: 700 ms a cycle (as before 350 lit, 350 dark): on in 50 ms (eased), swept out over 150 ms, out over 150 ms
+  // v3.71 (the driver: "the sequence only after two blinks"): the cycle from the signal's start (it was the clock's: the first blink
+  // began somewhere in its middle, lit at once, no sequence)
+  alignas(8) static u32 tOn = 0;
+  alignas(8) static int turnWas = 0;
+  if (turn >= 1 && turnWas < 1)
+    tOn = now;
+  turnWas = turn;
+  u32 t = (now - tOn) % 700u;
+  u32 e = 0;
+  // v3.61 (the driver: "the turn signal still goes white from orange"): no fade: a dim white shows warm on the HUD (orange), so
+  // the lamp is full white or off; the sequence (the sweep) stays
+  if (turn >= 1 && t < 350)
+    e = 256;
+  g_blinkE = e;
+  g_blinkT = turn >= 1 ? t : 0;
+  g_blinkSweep = turn >= 1 && t < 150 ? 96 + t * 160 / 150 : 256;
+  g_blinkLit = e > 0;
+  g_lampWake = turn >= 1 ? now + (t < 350 ? 350 - t : 700 - t) : 0;  // v3.71: the loop wakes then
+  // the headlights 400 ms up and down; the brake 80 ms on, 250 ms off
+  u32 hu = dt * 256 / 400, bu = dt * 256 / 80, bd = dt * 256 / 250;
+  g_headE = g_lights ? (g_headE + hu > 256 ? 256 : g_headE + hu) : (g_headE > hu ? g_headE - hu : 0);
+  g_brakeE = g_brake ? (g_brakeE + bu > 256 ? 256 : g_brakeE + bu) : (g_brakeE > bd ? g_brakeE - bd : 0);
+  if ((turn >= 1 && t < 360) || (g_headE && g_headE < 256 && g_lights) || (g_headE && !g_lights) || (g_brakeE && g_brakeE < 256 && g_brake) ||
+      (g_brakeE && !g_brake))
+    g_fastUntil = now + 100;  // smooth frames while a lamp changes
+}
+u32 hash() {
+  u32 h = 2166136261u;
+  for (u32 i = 0; i < sizeof g_hud; i += 4)
+    h = (h ^ (g_hud[i] | g_hud[i + 1] << 8 | g_hud[i + 2] << 16)) * 16777619u;
+  return h;
+}
+
+// ---- the session ------------------------------------------------------------------------------------------------------------------
+struct ScreenApi {
+  int (*screen_create_context)(void **, int);
+  int (*screen_destroy_context)(void *);
+  int (*screen_get_context_property_iv)(void *, int, int *);
+  int (*screen_get_context_property_pv)(void *, int, void **);
+  int (*screen_get_display_property_iv)(void *, int, int *);
+  int (*screen_create_window)(void **, void *);
+  int (*screen_destroy_window)(void *);
+  int (*screen_create_window_buffers)(void *, int);
+  int (*screen_set_window_property_iv)(void *, int, const int *);
+  int (*screen_set_window_property_pv)(void *, int, void **);
+  int (*screen_set_window_property_cv)(void *, int, int, const char *);
+  int (*screen_get_window_property_iv)(void *, int, int *);
+  int (*screen_get_window_property_pv)(void *, int, void **);
+  int (*screen_get_buffer_property_iv)(void *, int, int *);
+  int (*screen_get_buffer_property_pv)(void *, int, void **);
+  int (*screen_post_window)(void *, void *, int, const int *, int);
+  int (*screen_flush_context)(void *, int);
+  bool load() {
+    void *h = dlopen("libscreen.so.1", 2);
+    if (!h)
+      h = dlopen("libscreen.so", 2);
+    if (!h) {
+      logLine("nexthud: no libscreen.so.1");
+      return false;
+    }
+    struct Sym {
+      const char *name;
+      void **to;
+    };
+    const Sym syms[] = {
+      { "screen_create_context", (void **)&screen_create_context },
+      { "screen_destroy_context", (void **)&screen_destroy_context },
+      { "screen_get_context_property_iv", (void **)&screen_get_context_property_iv },
+      { "screen_get_context_property_pv", (void **)&screen_get_context_property_pv },
+      { "screen_get_display_property_iv", (void **)&screen_get_display_property_iv },
+      { "screen_create_window", (void **)&screen_create_window },
+      { "screen_destroy_window", (void **)&screen_destroy_window },
+      { "screen_create_window_buffers", (void **)&screen_create_window_buffers },
+      { "screen_set_window_property_iv", (void **)&screen_set_window_property_iv },
+      { "screen_set_window_property_pv", (void **)&screen_set_window_property_pv },
+      { "screen_set_window_property_cv", (void **)&screen_set_window_property_cv },
+      { "screen_get_window_property_iv", (void **)&screen_get_window_property_iv },
+      { "screen_get_window_property_pv", (void **)&screen_get_window_property_pv },
+      { "screen_get_buffer_property_iv", (void **)&screen_get_buffer_property_iv },
+      { "screen_get_buffer_property_pv", (void **)&screen_get_buffer_property_pv },
+      { "screen_post_window", (void **)&screen_post_window },
+      { "screen_flush_context", (void **)&screen_flush_context },
+    };
+    for (unsigned i = 0; i < sizeof syms / sizeof syms[0]; i++) {
+      *syms[i].to = dlsym(h, syms[i].name);
+      if (!*syms[i].to) {
+        alignas(8) char b[96];
+        snprintf(b, sizeof b, "nexthud: libscreen has no %s", syms[i].name);
+        logLine(b);
+        return false;
+      }
+    }
+    return true;
+  }
+};
+
+alignas(8) ScreenApi g_api;
+alignas(8) ScreenOutput<ScreenApi> g_out;
+alignas(8) Session g_ss;
+bool g_apiOk;
+
+alignas(8) const char kAlive[] = "/dev/shmem/nexthud.alive";
+// v3.6: NEXTHUD gave the HUD away on purpose (기존 경로 안내 at a route): the KOMBI worker takes over at once. Any other close (a
+// refused open at the start, every boot) leaves it the 10 s it waited before v3.2: v3.2 .. v3.5 let it in at once there too, and the
+// driver saw a green line on the HUD at the start from v3.2 on.
+alignas(8) const char kRelease[] = "/dev/shmem/nexthud.release";
+void releaseMark(bool on) {
+  if (!on) {
+    unlink(kRelease);
+    return;
+  }
+  int fd = open(kRelease, 0x101, 0666);  // O_WRONLY | O_CREAT
+  if (fd < 0)
+    return;
+  write(fd, "1\n", 2);
+  close(fd);
+}
+// v1.1: always 12 bytes, written over the old ones (no truncation first): the KOMBI worker never reads an empty file
+void alive(u32 now) {
+  alignas(8) char b[16];
+  snprintf(b, sizeof b, "%-11u\n", now ? now : 1);
+  int fd = open(kAlive, 0x101, 0666);  // O_WRONLY | O_CREAT, no O_TRUNC
+  if (fd < 0)
+    return;
+  write(fd, b, 12);
+  close(fd);
+}
+
+// the captured route start again on our guidance instance: maneuver 0's description (our picture) back after the car's warning
+bool replayRoute() {
+#ifdef NEXTHUD_SIM  // the browser simulator (tools/sim): no cluster; the route start's moment of blank shown there
+  sim_route_start();
+  return true;
+#endif
+  alignas(8) static u8 b[512];
+  for (u32 i = 0; i < T::phase_b_count; i++) {
+    u32 n = 0;
+    u16 m;
+    alive(nowMs());  // v1.0: each call may wait up to 2 s for the cluster
+    if (!graphFrame(i, g_ss.handle, b, n, m) || !g_ss.call(m, b, n))
+      return false;
+  }
+  return true;
+}
+
+void closeAll(bool cancel) {
+#ifdef NEXTHUD_SIM
+  (void)cancel;
+  unlink(kAlive);
+  return;
+#endif
+  if (cancel)
+    g_ss.stop();
+  else {  // a BMW route owns the guidance now: no cancel of ours, only our ends closed
+    if (g_ss.gFd >= 0)
+      close(g_ss.gFd);
+    if (g_ss.udpFd >= 0 && g_ss.localPort)
+      g_ss.sd(0);
+    if (g_ss.udpFd >= 0)
+      close(g_ss.udpFd);
+    if (g_ss.sinkFd >= 0)
+      close(g_ss.sinkFd);
+    g_ss.gFd = g_ss.udpFd = g_ss.sinkFd = -1;
+  }
+  g_out.close();
+  unlink(kAlive);
+}
+
+bool openAll(u32 now) {
+  releaseMark(false);  // v3.6: no longer given away
+  alive(now);     // the KOMBI worker steps aside first (its tick is 500 ms)
+  sleepMs(700);
+#ifdef NEXTHUD_SIM
+  logLine("nexthud: newDisplaySink: HUD 277x160 (selection 0) [simulator]");
+  return true;
+#endif
+  if (!g_apiOk)
+    g_apiOk = g_api.load();
+  if (!g_apiOk)
+    return false;
+  g_out.init(&g_api, sleepMs);
+  if (!g_out.inspect()) {
+    logLine("nexthud: Screen refused");
+    g_out.close();
+    return false;
+  }
+  Config c;
+  c.g30();
+  g_ss.init(c);
+  alive(nowMs());
+  if (!g_ss.connectSink()) {
+    logLine("nexthud: no DisplaySink from the cluster");
+    closeAll(false);
+    return false;
+  }
+  alignas(8) char b[96];
+  snprintf(b, sizeof b, "nexthud: newDisplaySink: %s (selection %u)", g_ss.sink == kHudSink ? "HUD 277x160" : "instrument display 620x313",
+           g_ss.sel);
+  logLine(b);
+  if (g_ss.sink != kHudSink) {
+    logLine("nexthud: the cluster chose the instrument display, not the HUD: closed");
+    closeAll(true);
+    return false;
+  }
+  g_out.profile = kMetaHudMap;
+  alive(nowMs());
+  if (!g_ss.startGuidance() || !g_out.create()) {
+    logLine("nexthud: guidance or the window refused");
+    closeAll(true);
+    return false;
+  }
+  return true;
+}
+
+// G30-3.10: what the cluster sends between our calls, read away whole, whatever its size. Until G30-3.9 the sink connection's
+// messages were read 64 bytes at most (pip.h pump): a longer one "ended" the session (taken for the drop the driver saw when a song
+// changed), and nothing read the guidance connection between calls, so its events piled up. newDisplaySink is still answered; a
+// change of selection is logged. false = the connection is gone.
+bool drain(int fd, bool sink) {
+#ifdef NEXTHUD_SIM
+  (void)fd, (void)sink;
+  return true;
+#endif
+  for (int rounds = 0; rounds < 16; rounds++) {
+    alignas(8) u8 h[16];
+    long r = g_ss.s.recv_(fd, h, 16, kMsgPeek | kMsgDontwait);
+    if (r == 0)
+      return false;
+    if (r < 16)
+      return true;  // nothing whole yet
+    u32 len = get32(h + 4);
+    if (len < 8 || len > 1000000)
+      return false;
+    u32 total = len + 8, first = total < 2048 ? total : 2048;
+    alignas(8) static u8 m[2048], junk[512];
+    if (!g_ss.recvAll(fd, m, first))
+      return false;
+    for (u32 left = total - first; left;) {  // the rest of a long one: read and dropped
+      u32 k = left > sizeof junk ? (u32)sizeof junk : left;
+      if (!g_ss.recvAll(fd, junk, k))
+        return false;
+      left -= k;
+    }
+    if (!sink || g_ss.cookie(m, total))
+      continue;
+    u32 se = 0;
+    Sink k2 = total <= 2048 ? parseSink(m, total, 0, 0, &se) : kNoSink;
+    if (k2 == kNoSink)
+      continue;
+    if (k2 != g_ss.sink || se != g_ss.sel) {
+      alignas(8) char b[96];
+      snprintf(b, sizeof b, "nexthud: newDisplaySink again: %s (selection %u)", k2 == kHudSink ? "HUD" : "instrument display", se);
+      logLine(b);
+    }
+    g_ss.sink = k2;
+    g_ss.sel = se;
+    alignas(8) u8 p[18];
+    completion(p, se);
+    if (!g_ss.sendAll(fd, p, 18))
+      return false;
+  }
+  return true;
+}
+
+void closeWhy(const char *why, const State &st) {
+  alignas(8) char b[240];
+  snprintf(b, sizeof b, "nexthud: closed: %s (route %d, warning %d, song \"%.60s\")", why, st.have, st.warn, st.song);
+  logLine(b);
+}
+
+void neonHalo(const Pic &pc, int x0, int y0, u32 now);
+void playFrontIntro(u32 &seq, bool rear = false) {
+  int phase = 0, travel = 0, shown = 0;
+  bool ok = true;
+  // v3.38 (the driver: "changed to neon, the basic theme showed and neon only at the end"): the entrance in the theme's look: neon
+  // cyan (its lamps keep theirs), its halo as it settles
+  bool neon = g_theme == 1;
+  g_tintOn = neon || g_closeOn;  // v3.38: the close-up theme's entrance in the drive mode's colour too
+  g_tint = neon ? kNeonCyan : g_closeTint;
+  for (int f = 0; f < kIntroMoveN && ok; f++) {
+    int i = f < 24 ? 0 : 1 + (f - 24) / 3;
+    clear();
+    if (rear && i > 0)
+      rearTurnCar(i - 1, introCx(f), phase, 16);  // v3.5: the rear greeting: on from the side view to the rear
+    else
+      introCar(i, introCx(f), phase, 16);
+    ok = g_out.presentRaw(g_hud, ++seq);
+    alive(nowMs());
+    sleepMs(40);
+    shown++;
+    travel += (introCx(f) - introCx(f + 1)) * 16;  // px x 16 moved to the next frame
+    if (travel >= 85) {                            // 18 degrees of a ~17 px wheel: ~5.3 px
+      phase = (phase + 1) & 3;
+      travel = travel >= 170 ? 0 : travel - 85;
+    }
+  }
+  for (int k = 1; k <= 4 && ok; k++) {  // the last angle fades into the front car (v3.5: the rear car)
+    clear();
+    if (rear) {
+      rearTurnCar(kRTFrames - 1, kIntroEnd, phase, (u32)(16 - 4 * k));
+      pictureA(*kRearPic[0][0], (W - (int)kRearPic[0][0]->w) / 2, kCarY, false, (u32)(4 * k));
+    } else {
+      introCar(kIntroFrames - 1, kIntroEnd, phase, (u32)(16 - 4 * k));
+      if (neon)
+        neonHalo(kCarOff140, (W - (int)kCarOff140.w) / 2, kCarY, nowMs());
+      pictureA(kCarOff140, (W - (int)kCarOff140.w) / 2, kCarY, false, (u32)(4 * k));
+    }
+    ok = g_out.presentRaw(g_hud, ++seq);
+    alive(nowMs());
+    sleepMs(40);
+    shown++;
+  }
+  alignas(8) static const u8 kFlash[8] = { 0, 1, 1, 0, 0, 1, 1, 0 };  // the headlights twice
+  // v3.55 (the driver: "the headlights' effect, classier"): the front car's flash eased (flashEnv) with the LED light round its lamps
+  // (headFlash), 40 frames of 40 ms; the rear's tail lights twice as before
+  for (int f = 0; f < 40 && ok && !rear && !g_closeOn; f++) {
+    u32 fe = flashEnv((u32)f * 40);
+    clear();
+    if (neon)
+      neonHalo(kCarOff140, (W - (int)kCarOff140.w) / 2, kCarY, nowMs());
+    picture(kCarOff140, (W - (int)kCarOff140.w) / 2, kCarY);  // its LED lines lit by headFlash
+    int x0 = (W - (int)kCarOff140.w) / 2;
+    headFlash(x0 + (int)(kCarOff140.w >> 1), (int)kCarOff140.w * 86 >> 8, kCarY + (int)kCarOff140.h - ((int)kCarOff140.h * 124 >> 8), 150, fe, 91);
+    ok = g_out.presentRaw(g_hud, ++seq);
+    alive(nowMs());
+    sleepMs(40);
+    shown++;
+  }
+  for (int k = 0; k < 8 && ok && rear; k++) {  // v3.42: the close-up flashes once it has come close (drawClose)
+    clear();
+    if (rear)  // v3.5: the tail lights twice
+      picture(*kRearPic[kFlash[k] ? 1 : 0][0], (W - (int)kRearPic[0][0]->w) / 2, kCarY);
+    else {
+      if (neon)
+        neonHalo(kCarOff140, (W - (int)kCarOff140.w) / 2, kCarY, nowMs());
+      picture(kFlash[k] ? kCarOn140 : kCarOff140, (W - (int)kCarOff140.w) / 2, kCarY);
+    }
+    ok = g_out.presentRaw(g_hud, ++seq);
+    alive(nowMs());
+    sleepMs(120);
+    shown++;
+  }
+  // v3.34 (the driver: "the rear: it goes away from the driver, then comes back enlarged"): turned away, the rear car drives off into
+  // the distance (0.6 s: down to 0.4 x, up to row 56) and comes back (0.6 s) to its place; with the close-up it then grows on (closeCar)
+  if (rear && ok) {
+    const Pic &rp = *kRearPic[0][0];
+    for (int f = 1; f <= 30 && ok; f++) {
+      int t = f <= 15 ? f * 256 / 15 : (30 - f) * 256 / 15;  // 0 .. 256 .. 0
+      int e = t * t * (768 - 2 * t) >> 16;                     // eased
+      int dw = (int)rp.w - (((int)rp.w * 154 >> 8) * e >> 8);  // 1 .. 0.4 x
+      int bottom = 91 - (35 * e >> 8);
+      clear();
+      floorGlow(bottom - 1, 90 - (54 * e >> 8), g_closeOn ? modeLook().glow : kCyan, 60);
+      pictureScaled(rp, W / 2, bottom, dw, g_closeOn ? 1 : 0, g_closeOn ? closeTint(nowMs()) : kWhite, false);
+      ok = g_out.presentRaw(g_hud, ++seq);
+      alive(nowMs());
+      sleepMs(40);
+      shown++;
+    }
+  }
+  alignas(8) char b[80];
+  snprintf(b, sizeof b, "nexthud: greeting: %d of %d frames%s", shown, kIntroMoveN + 12, ok ? "" : " (a post refused: stopped)");
+  logLine(b);
+  g_tintOn = g_closeOn;  // v3.38: the neon look of the entrance ends with it (the close-up theme keeps its mode colour)
+  g_tint = g_closeTint;
+}
+
+// v3.17: the AR theme's greeting: no car driving in. Its plain screen (the bumper in the drive mode's colours, its glow, the mode's name)
+// fades in from black over 2 s (50 frames of 40 ms), then the headlights flash twice as the other greetings do
+void playBumperIntro(u32 &seq) {
+  bool lights = g_lights, ok = true;
+  int shown = 0;
+  g_lights = false;
+  for (int f = 1; f <= 50 && ok; f++) {
+    clear();
+    idleBumper(g_gearColOn);
+    u32 k = (u32)(f * f) * 256u / 2500u;  // eased in: slow at first
+    for (int i = 0; i < W * H * 4; i += 4) {
+      g_hud[i] = (u8)(g_hud[i] * k >> 8);
+      g_hud[i + 1] = (u8)(g_hud[i + 1] * k >> 8);
+      g_hud[i + 2] = (u8)(g_hud[i + 2] * k >> 8);
+    }
+    ok = g_out.presentRaw(g_hud, ++seq);
+    alive(nowMs());
+    sleepMs(40);
+    shown++;
+  }
+  alignas(8) static const u8 kFlash[8] = { 0, 1, 1, 0, 0, 1, 1, 0 };  // the headlights twice
+  for (int k = 0; k < 8 && ok; k++) {
+    g_lights = kFlash[k] != 0;
+    clear();
+    idleBumper(g_gearColOn);
+    ok = g_out.presentRaw(g_hud, ++seq);
+    alive(nowMs());
+    sleepMs(120);
+    shown++;
+  }
+  g_lights = lights;
+  alignas(8) char b[80];
+  snprintf(b, sizeof b, "nexthud: greeting (AR): %d of 58 frames%s", shown, ok ? "" : " (a post refused: stopped)");
+  logLine(b);
+}
+
+// v3.5: the front car turns to its rear (to 18) or back to the front (to 0): 30 ms a step, the end pictures faded in over two
+void playRot(u32 &seq, int from, int to) {
+  int step = to > from ? 1 : -1;
+  for (int k = from; k != to; k += step) {
+    int n = k + step;
+    for (int h = 0; h < ((n == 0 || n == kRotN - 1 || k == 0 || k == kRotN - 1) ? 2 : 1); h++) {
+      clear();
+      if (n == 0 || n == kRotN - 1 || k == 0 || k == kRotN - 1) {  // to or from an end picture: faded
+        rotFrame(k, h ? 6 : 11);
+        rotFrame(n, h ? 11 : 6);
+      } else
+        rotFrame(n);
+      if (!g_out.presentRaw(g_hud, ++seq))
+        return;
+      alive(nowMs());
+      sleepMs(30);
+    }
+  }
+}
+
+// v3.21: the AR theme's Sport screen, under the bumper (rows 88 .. 146, the lines' place; every text measured so nothing is cut):
+// left the gear (D small, its number large), in the middle the torque large with "Nm", under them the rpm as a bar across (green to
+// amber to red from 5000, the redline 6500, a tick every 1000) with the number at its right ("2450 rpm"). Values not received: "-".
+// v3.34 (the driver: "the torque gone at times"; "torque and rpm in the same place"; "the rpm bar more dynamic"): the torque was
+// hidden when negative (the engine braking: the car sends -40 and so on); only -1 (none received) shows "-" now. The torque and the
+// rpm side by side as two equal big numbers (Nm left, rpm right) over the bar. The bar: 24 lit segments with a glow, the rpm eased
+// (it follows in ~0.2 s, never jumps), green to amber to red, the highest of the last second held as a bright segment, and from
+// 6000 rpm the whole bar flashes as a shift light. Redrawn every 80 ms while it shows.
+alignas(8) int g_rpmShown = 0, g_rpmPeak = 0;
+alignas(8) u32 g_rpmPeakT = 0;
+// v3.45 (the driver: "the torque and the rpm, cooler"): two ring gauges and the rpm large between them. Left the torque: a 270-degree
+// ring (open at the bottom) of 30 segments filling with the torque (0 .. 500 Nm) in the drive mode's colours, its value and "Nm"
+// inside; right the rpm: the same ring (0 .. 7000), green to amber (4800) to red (6000), the last second's peak held bright, the gear
+// inside; in the middle the rpm in large figures, "rpm" under it, all flashing as a shift light from 6000. Rows 92 .. 147, under
+// the car. Segment by segment as quads (1/8 px), a soft glow ring round the lit ones.
+inline int rr2(int v) { return v > 7000 ? 7000 : v < 0 ? 0 : v; }
+void ringSeg(int cx, int cy, int ri, int ro, int a, int b, Rgb c, u32 a16) {  // a .. b degrees (screen: 0 right, 90 down)
+  int c1 = hud::icos(a), s1 = hud::isin(a), c2 = hud::icos(b), s2 = hud::isin(b);
+  P8 q[4] = { { cx * 8 + (c1 * ri * 8 >> 10), cy * 8 + (s1 * ri * 8 >> 10) }, { cx * 8 + (c1 * ro * 8 >> 10), cy * 8 + (s1 * ro * 8 >> 10) },
+              { cx * 8 + (c2 * ro * 8 >> 10), cy * 8 + (s2 * ro * 8 >> 10) }, { cx * 8 + (c2 * ri * 8 >> 10), cy * 8 + (s2 * ri * 8 >> 10) } };
+  fillQuadW(q, c, a16);
+}
+void ringGauge(int cx, int cy, int r, int fill16, int peakSeg, bool rpmColours, bool flash, const ModeLook &ml) {
+  // fill16: the lit share in 1/16 segments of 30; rpmColours: green / amber / red by the segment, else the mode's colours
+  alignas(8) const Rgb grey = { 70, 76, 86 }, amber = { 255, 190, 40 }, red = { 255, 50, 50 }, green = { 70, 225, 130 };
+  const int N = 30;
+  for (int i = 0; i < N; i++) {
+    int a = 135 + i * 9, b = a + 7;  // 9 degrees a segment, a 2-degree gap
+    int f = fill16 - i * 16;
+    u32 a16 = f <= 0 ? 0u : f >= 16 ? 16u : (u32)f;
+    Rgb c;
+    if (rpmColours)
+      c = i >= 26 ? red : i >= 21 ? amber : green;  // 6000 / 4800 of 7000
+    else {
+      u32 k = (u32)i * 256 / N;
+      c = { (u8)((ml.b.r * (256 - k) + ml.a.r * k) >> 8), (u8)((ml.b.g * (256 - k) + ml.a.g * k) >> 8), (u8)((ml.b.b * (256 - k) + ml.a.b * k) >> 8) };
+    }
+    if (flash && a16)
+      c = kWhite;
+    bool pk = i == peakSeg && a16 == 0;
+    ringSeg(cx, cy, r - 4, r, a, b, grey, 5);  // the track
+    if (a16 || pk) {
+      ringSeg(cx, cy, r - 4, r, a, b, c, pk ? 11u : a16);
+      ringSeg(cx, cy, r, r + 3, a, b, c, (pk ? 11u : a16) >> 2);  // the glow outside
+      ringSeg(cx, cy, r - 7, r - 4, a, b, c, (pk ? 11u : a16) >> 3);
+    }
+  }
+}
+void sportPanel(u32 now) {
+  extern int g_rpm, g_torque;
+  extern bool g_torqueOk;
+  ModeLook ml = modeLook();
+  g_fastUntil = now + 400;
+  alignas(8) const Rgb grey = { 140, 146, 156 }, red = { 255, 60, 60 };
+  // the rpm eased: a third of the way each 80 ms frame (multiply-shift), the peak held 1 s
+  int target = g_rpm > 0 ? (g_rpm > 9999 ? 9999 : g_rpm) : 0;
+  g_rpmShown += (target - g_rpmShown) * 96 >> 8;
+  if (target - g_rpmShown < 30 && g_rpmShown - target < 30)
+    g_rpmShown = target;
+  if (g_rpmShown >= g_rpmPeak || now - g_rpmPeakT > 1000)
+    g_rpmPeak = g_rpmShown, g_rpmPeakT = now;
+  bool shift = g_rpmShown >= 6000, flash = shift && ((now / 100) & 1);
+  const int ly = 120, lx = 42, rx = W - 42, r = 27;
+  // the torque ring (v3.54: none without the torque: an empty grey ring and a "-")
+  if (g_torqueOk) {
+    int tq = g_torqueOk ? (g_torque < 0 ? 0 : g_torque > 500 ? 500 : g_torque) : 0;
+    ringGauge(lx, ly, r, tq * 30 * 16 / 500, -1, false, false, ml);
+    alignas(8) char ts[8];
+    if (g_torqueOk)
+      snprintf(ts, sizeof ts, "%d", g_torque > 9999 ? 9999 : g_torque < -999 ? -999 : g_torque);
+    else
+      snprintf(ts, sizeof ts, "-");
+    textCentre(kSmall, lx, ly - 27, ts, kWhite, 46);
+    textCentre(kSmall, lx, ly - 9, "Nm", grey, 46);
+  }
+  // the rpm ring, the gear in it
+  {
+    int rr = g_rpmShown > 7000 ? 7000 : g_rpmShown;
+    int pk = g_rpmPeak > 7000 ? 29 : g_rpmPeak * 30 / 7000;
+    ringGauge(rx, ly, r, rr * 30 * 16 / 7000, pk, true, flash, ml);
+    if (g_gear != '-') {
+      bool dn = g_gear >= '1' && g_gear <= '8';
+      alignas(8) char gs[4] = { dn ? 'D' : g_gear, dn ? g_gear : 0, 0, 0 };
+      textCentre(kSmall, rx, ly - 20, gs, ml.b, 46);
+    }
+  }
+  // the rpm large in the middle
+  {
+    alignas(8) char rs[8];
+    if (g_rpm >= 0)
+      snprintf(rs, sizeof rs, "%d", g_rpmShown);
+    else
+      snprintf(rs, sizeof rs, "-");
+    textCentre(g_rpm >= 0 ? kMid : kSmall, W / 2, 88, rs, shift ? (flash ? kWhite : red) : kWhite, 110);  // v3.45: kMid (0.7 of kBig)
+    textCentre(kSmall, W / 2, 113, "rpm", shift ? red : grey, 60);
+    // a thin line under it, lit as far as the rpm, the shift light at its ends
+    int half = 46, lit = rr2(g_rpmShown) * half / 7000;
+    for (int x = W / 2 - half; x <= W / 2 + half; x++) {
+      int d = x - W / 2;
+      d = d < 0 ? -d : d;
+      bool on = d <= lit;
+      blend(x, 145, on ? (shift ? red : ml.b) : grey, on ? 14u : 3u);
+      if (on)
+        blend(x, 144, shift ? red : ml.b, 4), blend(x, 146, shift ? red : ml.b, 4);
+    }
+  }
+}
+
+// v3.18: the reverse view (every theme). In reverse (the CDS gear R) the car seen from above, its front up, in the middle; the parking
+// sensors' six zones in front and six behind as arcs round its bumpers, nearer and redder as an object comes closer (green from 90,
+// amber from 45, red under 45, blinking under 30; no object: a faint grey arc); the nearest distance large at the left with its
+// place, R at the top right. The sensors' values are taken as cm, 250 and over as no object (the first drive's log tells).
+// v1.0 beta (the driver: "the drive mode change more dynamic, effects on the letters, lighting", his own pictures): the mode's name
+// as his picture (nexthudart.h BanPic: SPORT red neon, COMFORT thin white, ECO PRO blue with COMFORT's haze behind it) over the
+// screen, 2.6 s, its middle at row 54. The car's lines behind the letters fainter (the picture's dim mask, soft and wide: no box);
+// the picture added as light (screen). SPORT shoots in from the left with a motion trail (0.3 s), a light sweeps across it (0.38 ..
+// 1 s), it speeds off to the right fading (from 2.2 s). COMFORT / ECO PRO alike: rising softly from below (0.4 s), a slow light sweep
+// (0.5 .. 1.2 s), fading away (from 2.1 s).
+alignas(8) static const unsigned char kSweepK[24] = { 153, 152, 149, 144, 137, 129, 119, 109, 98, 87, 76, 66,
+                                                       56, 47, 39, 32, 25, 20, 16, 12, 9, 7, 5, 3 };
+const int kNoSweep = -100000;
+void banDraw(const BanPic &b, int x0, int y0, u32 a16, int band, bool dim) {
+  if (!a16)
+    return;
+  for (int dy = 0; dy < (int)b.h; dy++) {
+    int y = y0 + dy;
+    if (y < 0 || y > 148)
+      continue;
+    const unsigned char *srow = b.rgb + (u32)dy * b.w * 3, *drow = b.dim + (u32)dy * b.w;
+    int sk = (dy * 5) >> 4;
+    for (int dx = 0; dx < (int)b.w; dx++) {
+      int x = x0 + dx;
+      if (x < 7 || x > 269 || x < g_clipL || x >= g_clipR)
+        continue;
+      u8 *q = g_hud + (y * W + x) * 4;
+      if (dim) {
+        u32 dm = (u32)drow[dx] * a16 * a16 >> 8;  // squared: fading in / out the letters lead (no dark letter shapes on the car)
+        if (dm)
+          q[0] = (u8)(q[0] * (256 - dm) >> 8), q[1] = (u8)(q[1] * (256 - dm) >> 8), q[2] = (u8)(q[2] * (256 - dm) >> 8);
+      }
+      u32 r = srow[dx * 3], g = srow[dx * 3 + 1], bl = srow[dx * 3 + 2];
+      if (!(r | g | bl))
+        continue;
+      if (band != kNoSweep) {  // the light sweep: a soft slant band pushing the lit parts towards white
+        int d = dx - band + sk;
+        d = d < 0 ? -d : d;
+        if (d < 24) {
+          u32 v = r > g ? (r > bl ? r : bl) : (g > bl ? g : bl);
+          u32 k = (u32)kSweepK[d] * v >> 8;
+          r += (255 - r) * k >> 8, g += (255 - g) * k >> 8, bl += (255 - bl) * k >> 8;
+        }
+      }
+      r = r * a16 >> 4, g = g * a16 >> 4, bl = bl * a16 >> 4;
+      q[2] = (u8)(255 - ((255 - q[2]) * (256 - r) >> 8));
+      q[1] = (u8)(255 - ((255 - q[1]) * (256 - g) >> 8));
+      q[0] = (u8)(255 - ((255 - q[0]) * (256 - bl) >> 8));
+    }
+  }
+}
+void modeBanner(u32 el, int kind, const ModeLook &ml) {
+  (void)ml;
+  if (kind == 1) {  // SPORT
+    const BanPic &b = kBanSport;
+    u32 a = 16;
+    int off = 0;
+    if (el > 2200)
+      a = (2600 - el) * 16 / 400;
+    if (el < 300) {
+      int t = 300 - (int)el;
+      off = -(t * t / 900);  // -100 .. 0, eased out
+    } else if (el > 2200) {
+      int t = (int)el - 2200;
+      off = t * t / 2000;  // speeding off to the right
+    }
+    int x = (W - (int)b.w) / 2 + off, y = 54 - (int)b.h / 2;
+    if (el < 360)  // the motion trail behind it
+      for (int k = 3; k >= 1; k--)
+        banDraw(b, x - k * 12, y, a * (u32)(4 - k) >> 3, kNoSweep, false);
+    else if (el > 2200)
+      for (int k = 3; k >= 1; k--)
+        banDraw(b, x + k * 12, y, a * (u32)(4 - k) >> 3, kNoSweep, false);
+    int band = kNoSweep;
+    if (el >= 380 && el < 1000)
+      band = -30 + (int)(el - 380) * ((int)b.w + 60) / 620;
+    banDraw(b, x, y, a, band, true);
+  } else {  // COMFORT / ECO PRO
+    const BanPic &b = kind == 2 ? kBanEco : kBanComfort;
+    u32 a = 16;
+    int rise = 0;
+    if (el < 400) {
+      a = el * 16 / 400;
+      rise = (int)(400 - el) * 10 / 400;
+    } else if (el > 2100)
+      a = (2600 - el) * 16 / 500;
+    int x = (W - (int)b.w) / 2, y = 54 - (int)b.h / 2 + rise;
+    int band = kNoSweep;
+    if (el >= 500 && el < 1200)
+      band = -30 + (int)(el - 500) * ((int)b.w + 60) / 700;
+    banDraw(b, x, y, a, band, true);
+  }
+}
+const int kRevCx = 138, kRevCy = 74;
+inline bool pdcOk(int v) { return v >= 0 && v < 250; }
+void revCar(int k, bool lit, int cx, int cy, u32 a16) {  // frame k of the turn up (7: the top view), its middle at (cx, cy)
+  const Pic &pc = *kTopPic[lit ? 1 : 0][k];
+  int x = cx - (int)pc.w / 2, y = cy - (int)pc.h / 2;
+  if (a16 < 16)
+    pictureA(pc, x, y, false, a16);
+  else if (g_theme == 1)
+    pictureTint(pc, x, y, kNeonCyan);
+  else if (g_theme == 6)
+    pictureTint(pc, x, y, modeLook().a);
+  else
+    picture(pc, x, y);
+}
+// v3.57 (the driver: "the reverse, classier"): each zone with an object a field of light from the bumper out to its arc, brighter
+// towards the arc, a bright rim with a white core and a glow outside; its colour going smoothly green -> amber -> red with the distance
+// (was: three steps); under 30 cm pulsing softly (was: blinking); a zone with nothing a fine faint line. ri8 / ro8: radii x8
+void pdcBand(bool front, int zone, int ri8, int ro8, Rgb c, u32 a16) {
+  int by = front ? kRevCy - 39 : kRevCy + 39;
+  int a0 = front ? 180 + zone * 30 : 150 - zone * 30;
+  for (int d = a0 + 3; d < a0 + 27; d += 2) {
+    int d2 = d + 2 > a0 + 27 ? a0 + 27 : d + 2;
+    int c1 = hud::icos(d), s1 = hud::isin(d), c2 = hud::icos(d2), s2 = hud::isin(d2);
+    P8 q[4] = { { kRevCx * 8 + (c1 * ri8 * 74 >> 16), by * 8 + (s1 * ri8 * 48 >> 16) },
+                { kRevCx * 8 + (c1 * ro8 * 74 >> 16), by * 8 + (s1 * ro8 * 48 >> 16) },
+                { kRevCx * 8 + (c2 * ro8 * 74 >> 16), by * 8 + (s2 * ro8 * 48 >> 16) },
+                { kRevCx * 8 + (c2 * ri8 * 74 >> 16), by * 8 + (s2 * ri8 * 48 >> 16) } };
+    fillQuadW(q, c, a16);
+  }
+}
+Rgb pdcCol(int v) {  // green from 120 cm, amber at 60, red under 25: in between mixed
+  alignas(8) const Rgb green = { 60, 225, 130 }, amber = { 255, 196, 50 }, red = { 255, 58, 64 };
+  Rgb a = green, b = amber;
+  u32 t = 0;
+  if (v >= 120)
+    return green;
+  // multiply-shift (/ 60, / 35: picked by a branch the two became one variable division, __aeabi_uidiv)
+  if (v >= 60)
+    t = (u32)(120 - v) * 256 * 4369 >> 18;
+  else if (v >= 25)
+    a = amber, b = red, t = (u32)(60 - v) * 256 * 7490 >> 18;
+  else
+    return red;
+  return { (u8)((a.r * (256 - t) + b.r * t) >> 8), (u8)((a.g * (256 - t) + b.g * t) >> 8), (u8)((a.b * (256 - t) + b.b * t) >> 8) };
+}
+void pdcArc(bool front, int zone, int v, u32 now) {
+  // the ellipse round the bumper, 1.15 wide for 0.75 high; zone 0 = the car's outer left .. 5 its outer right (the front up: its
+  // left is the screen's left)
+  bool ok = pdcOk(v);
+  alignas(8) const Rgb grey = { 110, 118, 130 }, white = { 255, 255, 255 };
+  if (!ok) {
+    pdcBand(front, zone, 42 * 8 - 4, 42 * 8 + 4, grey, 4);
+    return;
+  }
+  int r8 = (20 + (v > 150 ? 150 : v) * 22 / 150) * 8;
+  Rgb c = pdcCol(v);
+  u32 a = 16;
+  if (v < 30) {  // a soft pulse, 0.5 s
+    u32 t = now % 500u;
+    u32 tri = t < 250 ? t : 500 - t;  // 0 .. 250
+    a = 9 + tri * 7 / 250;
+  }
+  // the field: four layers from the bumper side (fainter) to the arc
+  for (int k = 0; k < 4; k++) {
+    int ri = 18 * 8 + (r8 - 18 * 8) * k / 4, ro = r8 - 8;
+    if (ro > ri)
+      pdcBand(front, zone, ri, ro, c, a * (u32)(1 + k) >> 4);
+  }
+  pdcBand(front, zone, r8 + 8, r8 + 36, c, a >> 2);   // the glow outside
+  pdcBand(front, zone, r8 - 10, r8 + 10, c, a);      // the rim
+  pdcBand(front, zone, r8 - 3, r8 + 3, white, a * 6 >> 4);  // its white core
+}
+void screenReverse(u32 now) {
+  alignas(8) const Rgb white = { 255, 255, 255 }, grey = { 150, 156, 166 }, floor = { 40, 110, 200 };
+  // v3.57: a cool floor light under the car, and a faint scan running out from the rear bumper every 1.6 s
+  lampEllipse(kRevCx, kRevCy, 40, 54, floor, 46, H, true);
+  // v3.81 (the driver chose A): the G30's own floor shadow from above, as a soft light in the car's shape round it
+  alignas(8) const Rgb shade = { 90, 170, 255 };
+  fxDraw(kFxShadow, kRevCx, kRevCy, 108, 136, shade, 110);
+  {
+    u32 t = now % 1600u;
+    if (t < 1100) {
+      int r8 = (18 + (int)t * 28 / 1100) * 8;
+      u32 a = (1100 - t) * 5 / 1100;
+      for (int z = 0; z < 6 && a; z++)
+        pdcBand(false, z, r8 - 6, r8 + 6, floor, a);
+    }
+    g_fastUntil = now + 300;
+  }
+  revCar(7, g_lights || g_brake, kRevCx, kRevCy, 16);
+  int best = 999, bf = 0, bz = 0;
+  for (int i = 0; i < 6; i++) {
+    pdcArc(true, i, g_pdcF[i], now);
+    pdcArc(false, i, g_pdcR[i], now);
+    if (pdcOk(g_pdcR[i]) && g_pdcR[i] < best)
+      best = g_pdcR[i], bf = 0, bz = i;
+    if (pdcOk(g_pdcF[i]) && g_pdcF[i] < best)
+      best = g_pdcF[i], bf = 1, bz = i;
+  }
+  // R, top right
+  int rw = textWidth(kSmall, "R");
+  (void)rw;  // v3.81 (the driver: "no box round R in reverse"): the letter alone
+  textCentre(kSmall, W - 28, 6, "R", white, 30);
+  if (best < 999) {
+    alignas(8) char num[8];
+    snprintf(num, sizeof num, "%d", best);
+    Rgb c = pdcCol(best);  // v3.57
+    // v3.44 (the driver: "not in words: the distance where the object comes near, smaller"): the figure small, just outside the
+    // nearest arc, at its middle; that arc drawn again over the others
+    pdcArc(bf != 0, bz, best, now);
+    int a = bf ? 180 + bz * 30 + 15 : 150 - bz * 30 + 15;  // the arc's middle
+    int by = bf ? kRevCy - 39 : kRevCy + 39;
+    int r = 20 + (best > 150 ? 150 : best) * 22 / 150 + 6;  // just outside it
+    int ca = hud::icos(a), sa = hud::isin(a);
+    int lx = kRevCx + (ca * r * 74 >> 16), ly = by + (sa * r * 48 >> 16);
+    alignas(8) char lab[12];
+    snprintf(lab, sizeof lab, "%dcm", best);
+    int lw = textWidth(kSmall, lab);
+    // v3.57 (the driver: "nothing overlapping"): the label clear of the car and every arc, at the screen's side the zone is on (zones
+    // 0 .. 2 the left, 3 .. 5 the right), level with the arc's middle, a fine leader line from the arc to it
+    bool rightSide = bz >= 3;
+    int tx = rightSide ? W - 12 - lw : 12;
+    int ty = ly - 14;
+    ty = ty < 0 ? 0 : ty > 100 ? 100 : ty;  // v3.49: the label's text above row 122 (lower, the car's own speed line hid it)
+    if (rightSide && ty < 36)
+      ty = 36;  // under the R box
+    {
+      int ex = rightSide ? tx - 6 : tx + lw + 6, ey = ty + 15;
+      P8 p0 = { lx * 8, ly * 8 }, p1 = { ex * 8, ey * 8 };
+      edge8(p0, p1, 4, c, 7);
+      disc8(lx * 8, ly * 8, 10, 10, c, 12);
+    }
+    // v3.57: a dark glass pill with a fine rim in the zone's colour and a light line on top
+    boxFill(tx - 5, ty + 4, tx + lw + 5, ty + 27, kDark, 13);
+    boxLine(tx - 5, ty + 4, tx + lw + 5, ty + 27, c, 7);
+    for (int x = tx - 3; x <= tx + lw + 3; x++)
+      blend(x, ty + 5, white, 3);
+    text(kSmall, tx, ty + 2, lab, c);
+    (void)num;
+  } else {
+    text(kSmall, 9, 100, g_pdcN ? "물체 없음" : "센서 대기 중", grey);  // v3.57: one short line, bottom left, clear of the rings
+  }
+}
+// the turn up into the reverse view and back. In: from the plain screen's car (front: it turns to its rear first; the AR theme's
+// bumper: it fades into the rear) or from whatever showed (a route, the side view): faded; then 8 frames up from the rear to the
+// top, 45 ms each, the car's middle moving from the plain screen's (row 46) to the reverse view's. Out: the same backwards.
+void revFrameAt(int k, bool lit, u32 a16) {
+  revCar(k, lit, kRevCx, 47 + (kRevCy - 47) * k / 7, a16);  // v3.20: from row 47, where the rear car's body stands (110 x 86)
+}
+void dimHud(u32 k16) {  // the whole picture darker: k16 / 16
+  for (int i = 0; i < W * H * 4; i += 4) {
+    g_hud[i] = (u8)(g_hud[i] * k16 >> 4);
+    g_hud[i + 1] = (u8)(g_hud[i + 1] * k16 >> 4);
+    g_hud[i + 2] = (u8)(g_hud[i + 2] * k16 >> 4);
+  }
+}
+bool revStep(u32 &seq, u32 ms) {
+  bool ok = g_out.presentRaw(g_hud, ++seq);
+  alive(nowMs());
+  sleepMs(ms);
+  return ok;
+}
+// v3.25: the close-up car backs away to the plain car's place before a turn (the reverse's, the turn signal's to the rear): 0.3 s
+void playCloseBack(u32 &seq) {
+  if (!g_closeOn || g_theme == 6)
+    return;
+  while (g_closeK > 0) {
+    g_closeK = g_closeK > 26 ? g_closeK - 26 : 0;  // v3.26: 10 frames, 0.4 s
+    clear();
+    drawClose(g_closeK, nowMs());
+    if (!g_out.presentRaw(g_hud, ++seq))
+      break;
+    alive(nowMs());
+    sleepMs(40);
+  }
+  g_closeK = 0;
+  g_closeT = 0;
+}
+void playRevIn(u32 &seq, bool frontCar, const u8 *was) {
+  bool lit = g_lights || g_brake, ok = true;
+  if (frontCar) {
+    playRot(seq, 0, kRotN - 1);  // the front car turns to its rear (v3.5's turn)
+    for (int k = 1; k <= 4 && ok; k++) {  // the rear car into the first frame
+      clear();
+      pictureA(*kRearPic[0][0], (W - (int)kRearPic[0][0]->w) / 2, kCarY, false, (u32)(16 - 4 * k));
+      revFrameAt(0, lit, (u32)(4 * k));
+      ok = revStep(seq, 40);
+    }
+  } else {  // the AR bumper, a route, the side view: what showed fades out as the rear fades in
+    for (int k = 1; k <= 5 && ok; k++) {
+      memcpy(g_hud, was, sizeof g_hud);
+      dimHud((u32)(16 - 3 * k));
+      revFrameAt(0, lit, (u32)(3 * k));
+      ok = revStep(seq, 45);
+    }
+  }
+  for (int k = 0; k <= 7 && ok; k++) {
+    clear();
+    revFrameAt(k, lit, 16);
+    ok = revStep(seq, 45);
+  }
+  logLine(ok ? "nexthud: reverse: the view turned up to the top" : "nexthud: reverse: a post refused in the turn up");
+}
+void playRevOut(u32 &seq, bool frontCar) {
+  bool lit = g_lights || g_brake, ok = true;
+  for (int k = 7; k >= 0 && ok; k--) {
+    clear();
+    revFrameAt(k, lit, 16);
+    ok = revStep(seq, 45);
+  }
+  if (frontCar && ok) {
+    for (int k = 1; k <= 4 && ok; k++) {
+      clear();
+      revFrameAt(0, lit, (u32)(16 - 4 * k));
+      pictureA(*kRearPic[0][0], (W - (int)kRearPic[0][0]->w) / 2, kCarY, false, (u32)(4 * k));
+      ok = revStep(seq, 40);
+    }
+    if (ok)
+      playRot(seq, kRotN - 1, 0);  // and back to the front
+  } else
+    for (int k = 1; k <= 4 && ok; k++) {
+      clear();
+      revFrameAt(0, lit, (u32)(16 - 4 * k));
+      ok = revStep(seq, 40);
+    }
+  logLine("nexthud: reverse: back to the screen");
+}
+
+// v2.8: the side view drives in smoothly from off the right edge and stops as the side view (no turn to the front). ~1.3 s, 40 ms a
+// frame (v2.7 eased it on the main loop's slow beat and it looked choppy), the wheels spinning the whole way
+void playSideEntry(u32 &seq) {
+  const int restX = (W - (int)kSide[0]->w) / 2;
+  const int nf = 32;
+  for (int i = 0; i < nf; i++) {
+    u32 rem = (u32)(nf - 1 - i);
+    long d = (long)(W - restX) * (long)rem * (long)rem / ((long)(nf - 1) * (nf - 1));  // ease-out, constant divisor (no runtime division of a variable)
+    clear();
+    pictureA(*kSide[(u32)i & 3], restX + (int)d, kCarBottom - 78, true, 16);
+    if (!g_out.presentRaw(g_hud, ++seq))
+      break;
+    alive(nowMs());
+    sleepMs(40);
+  }
+  logLine("nexthud: greeting: the side view drove in");
+}
+
+void run() {
+  g_log = logLine;
+  logLine("nexthud: NEXTHUD loop start (G30-NEXTHUD v1.0 beta)");
+  if (!clockInit()) {
+    logLine("nexthud: no clock_gettime: not started");
+    return;
+  }
+  invInit();
+  unlink(kAlive);
+  bool up = false, off = true, prevWarn = false;
+  alignas(8) static Info info;
+  for (int it = 0; it < kItN; it++)
+    info.line[it] = kItDef[it];
+  info.mode[0] = 0;
+  info.mode[1] = 1;
+  for (int i = 0; i < 9; i++)
+    info.rline[i] = kRtDef[i];
+  info.rmode[0] = 0;
+  info.rmode[1] = 1;
+  info.learn = true;
+  u32 greetUntil = 0, tLegacy = 0;  // v1.0: the greeting line until then (set at the first open of a boot)
+  bool rolling = false, introOn = true, introDone = false, dbg = false;
+  int replayAnim = 0;  // v2.8: 0 none, 1 side drive-in, 2 front turn-in: set on a car-picture change, played once
+  int placeIdx = -1;
+  u32 tPlace = 0, tDist = 0, distMm = 0;  // v1.0: the place looked up every 5 s; the distance from the GPS speed
+  u32 tSlow = 0, tWheel = 0, wheel = 0;
+  int genSeen = -1;
+  u32 tCfg = 0, tAlive = 0, tPost = 0, tRenew = 0, nextTry = 0, fails = 0, seq = 0, lastHash = 0, reclaimAt = 0, tStale = 0;
+  u32 postFails = 0, tReclaim = 0;
+  alignas(8) static char warnSeen[96];
+  bool cfgRead = false;
+  for (;;) {
+    {
+      // v3.71 (the driver: "the left's blinking unlike the right's: make it real"): with a signal on, the loop wakes at the lamp's
+      // next change (it slept 250 ms between, so on and off came up to 250 ms late, each blink a different length)
+      u32 n0 = nowMs();
+      u32 gap = (int)(n0 - g_smoothUntil) < 0 ? 40u : (int)(n0 - g_fastUntil) < 0 ? fastGap() : 250u;
+      if (g_lampWake && (int)(g_lampWake - n0) > 0 && g_lampWake - n0 < gap)
+        gap = g_lampWake - n0 < 10 ? 10u : g_lampWake - n0;
+      else if (g_lampWake && (int)(g_lampWake - n0) <= 0 && gap > 10)
+        gap = 10;
+      sleepMs(gap);
+    }  // v3.52: fastGap  // v3.20: 80 ms while the AR chevrons stream, else 250 (v3.26: 40 while the close-up car moves)
+    u32 now = nowMs();
+    if (!cfgRead || now - tCfg >= 2000) {
+      bool o = cfgHas("nexthud_off");
+      alignas(8) static Info in;
+      in = info;
+      bool changed = !cfgRead || o != off;
+      for (int it = 0; it < kItN; it++) {  // v1.7: each item's line
+        in.line[it] = (u8)cfgNum(kItFile[it], kItDef[it], 2);
+        changed = changed || in.line[it] != info.line[it];
+      }
+      in.mode[0] = (u8)(cfgNum("nexthud_top_mode", 0, 1));
+      in.mode[1] = (u8)(cfgNum("nexthud_bot_mode", 1, 1));
+      // v3.36 (the driver: "delete the car picture menu, follow the theme"): the front car in every theme (AR: its bumper), the close-up
+      // in the close-up theme; the side and the rear only in the animations (the greeting, the turn signal's turn, reverse)
+      u32 car = 0;
+      in.side = false;
+      in.rear = false;
+      in.turnRear = !cfgHas("nexthud_no_turn_rear");  // v3.5: on by default
+      in.wheels = in.side;  // v2.7: the side view always rolls its wheels
+      in.gearLine = (u8)cfgNum("nexthud_gear_line", 0, 3);  // v2.9: the gear row on 0 off, 1 top, 2 bottom; v3.3: 3 a column left
+      in.theme = (u8)cfgNum("nexthud_theme", 0, 7);  // v3.36: 7 the close-up (the basic theme with the car brought close)
+      in.close = in.theme == 7;  // v3.7: 3 fighter jet, 4 cards; v3.9: 5 colourful
+      if (in.theme == 5 || in.theme == 6)
+        in.theme = 0;  // v3.11: the colourful theme is gone; v3.38 (the driver): the AR theme too (its floating darts stay as a route style)
+      if (in.theme == 2 || in.theme == 3)
+        in.theme = 0;  // v3.10: the fighter jet is gone too: AR carpet  // v3.9: the classic look is gone: AR carpet        // v3.3: 0 AR carpet, 1 neon; v3.4: 2 the classic look
+      if (cfgRead && (in.side != info.side || in.rear != info.rear || in.close != info.close || in.theme != info.theme))  // v2.9: the car picture was changed: its entrance again (v3.38: and the theme, in its own look)
+        replayAnim = in.side ? 1 : in.rear ? 3 : 2;
+      in.greetId = (u8)cfgNum("nexthud_greet", 0, 8);  // v2.9: 0 random, 1..8 a fixed phrase
+      changed = changed || in.greetId != info.greetId || in.gearLine != info.gearLine;
+      if (cfgRead && in.greetId != info.greetId) {  // v2.8: the greeting phrase was changed: show it at once for 4 s
+        g_greetPick = greetRandom(now);  // v2.9: a fresh random pick for the preview (used when set to random)
+        greetUntil = now + 5000;
+        if (!greetUntil)
+          greetUntil = 1;
+      }
+      for (int i = 0; i < 9; i++) {  // v2.1: the route's own lines
+        in.rline[i] = (u8)cfgNum(kRtFile[i], kRtDef[i], 2);
+        changed = changed || in.rline[i] != info.rline[i];
+      }
+      in.rmode[0] = (u8)cfgNum("nexthud_rtop_mode", 0, 1);
+      in.rmode[1] = (u8)cfgNum("nexthud_rbot_mode", 1, 1);
+      in.speedSrc = (u8)cfgNum("nexthud_speed_src", 0, 2);
+      in.learn = !cfgHas("nexthud_no_learn");
+      u32 rs = cfgNum("nexthud_route_style", 0, 7);  // v3.14: route guidance: 0 the theme's, 1 the KOMBI's own arrows
+      in.legacyRoute = rs == 1;
+      in.routeArrow = rs == 5 ? 0 : rs == 6 ? 1 : rs == 7 ? 2 : 255;  // v3.37: 5 basic (carpet), 6 floating, 7 cards; else the theme's
+      in.songOnce = cfgHas("nexthud_song_once");  // v2.9: the flat maneuver arrow instead of the AR road
+      introOn = !cfgHas("nexthud_no_intro");
+      dbg = cfgHas("hud_debug");  // v2.6: the turn-signal test overlay follows the debug switch
+      changed = changed || in.mode[0] != info.mode[0] || in.mode[1] != info.mode[1] || in.side != info.side || in.wheels != info.wheels ||
+                in.rmode[0] != info.rmode[0] || in.rmode[1] != info.rmode[1] || in.speedSrc != info.speedSrc || in.learn != info.learn || in.theme != info.theme || in.routeArrow != info.routeArrow;
+      if (changed) {
+        alignas(8) char b[400];
+        snprintf(b, sizeof b, "nexthud: menu: %s; lines (date time song artist place drive distance) %u %u %u %u %u %u %u, modes %u %u, car %u; "
+                 "route (street left + the seven) %u %u %u %u %u %u %u %u %u, modes %u %u; speed warning %u, keep %d; gear %u, theme %u",
+                 o ? "off" : "on", in.line[0], in.line[1], in.line[2], in.line[3], in.line[4], in.line[5], in.line[6], in.mode[0], in.mode[1],
+                 car, in.rline[0], in.rline[1], in.rline[2], in.rline[3], in.rline[4], in.rline[5], in.rline[6], in.rline[7], in.rline[8],
+                 in.rmode[0], in.rmode[1], in.speedSrc, in.learn, in.gearLine, in.theme);
+        logLine(b);
+      }
+      off = o;
+      in.wheel = info.wheel;
+      in.placeName = info.placeName;
+      in.driveMin = info.driveMin;
+      in.distM = info.distM;
+      in.greet = info.greet;
+      info = in;
+      g_theme = in.theme;
+      g_routeArrow = in.routeArrow != 255 ? in.routeArrow : in.theme == 1 || in.theme == 6 ? 1 : in.theme == 4 ? 2 : 0;  // v3.37
+      g_closeOn = in.close;  // v3.34: the close-up by the car picture
+      g_gearColOn = in.gearLine == 3;
+      g_tintOn = in.close;  // v3.10: the fighter jet (its green cars) is gone; v3.38: the close-up theme: every car picture in the mode's colour
+      cfgRead = true;
+      tCfg = now;
+    }
+    State &st = g_st;
+    alignas(8) static State fresh;
+    bool got = readState(fresh);
+    if (got)
+      st = fresh;
+    {  // v3.68 (the driver: "the guidance moves on before I have turned"): TMAP's next maneuver comes at 0 m, at the junction's entry
+       // (the 2026-12-19 log: the new maneuvers at 0 m, the turn itself still ahead): a turn passed within 40 m stays on the screen
+       // (at 0 m) until the car's course has turned 60 % of it, 60 m are driven, or 12 s
+      alignas(8) static State prev, held;
+      alignas(8) static bool havePrev = false, holding = false;
+      alignas(8) static int c0 = -1, need = 0;
+      alignas(8) static u32 tHold = 0, mm0 = 0;
+      // v3.76 (the 2026-12-19 14:43 drive: TMAP's 0 m came after the right turn was made, the course already north; the hold measured
+      // from there, saw 21 degrees and kept the passed turn 150 m, 19 s: "after the first right turn no route"): the turn measured from
+      // the course on the approach (the last one more than 70 m before the turn, moving), not from where the next maneuver came
+      alignas(8) static int cApproach = -1;
+      bool rt = st.have && st.known;
+      if (got && !holding) {
+        bool sameRoad = true;
+        for (int i = 0; i < 128 && (st.road[i] || prev.road[i]); i++)
+          if (st.road[i] != prev.road[i]) {
+            sameRoad = false;
+            break;
+          }
+        // v3.73: or the distance jumping up from near the turn (the next maneuver of the same type and road)
+        int pm0 = metersOf(prev.distS, prev.dist, prev.units), nm0 = metersOf(st.distS, st.dist, st.units);
+        bool changed = havePrev && rt && prev.have && prev.known &&
+                       (st.type != prev.type || st.angle != prev.angle || !sameRoad || (pm0 >= 0 && pm0 <= 50 && nm0 > pm0 + 30));
+        if (changed) {
+          int pt = 0;
+          bool pu = false;
+          bool pk = turnOf(prev, pt, pu);
+          int pm = metersOf(prev.distS, prev.dist, prev.units), nm = metersOf(st.distS, st.dist, st.units);
+          int a = pu ? 180 : pt < 0 ? -pt : pt;
+          if (pk && a >= 30 && pm >= 0 && pm <= 50 && nm > pm) {
+            holding = true;
+            held = prev;
+            tHold = now ? now : 1;
+            mm0 = distMm;
+            c0 = cApproach >= 0 ? cApproach : st.course >= 0 ? st.course : prev.course;
+            need = a * 7 / 10;  // v3.76: 70 % of the turn from the approach (v3.73: 80 % from the 0 m point)
+            if (c0 >= 0 && st.course >= 0) {  // already turned (TMAP late): no hold
+              int d0 = st.course - c0;
+              d0 = d0 > 180 ? d0 - 360 : d0 < -180 ? d0 + 360 : d0;
+              if ((d0 < 0 ? -d0 : d0) >= need)
+                holding = false;
+            }
+            alignas(8) char m[140];
+            snprintf(m, sizeof m, "nexthud: route: the turn (type %d, %d) at %d m: %s (approach course %d, now %d)", prev.type, a, pm,
+                     holding ? "held" : "already made, not held", c0, st.course);
+            logLine(m);
+          }
+        }
+        if (!holding) {
+          prev = st;
+          havePrev = true;
+        }
+      }
+      // after the check above (the new maneuver's frame must not overwrite the approach with its own far distance)
+      if (got && !holding && rt && st.course >= 0 && st.speed > 30 && metersOf(st.distS, st.dist, st.units) > 70 &&
+          !(havePrev && metersOf(prev.distS, prev.dist, prev.units) <= 50))
+        cApproach = st.course;
+      if (holding) {
+        int turned = -1;
+        if (c0 >= 0 && st.course >= 0) {
+          int d = st.course - c0;
+          d = d > 180 ? d - 360 : d < -180 ? d + 360 : d;
+          turned = d < 0 ? -d : d;
+        }
+        u32 drv = (distMm - mm0) / 1000u;
+        // v3.76: the turn made, or 60 m / 15 s at most (v3.73's 150 m, 25 s kept a made turn far too long)
+        bool done = !rt || (turned >= 0 && turned >= need) || drv >= 60 || now - tHold >= 15000;
+        if (done) {
+          holding = false;
+          prev = st;
+          havePrev = true;
+          alignas(8) char m[120];
+          snprintf(m, sizeof m, "nexthud: route: the held turn let go (turned %d, %u m, %u ms)", turned, drv, now - tHold);
+          logLine(m);
+        } else {
+          st.type = held.type, st.angle = held.angle, st.dist = 0, st.units = 2;
+          st.distS[0] = '0', st.distS[1] = 0;
+          memcpy(st.road, held.road, sizeof st.road);
+          memcpy(st.exitNo, held.exitNo, sizeof st.exitNo);
+          memcpy(st.lanes, held.lanes, sizeof st.lanes);
+          st.nl = held.nl, st.laneLive = held.laneLive, st.laneOwn = held.laneOwn;
+        }
+      }
+    }
+    {  // v3.14: the song only 5 s after it changes (a pause and the same song again: not shown again)
+      u32 key = st.song[0] ? strHash(strHash(0, st.song), st.artist) : 0;
+      if (key && key != g_songKey)
+        g_songUntil = now + 5000;
+      if (key)
+        g_songKey = key;
+      g_songVisible = !info.songOnce || (g_songUntil && (int)(g_songUntil - now) > 0);
+    }
+    bool live = st.t && now - st.t < 5000;  // the KOMBI worker writes at least once a second while CarPlay runs
+    {  // v3.43 (the driver: "arrived, but no arrival screen: it ended"): a route that ends within 60 m of its end: "도착" 3 s
+      alignas(8) static bool hadRoute = false;
+      alignas(8) static int lastRem = -1;
+      bool rt = st.have && st.known;
+      if (rt) {
+        lastRem = remShownM(st);
+        if (lastRem >= 0 && lastRem <= 100)
+          g_arrSt = st;
+      } else if (hadRoute && lastRem >= 0 && lastRem <= 60 && got) {
+        g_arrivedUntil = now + 3000;
+        if (!g_arrivedUntil)
+          g_arrivedUntil = 1;
+        logLine("nexthud: the route ended at its destination: the arrival 3 s");
+        lastRem = -1;
+      }
+      if (rt)
+        g_arrivedUntil = 0;
+      hadRoute = rt;
+    }
+    // v1.0: the distance driven (the GPS speed, km/h x10, over the time since the last pass: mm += speed10 * ms / 36) and the place
+    {
+      u32 dt = tDist ? now - tDist : 0;
+      tDist = now;
+      if (live && st.speed > 0 && dt < 2000)
+        distMm += (u32)st.speed * dt / 36;
+      if (live && (st.lat || st.lon) && (!tPlace || now - tPlace >= 5000)) {
+        tPlace = now;
+        int r = geoFind(st.lat, st.lon);
+        if (r >= 0 && r != placeIdx) {
+          alignas(8) char b[96];
+          snprintf(b, sizeof b, "nexthud: place: %s", kGeoName[r]);
+          logLine(b);
+          placeIdx = r;
+        }
+      }
+    }
+    if (live)
+      tStale = 0;
+    // v3.2: "기존 경로 안내": during a route the HUD is the KOMBI's own (its flat arrow and lane row from librghook-kombi): NEXTHUD
+    // closes and its alive file goes, so the KOMBI worker sends the arrows at once; 10 s after the route NEXTHUD takes the HUD back
+    if (info.legacyRoute && st.have && st.known)
+      tLegacy = now ? now : 1;
+    bool legacy = info.legacyRoute && tLegacy && now - tLegacy < 10000;
+    // v3.72 (the driver: "at 14:21 the screen went off and came back": the state stopped 5 s, NEXTHUD closed and opened again 1 s
+    // later): an open HUD stays through a gap of up to 15 s (no route or warning shown meanwhile: they would be stale); opening
+    // still needs a live state
+    bool liveOpen = st.t && now - st.t < 15000;
+    {
+      alignas(8) static u32 tGap = 0;
+      if (up && !live && liveOpen) {
+        if (!tGap) {
+          tGap = now ? now : 1;
+          logLine("nexthud: the state stopped (5 s): the HUD stays open up to 15 s");
+        }
+        st.have = st.known = 0, st.warn = 0, st.nl = 0;
+      } else if (tGap && live) {
+        alignas(8) char m[96];
+        snprintf(m, sizeof m, "nexthud: the state came back after %u ms", now - tGap + 5000);
+        logLine(m);
+        tGap = 0;
+      } else if (!up)
+        tGap = 0;
+    }
+    bool want = !off && (up ? liveOpen : live) && !st.bmw && !legacy && fails < 6;
+    if (up && !want) {
+      closeWhy(off ? "off (menu)" : st.bmw ? "a BMW route, no cancel" : legacy ? "a route with the KOMBI's own arrows (기존 경로 안내)" : "CarPlay gone (no state for 15 s)", st);
+      closeAll(!st.bmw);
+      if (legacy && !off && !st.bmw)
+        releaseMark(true);  // v3.6: given away on purpose: the KOMBI's arrows at once
+      up = false;
+      continue;
+    }
+    if (!up) {
+      if (!want || now < nextTry)
+        continue;
+      logLine("nexthud: opening");
+      if (!openAll(now)) {
+        fails++;
+        nextTry = nowMs() + (fails < 2 ? 10000u : fails < 3 ? 30000u : 300000u);  // G30-3.10: the first retry after 10 s
+        alignas(8) char b[96];
+        snprintf(b, sizeof b, "nexthud: not opened (%u in a row)%s", fails, fails >= 6 ? ": not again this boot" : "");
+        logLine(b);
+        continue;
+      }
+      logLine("nexthud: open: the HUD is ours");
+      up = true;
+      fails = 0;
+      lastHash = 0;
+      tPost = tRenew = tAlive = nowMs();
+      prevWarn = false;
+      reclaimAt = 0;
+      genSeen = st.gen;
+      if (!introDone && introOn && !st.warn) {  // the greeting, once a boot
+        // v3.80 (the driver: "in another drive mode the intro is white and changes only when the car comes near: its colour from the
+        // start"): the car's values come ~0.3 s after the HUD opens: waited for up to 2 s; still none: the mode of the last drive
+        for (int w = 0; w < 20 && g_driveMode < 0; w++) {
+          carRead(0);
+          if (g_driveMode < 0)
+            sleepMs(100);
+        }
+        if (g_driveMode < 0) {
+          alignas(8) char lm[8];
+          for (int d = 0; d < 2 && g_driveMode < 0; d++) {
+            alignas(8) char pth[96];
+            snprintf(pth, sizeof pth, "%s/nexthud_last_mode", kCfgDirs[d]);
+            if (readFile(pth, lm, sizeof lm) > 0 && lm[0] >= '0' && lm[0] <= '9')
+              g_driveMode = toInt(lm);
+          }
+        }
+        closeTint(nowMs());  // v3.80: the tint set now (playFrontIntro takes g_closeTint as it stands)
+        alignas(8) char mb[64];
+        snprintf(mb, sizeof mb, "nexthud: intro in drive mode %d", g_driveMode);
+        logLine(mb);
+        if (g_theme == 6)
+          playBumperIntro(seq);      // v3.17: the AR theme: its bumper fades in, the headlights flash
+        else if (info.side)
+          playSideEntry(seq);        // v2.8: the side car drives in and stays side (no turn to the front)
+        else
+          playFrontIntro(seq, info.rear);  // v1.0: the front car drives in and turns to the front (v3.5: or away, the rear)
+        g_closeK = 0, g_closeT = 0;  // v3.42 (the driver: "at the intro"): the close-up always zooms in after it, then flashes its lights
+        lastHash = 0;
+        tPost = nowMs();
+      }
+      if (!introDone) {
+        g_greetPick = greetRandom(nowMs());  // v2.9: the random greeting pick for this start
+        greetUntil = nowMs() + 5000;  // v3.2: the greeting phrase for 5 s (v1.0: 4), then the date
+        if (!greetUntil)
+          greetUntil = 1;
+        alignas(8) char b[120];
+        snprintf(b, sizeof b, "nexthud: greeting for: %s", st.who[0] ? st.who : "(no name from the iPhone yet)");
+        logLine(b);
+      }
+      // v3.1: the socket look at the CDS (v2.5 .. v3.0) is gone: the values come from CarPlayMenu (nexthud.car)
+      introDone = true;
+      continue;
+    }
+    // open
+    alive(now);  // v1.0: every pass (4 a second), so no wait of ours lets the CarPlay arrows come back
+    tAlive = now;
+    // v1.0: the CarPlay arrows stepped aside again (they had drawn something while our alive file looked old): our route start
+    // v1.3: only when the count went up (mm-ipod started again: it starts at 0 again, and nothing of its was drawn)
+    if (genSeen >= 0 && st.gen > genSeen && st.t) {
+      genSeen = st.gen;
+      if (!replayRoute()) {
+        closeWhy("the route start after the CarPlay arrows refused", st);
+        closeAll(!g_ss.broken && !st.bmw);
+        up = false;
+        fails++;
+        nextTry = now + 10000;
+        continue;
+      }
+      logLine("nexthud: the CarPlay arrows had drawn: our route start again");
+      lastHash = 0;
+    }
+    genSeen = st.gen;
+    if (!drain(g_ss.sinkFd, true) || !drain(g_ss.gFd, false)) {
+      closeWhy("the cluster ended a connection", st);
+      closeAll(!st.bmw);
+      up = false;
+      fails++;
+      nextTry = now + 10000;
+      continue;
+    }
+    if (now - tRenew >= 10000) {
+#ifndef NEXTHUD_SIM
+      g_ss.renew();
+#endif
+      tRenew = now;
+    }
+    {  // v3.5: every change of the lanes during a route to the log, with the time, the place and the distance shown, so a drive's
+       // wrong rows can be matched with the road ("lanes 16:52:10 at 36.77612,126.40211, 320 m (type 2, 90): live, own 1: 0/1000/0 ...")
+      alignas(8) static char lastSig[240];
+      alignas(8) static u32 laneLogs = 0;
+      alignas(8) char sig[240];
+      int k = snprintf(sig, sizeof sig, "%s, own %u:", st.laneLive ? "live" : "held", st.laneOwn);
+      for (int i = 0; i < st.nl && k > 0 && k < (int)sizeof sig - 24; i++) {
+        k += snprintf(sig + k, sizeof sig - (u32)k, " %u/%d/", st.lanes[i].status, st.lanes[i].hl);
+        for (u32 q = 0; q < st.lanes[i].na && q < 4 && k < (int)sizeof sig - 8; q++)
+          k += snprintf(sig + k, sizeof sig - (u32)k, q ? ",%d" : "%d", st.lanes[i].ang[q]);
+      }
+      bool diff = false;
+      for (u32 i = 0; i < sizeof sig && !diff; i++) {
+        diff = sig[i] != lastSig[i];
+        if (!sig[i])
+          break;
+      }
+      if (diff && st.have && st.nl > 0 && laneLogs < 400) {
+        laneLogs++;
+        alignas(8) char d[24], tm[16], b[400];
+        dateTime(d, sizeof d, tm, sizeof tm);
+        snprintf(b, sizeof b, "nexthud: lanes %s at %d.%05d,%d.%05d, %d m (type %d, %d): %s%s", tm, st.lat / 100000, st.lat % 100000,
+                 st.lon / 100000, st.lon % 100000, shownM(st), st.type, st.angle, sig,
+                 st.laneOwn != 2 ? "" : " (not drawn: another junction's)");
+        logLine(b);
+      }
+      for (u32 i = 0; i < sizeof sig; i++) {
+        lastSig[i] = sig[i];
+        if (!sig[i])
+          break;
+      }
+    }
+    bool warn = st.warn != 0;
+    if (warn && !prevWarn && info.learn)
+      learnAdd(st);  // v2.1: where the car's warning came, kept
+    if (warn && !prevWarn) {
+      alignas(8) char b[160];
+      snprintf(b, sizeof b, "nexthud: the car's warning: \"%.100s\": the warning picture", st.warnS);
+      logLine(b);
+    }
+    // G30-3.10 (나): the BMW navigation's warning takes maneuver 0's description, where our picture is (G30-3.9 in the car: the
+    // car's warning box, not ours). Our route start again at once when the warning comes or its text changes, at most every 3 s,
+    // so the picture (the warning one) is back on top; the log tells how often the two take turns.
+    bool newText = warn && (!prevWarn || !startsWith(warnSeen, st.warnS) || !startsWith(st.warnS, warnSeen));
+    if (warn) {
+      u32 q = 0;
+      for (; st.warnS[q] && q + 1 < sizeof warnSeen; q++)
+        warnSeen[q] = st.warnS[q];
+      warnSeen[q] = 0;
+    }
+    // v3.5: and again each time the BMW navigation wrote its description anew under the warning (every ~3 s: the 2026-12-17 KOMBI
+    // record, its box over our picture for 20 s), at most once a second
+    static u32 warnNSeen = 0, rewrites = 0;
+    bool rewrote = warn && st.warnN != warnNSeen;
+    warnNSeen = st.warnN;
+    // v3.48 (the driver: "fix the blinking"): each route start blanks the HUD for a moment: once when the warning comes (or its text
+    // changes), no more at the BMW navigation's rewrites under it (every 4 .. 5 s: the blink); our picture back when it ends
+    if (warn && rewrote && !newText && ++rewrites <= 40)
+      logLine("nexthud: the BMW navigation wrote again under its warning (left: v3.48)");
+    // v3.61 (the driver: "the screen goes out and comes back, often"): each route start blanks the HUD a moment; the warning's text
+    // flips ("과속주의" <-> "60 km/h구간") several times a warning: once when it comes, a text change at most every 15 s
+    if (warn && newText && (!prevWarn || now - tReclaim >= 15000u)) {
+      tReclaim = now;
+      if (!newText && ++rewrites <= 20)
+        logLine("nexthud: the BMW navigation wrote again under its warning: our picture back on top");
+      if (!replayRoute()) {
+        closeWhy("the route start under the warning refused", st);
+        closeAll(!g_ss.broken && !st.bmw);
+        up = false;
+        fails++;
+        nextTry = now + 10000;
+        continue;
+      }
+      logLine("nexthud: our route start under the car's warning");
+      lastHash = 0;
+    }
+    if (!warn && prevWarn) {
+      reclaimAt = now + 300;  // v3.5: at once (it was 3 s: the 2026-12-17 record, our picture back 7 s after the warning)
+      logLine("nexthud: the car's warning ended: the route start again");
+    }
+    prevWarn = warn;
+    if (reclaimAt && now >= reclaimAt && !warn) {
+      reclaimAt = 0;
+      if (!replayRoute()) {
+        closeWhy("the route start after the warning refused", st);
+        closeAll(!g_ss.broken && !st.bmw);
+        up = false;
+        fails++;
+        nextTry = now + 30000;
+        continue;
+      }
+      lastHash = 0;  // posted again at once
+    }
+    // v1.0: the wheels turn while the car moves (the GPS speed, rgkombi.cpp): from 5 km/h on; still again after 2 s under 3 km/h,
+    // and while the speed is unknown. 18 degrees a step (four frames), a step every 600 ms under 20 km/h, 400 ms under 50, then
+    // 250 ms (never more than a step: two would look like turning back)
+    int sp = st.speed;
+    if (sp >= 50)
+      rolling = true, tSlow = 0;
+    else if (sp < 0)
+      rolling = false;
+    else if (sp < 30) {
+      if (!tSlow)
+        tSlow = now;
+      if (now - tSlow >= 2000)
+        rolling = false;
+    } else
+      tSlow = 0;
+    {
+      alignas(8) static bool wasRolling;
+      if (rolling != wasRolling && info.side && info.wheels) {
+        alignas(8) char b[80];
+        snprintf(b, sizeof b, "nexthud: wheels %s (speed %d.%d km/h)", rolling ? "turning" : "still", sp < 0 ? -1 : sp / 10,
+                 sp < 0 ? 0 : sp % 10);
+        logLine(b);
+      }
+      wasRolling = rolling;
+    }
+    u32 step = sp < 200 ? 600 : sp < 500 ? 400 : 250;
+    if (rolling && info.wheels && now - tWheel >= step) {
+      wheel = (wheel + 1) & 3;
+      tWheel = now;
+    }
+    info.wheel = wheel;
+    info.placeName = placeIdx >= 0 ? kGeoName[placeIdx] : nullptr;
+    info.driveMin = now / 60000;  // the head unit's clock since it started (it starts with the car)
+    info.distM = distMm / 1000;
+    alignas(8) static char greet[120];
+    if (greetUntil && now < greetUntil) {
+      greetText(greet, sizeof greet, st.who, info.greetId);
+      info.greet = greet;
+    } else
+      info.greet = nullptr;
+    g_now = now;
+    if (replayAnim && !st.warn && !(st.have && st.known)) {  // v2.8: the car picture was changed: play its entrance once (idle only)
+      if (g_theme == 6)
+        playBumperIntro(seq);  // v3.17: the AR theme shows its bumper whatever the car picture
+      else if (replayAnim == 1)
+        playSideEntry(seq);
+      else
+        playFrontIntro(seq, replayAnim == 3);
+      g_closeK = 0, g_closeT = 0;  // v3.25: the close-up comes forward from the plain car
+      replayAnim = 0;
+      lastHash = 0;
+      tPost = now;
+    }
+    g_scrolling = false;
+    g_roadBottom = kSafeBottom;
+    g_roadHalf = kRoadHalf;
+    alignas(8) static char testStep[160];
+    bool testing = readTest(testStep, sizeof testStep);  // v1.3: the USB log's signal test (boot.sh)
+    g_testHead = "신호 시험";
+    if (!testing)
+      testing = gearTest(testStep, sizeof testStep, now);  // v3.50: the gear lever test (menu)
+    alignas(8) static char noteText[200];
+    bool noting = !testing && readNote(noteText, sizeof noteText);  // v3.28: the USB install's steps
+    helperKick(now);  // v3.28: the update helper for a waiting install request
+    u32 tDraw0 = nowMs();  // v3.52: the drawing's time (the streams' frame rate by it)
+    clear();
+    g_arrowCol = kCyan;
+    int turn = cdsTurnState(now);  // v3.0: the car's turn signal (CarPlayMenu -> /dev/shmem/nexthud.car); also sets g_gear, g_lights
+    g_turnNow = turn;
+    lampEnvelopes(turn, now);  // v3.56: g_blinkLit (lit or fading), g_blinkE, g_blinkSweep, g_headE, g_brakeE
+    {  // v3.60: the lamps at a warning (the car's or a camera's); v3.61 (the driver: "blinking, green under the limit, red over"):
+       // blinking 0.6 s (0.35 s lit), green under the limit, red over it (or no limit known)
+      u32 tt = now % 600u;
+      g_lampWarn = g_w.on;
+      g_lampRed = g_w.on ? (tt < 350 ? 256u : 0u) : 0u;
+      int lim = g_w.lim > 0 ? g_w.lim : 0;
+      if (!lim) {  // the number in the car's text ("60 km/h구간")
+        const char *q = g_w.text;
+        while (*q && (*q < '0' || *q > '9'))
+          q++;
+        while (*q >= '0' && *q <= '9')
+          lim = lim * 10 + (*q++ - '0');
+        lim = lim > 200 ? 0 : lim;
+      }
+      if (!lim && g_own.on)
+        lim = g_own.lim;
+      g_lampGreen = lim > 0 && st.speed >= 0 && st.speed <= lim * 10;
+      if (g_w.on)
+        g_fastUntil = now + 100;
+    }
+    g_carSignal = false;
+    if (!g_lpRead)
+      learnedLoad();  // v2.1: the kept warning points, once
+    if (info.speedSrc)
+      ownUpdate(st, info, now);  // v2.1: the police's cameras ahead
+    warnPick(st, info);          // v2.1: the warning to show: the car's or a camera's, as the menu says
+    // v3.48 (the driver: "just driving, no speed limit display: it repeats the car's own"): the warning picture only during a route
+    bool shown = g_w.on && st.have && st.known, blinkW = shown && g_w.red;
+    static bool revOn = false;  // v3.18: the reverse view
+    {
+      // v3.37: and slowly (under 8 km/h) with something within 50 (the sensors' units: cm by the reverse view's colours) in
+      // front or behind, out again over 80 or 12 km/h. Only when the sensors' values come (never on the 2026-12-18 drives)
+      static bool nearOn = false;
+      {
+        int best = 9999;
+        for (int i = 0; i < 6; i++) {
+          if (g_pdcF[i] >= 0 && g_pdcF[i] < best)
+            best = g_pdcF[i];
+          if (g_pdcR[i] >= 0 && g_pdcR[i] < best)
+            best = g_pdcR[i];
+        }
+        int sp = st.speed;
+        if (!nearOn)
+          nearOn = best < 60 && sp >= 0 && sp < 80;  // v3.38: 60 cm in, 90 out (the sensors give cm)
+        else
+          nearOn = best < 90 && (sp < 0 || sp < 120);
+      }
+      bool rev = !testing && (g_gear == 'R' || nearOn);
+      if (rev != revOn) {
+        // the plain screen's front car (not the side or the rear view, not the AR bumper, no route, no warning) turns round first
+        bool frontCar = !info.side && !info.rear && g_theme != 6 && !(st.have && st.known) && !shown;
+        alignas(8) static u8 was[kHudW * kHudH * 4];
+        if (rev) {
+          clear();  // what the screen shows now, for the fade
+          if (st.have && st.known)
+            screenRoute(st, info, now);
+          else if (!shown)
+            screenIdle(st, info, now);
+          memcpy(was, g_hud, sizeof was);
+          if (g_rotRear)
+            frontCar = false;  // already turned round
+          if (!(st.have && st.known) && !shown && g_closeOn && g_closeK > 0) {
+            playCloseBack(seq);  // v3.25: the close-up backs away first (v3.34: the rear one too)
+            memcpy(was, g_hud, sizeof was);  // v3.34: the fade into the rear starts from the car backed away
+          }
+          playRevIn(seq, frontCar && !g_rotRear, was);
+        } else
+          playRevOut(seq, frontCar);
+        revOn = rev;
+        g_rotRear = false;
+        lastHash = 0;
+        tPost = nowMs();
+        clear();
+        g_carSignal = false;
+      }
+    }
+    {  // v3.5: the front car turns to its rear while the turn signal is on (and 1.5 s after), back after; only on the plain screen
+      // v3.61 (the driver: "a light touch, three blinks: stay as it is, the lamps blink there; only a signal kept on turns to the
+      // rear"): the comfort blink lasts ~2 s (the log: 1.8 .. 2.5 s): the rear only once the signal has been on 2.8 s; back 0.3 s
+      // after it ends (was 1.5 s: "it stays after I turned it off")
+      // v3.68 (the driver: "with the signal on the screen keeps going back and forth"): the start when the signal comes on (it was
+      // a gap over 600 ms since the last pass: the turn's own animation, 1 .. 2 s, was such a gap: back to the front, 2.8 s later to
+      // the rear again, and so on)
+      static u32 tTurnLast = 0, tTurnStart = 0;
+      static int turnWas = 0;
+      if (turn > 0) {
+        if (!turnWas || !tTurnStart)
+          tTurnStart = now ? now : 1;
+        tTurnLast = now ? now : 1;
+      }
+      turnWas = turn;
+      bool plain = !testing && !revOn && !(st.have && st.known) && !shown && !info.side && !info.rear && g_theme != 6;  // v3.11: the drive theme's bumper does not turn
+      // v3.69 (the driver's video: front, rear, front within 3 s): the rear after 4 s on (was 2.8 s: a signal of about 3 s turned
+      // just as it ended and came straight back); once there it stays at least 1.5 s
+      static u32 tRearAt = 0;
+      bool held = tTurnStart && tTurnLast && tTurnLast - tTurnStart >= 4000;
+      // v3.68 (the driver: "at a speed warning no turn signal: show it on the front, not the rear"): under a warning the front
+      bool want = plain && info.turnRear && held && now - tTurnLast < 300 && !g_lampWarn;
+      if (plain && g_rotRear && !want && !g_lampWarn && tRearAt && now - tRearAt < 1500)
+        want = true;
+      if (!plain)
+        g_rotRear = false;  // a route or a warning: at once, no turn
+      else if (want != g_rotRear) {
+        g_closeRear = g_rotRear;  // v3.36: the side now shown backs away first (front or rear), the other grows after the turn
+        {  // v3.69: each turn of the view logged (the driver's video: front, rear, front within 3 s)
+          alignas(8) char m[120];
+          snprintf(m, sizeof m, "nexthud: turn view: %s (signal %d, on %u ms, off %u ms)", want ? "to the rear" : "back to the front", turn,
+                   tTurnLast - tTurnStart, now - tTurnLast);
+          logLine(m);
+        }
+        playCloseBack(seq);
+        playRot(seq, want ? 0 : kRotN - 1, want ? kRotN - 1 : 0);
+        g_rotRear = want;
+        tRearAt = want ? nowMs() : 0;  // v3.69: after the turn's animation
+        lastHash = 0;
+        tPost = nowMs();
+        clear();
+      }
+    }
+    if (testing)
+      screenTest(testStep, now);
+    else if (revOn)
+      screenReverse(now);  // v3.18: in reverse, over a route and a warning too
+    else if (noting)
+      screenNote(noteText);  // v3.28: the USB install's step, for a few seconds
+    else if (st.have && st.known) {  // v1.4: a route stays a route under the warning (red arrow)
+      screenRoute(st, info, now);
+      if (info.gearLine == 3 && g_routeArrow != 2)  // v3.57: not on the cards' screen (its gear at the bottom left)
+        drawGearCol(12, 44, 19);  // v3.3: the gear column at the left edge, under the distance (v3.23: x 12, inside the HUD's sight)
+    }
+    else if (shown)
+      screenWarning(g_w.text, g_w.lim, g_w.red, now, info.speedSrc && g_own.on ? g_own.lim : 0, st.speed);
+    else if (g_arrivedUntil && (int)(g_arrivedUntil - now) > 0)
+      arriveSide(g_arrSt, 0, now);  // v3.43: the route ended at the destination: "도착" for 3 s
+    else
+      screenIdle(st, info, now);
+    {  // v3.79: manual (M) by a gear change at a standstill (see drawGearRow)
+      alignas(8) static char gearWas = '-';
+      alignas(8) static u32 t1st = 0;
+      // v3.82 (the driver: "always D, shown as M"): the car's own speed (the GPS's was 0 in a car park: every shift there counted),
+      // standing for 1 s, and an upshift only (D shifts down as it stops; only + in M shifts up standing still)
+      alignas(8) static u32 tStill = 0;
+      bool zero = g_carSpeed == 0;
+      if (!zero)
+        tStill = 0;
+      else if (!tStill)
+        tStill = now ? now : 1;
+      bool still = zero && now - tStill >= 1000;
+      bool digit = g_gear >= '1' && g_gear <= '8';
+      if (g_gear == 'P' || g_gear == 'R' || g_gear == 'N')
+        g_manual = false;
+      else if (digit && gearWas >= '1' && gearWas <= '8' && g_gear > gearWas && still) {
+        if (!g_manual)
+          logLine("nexthud: gear: an upshift at a standstill: manual (M)");
+        g_manual = true;
+      }
+      if (g_manual && g_gear == '1' && zero) {
+        if (!t1st)
+          t1st = now ? now : 1;
+        else if (now - t1st >= 3000)
+          g_manual = false;
+      } else
+        t1st = 0;
+      gearWas = g_gear;
+    }
+    {  // v3.79 (the driver: "show the drive mode's name a moment when I change it"): SPORT / COMFORT / ECO PRO 2.5 s in the middle,
+       // on a dark plate with a rim in the mode's colour, over whatever screen is on (not at the first value, nor in reverse / tests)
+      alignas(8) static int modeWas = -1;
+      alignas(8) static u32 tMode = 0;
+      if (g_driveMode >= 0 && modeWas >= 0 && g_driveMode != modeWas)
+        tMode = now ? now : 1;
+      if (g_driveMode >= 0 && g_driveMode != modeWas) {  // v3.80: kept for the next start's intro
+        alignas(8) char v[8], pth[96];
+        snprintf(v, sizeof v, "%d\n", g_driveMode);
+        snprintf(pth, sizeof pth, "%s/nexthud_last_mode", kCfgDirs[0]);
+        writeFile(pth, v);
+      }
+      if (g_driveMode >= 0)
+        modeWas = g_driveMode;
+      ModeLook mlk = modeLook();
+      if (tMode && now - tMode < 2600 && mlk.name[0] && !testing && !revOn) {
+        u32 el = now - tMode;
+        u32 a = el < 200 ? el * 16 / 200 : el > 2100 ? (2500 - el) * 16 / 400 : 16u;
+        (void)a;
+        modeBanner(el, modeKind(g_driveMode), mlk);
+        g_fastUntil = now + 40;
+      } else if (tMode && now - tMode >= 2600)
+        tMode = 0;
+    }
+    if (g_blinkLit && !g_carSignal) {  // v3.2: arrows at the edges only where no front car shows it (route, warning, side view)
+      bool low = st.have && st.known;  // v3.7: during a route low at the sides (at row 46 they ran over the distance and the top line)
+      // v3.57 (the driver: "nothing overlapping"): on the cards' route screen the left arrow beside the way's picture (at the edge it
+      // ran over the street and the turn's name)
+      bool cardsRoute = low && g_routeArrow == 2;
+      if (cardsRoute) {  // v3.57: edge bars there (the arrows met the way's picture)
+        if (turn == 1 || turn == 3)
+          drawBlinkBar(false);
+        if (turn == 2 || turn == 3)
+          drawBlinkBar(true);
+      } else {
+        if (turn == 1 || turn == 3)
+          drawBlink(false, low, low && info.gearLine == 3 ? 26 : 0);  // v3.22: in from the gear column
+        if (turn == 2 || turn == 3)
+          drawBlink(true, low);
+      }
+    }
+    u32 h = hash();
+    if ((int)(now - g_fastUntil) < 0)
+      drawTimed(nowMs() - tDraw0, now);  // v3.52: the streams' frames only (the still screens cost next to nothing)
+    bool moving = !shown && !(st.have && st.known) && info.side && info.wheels && rolling;  // the side view's wheels turning
+    bool marching = !blinkW && st.have && st.known;  // v1.0 AR: the route's chevrons move every 500 ms
+    u32 gap = (int)(now - g_smoothUntil) < 0 ? 40u : (int)(now - g_fastUntil) < 0 ? fastGap() : blinkW || moving || g_scrolling || turn >= 1 || revOn ? 250u : marching ? 500u : 400u;  // v3.20: 80 ms for the AR chevrons' stream  // v3.18: the reverse view's sensors every 250 ms  // v1.2: a scrolling line every 250 ms too  // v1.0: the blink and the wheels every 250 ms, the chevrons 500 ms
+    if ((h != lastHash && now - tPost >= gap) || now - tPost >= 5000) {
+      if (!g_out.presentRaw(g_hud, ++seq)) {
+        if (++postFails < 3) {  // G30-3.10: one refused post is not the end: twice more first
+          logLine("nexthud: a post was refused: again");
+          continue;
+        }
+        closeWhy("three posts refused in a row", st);
+        closeAll(!g_ss.broken && !st.bmw);
+        up = false;
+        fails++;
+        nextTry = now + 10000;
+        continue;
+      }
+      postFails = 0;
+      if (h != lastHash && seq < 4)
+        logLine("nexthud: picture posted");
+      lastHash = h;
+      tPost = now;
+    }
+  }
+}
+
+}  // namespace nexthud

@@ -1,0 +1,90 @@
+분류	번호	항목	차량 데이터 서비스(CDS) 이름	CDS 번호	NEXTHUD 활용 아이디어
+주행	1	기어 위치·단수	driving.gear	37	R이면 그림 내리기, D/P 표시
+주행	2	드라이브 모드	driving.mode, driving.mode35up	45, 590	모드별 색
+주행	3	차 속도	driving.speedActual	42	GPS 대신 정확한 속도
+주행	4	계기판 표시 속도	driving.speedDisplayed	43	과속 판단을 계기판과 같게
+주행	5	가속도	driving.acceleration	28	
+주행	6	조향각	driving.steeringWheel	44	회전 화살표를 핸들에 맞춰 기울이기
+주행	7	가속페달	driving.acceleratorPedal	29	
+주행	8	브레이크	driving.brakeContact	32	
+주행	9	클러치	driving.clutchPedal	34	
+주행	10	주차 브레이크	driving.parkingBrake	40	신호 시험을 주차 상태에서만
+주행	11	자세제어(DSC) 작동	driving.DSCActive	35	
+주행	12	자세제어(DSC) 설정	driving.FDRControl	100	
+주행	13	크루즈	controls.cruiseControl	13	설정 속도 표시
+주행	14	변속 표시	driving.shiftIndicator	41	
+엔진·연료	15	토크	engine.torque	53	
+엔진·연료	16	회전수	engine.RPMSpeed	50	
+엔진·연료	17	엔진 온도	engine.temperature	52	예열 중 표시
+엔진·연료	18	엔진 상태	engine.status, engine.info	51, 47	
+엔진·연료	19	연료 잔량	sensors.fuel	71	윗줄 항목 후보
+엔진·연료	20	주행가능거리	engine.rangeCalc	88	윗줄 항목 후보
+엔진·연료	21	연료 소모량	engine.consumption	46	
+엔진·연료	22	평균 연비	driving.averageConsumption	30	윗줄 항목 후보
+주행 기록	23	총 주행거리	driving.odometer	39	
+주행 기록	24	평균 속도	driving.averageSpeed	31	
+주행 기록	25	운전 성향	driving.drivingStyle	110	
+주행 기록	26	에코 팁	driving.ecoTip	36	
+주행 기록	27	에코로 늘린 주행거리	driving.ecoRangeWon, driving.ecoRange	96, 99	
+주행 보조	28	현재 제한속도	driving.sliActualSpeedLimitInfo	601	카메라가 읽은 제한속도: 과속 경고에 가장 유용
+주행 보조	29	다음 제한속도	driving.sliNextSpeedLimitRecognition	600	
+주행 보조	30	표지판 인식	driving.signRecognitionFrontCamera, driving.trafficSignInfo1~4, driving.trafficSignInfoVisibility, driving.sliTextMessage	605, 591~594, 595, 599	
+주행 보조	31	차선 인식	driving.laneBoundaries, driving.laneBoundariesLoFrq	603, 602	실제 차선을 HUD에 그리기
+주행 보조	32	차선 변경	driving.laneChange	604	
+위치·내비	33	위치 좌표	navigation.GPSPosition	62	
+위치·내비	34	위치 신호 품질	navigation.GPSExtendedInfo	61	
+위치·내비	35	현재 위치 상세	navigation.currentPositionDetailedInfo	57	지역 표시를 순정 데이터로
+위치·내비	36	목적지	navigation.finalDestination, navigation.finalDestinationDetailedInfo, navigation.nextDestination, navigation.nextDestinationDetailedInfo	59, 60, 66, 67	
+위치·내비	37	남은 거리·시간	navigation.infoToFinalDestination, navigation.infoToNextDestination	102, 65	
+위치·내비	38	안내 상태	navigation.guidanceStatus	63	
+조명·조작	39	낮·밤 신호	vehicle.dayNightChangeOver	740	밤에 HUD 색·밝기 바꾸기
+조명·조작	40	전조등	controls.headlights	16	
+조명·조작	41	실내등	controls.lights	18	이름만으로는 실내등인지 불확실
+조명·조작	42	방향지시등	controls.turnSignal	22	깜빡이 그림(왼쪽·오른쪽·비상등)
+조명·조작	43	와이퍼	controls.windshieldWiper	27	
+조명·조작	44	오토 스타트·스톱	controls.startStopStatus, controls.startStopLEDs	20, 98	
+조명·조작	45	뒷유리 열선	controls.defrostRear	15	
+문·창문	46	문	sensors.doors	70	문 열림 경고 그림
+문·창문	47	창문	controls.windowDriverFront, controls.windowDriverRear, controls.windowPassengerFront, controls.windowPassengerRear	23, 24, 25, 26	
+문·창문	48	선루프	controls.sunroof, controls.sunroof2, controls.shadowingRoof	21, 580, 582	
+문·창문	49	컨버터블 톱	controls.convertibleTop	12	
+문·창문	50	햇빛가리개	controls.sunblind	583	
+문·창문	51	트렁크	sensors.trunk	81	
+문·창문	52	보닛	sensors.lid	104	
+문·창문	53	어린이 잠금	sensors.childSafetyLock	731	
+공조	54	바깥 온도	sensors.temperatureExterior	78	윗줄 항목 후보, 결빙 주의
+공조	55	실내 온도	sensors.temperatureInterior	79	
+공조	56	에어컨	climate.ACCompressor, climate.ACMode, climate.airConditionerCompressor, climate.ACSystemTemperatures	1, 3, 97, 4	
+공조	57	좌석별 공조 설정	climate.driverSettings, climate.passengerSettings, climate.fondSettings	5, 6, 506	
+공조	58	환기	climate.ventilation	507	
+공조	59	잔열	climate.residualHeat	7	
+시트·실내	60	시트 열선	climate.seatHeatDriver, climate.seatHeatPassenger, climate.seatHeatDRR, climate.seatHeatPSR	8, 9, 500, 501	
+시트·실내	61	시트 통풍	climate.seatClimate, climate.seatClimatePassenger, climate.seatClimateDRR, climate.seatClimatePSR, climate.seatAutoClimateDR/PS/DRR/PSR	502, 503, 504, 505, 508	
+시트·실내	62	시트 마사지	comfort.seatMassageRL	524	
+시트·실내	63	시트 위치 조절	comfort.seatControlPS, comfort.seatControlDRR, comfort.seatControlPSR, comfort.seatControlRR	521, 522, 523, 525	
+시트·실내	64	시트 메모리	comfort.seatMemory	533	
+시트·실내	65	요추 받침	comfort.seatLumbarRL, comfort.seatLumbarRR	526, 527	
+시트·실내	66	시트 운동 기능	comfort.bodyTraining, comfort.bodyTrainingStatus	531, 532	
+시트·실내	67	팔걸이 열선	climate.armRestHeating	512	
+시트·실내	68	앰비언트 조명·색	comfort.ambientLight, comfort.ambientColour	529, 530	HUD 강조색을 실내 조명색과 맞추기
+시트·실내	69	향기	comfort.scentGenerator	528	
+안전·감지	70	안전벨트	sensors.seatbelt	77	안전벨트 경고 그림
+안전·감지	71	좌석별 탑승 여부	sensors.seatOccupiedDriver, sensors.seatOccupiedPassenger, sensors.seatOccupiedRearLeft, sensors.seatOccupiedRearRight	105, 76, 106, 107	
+안전·감지	72	주차 센서 상태	sensors.PDCStatus	74	
+안전·감지	73	주차 센서 앞뒤 거리	sensors.PDCRangeFront, sensors.PDCRangeRear, sensors.PDCRangeFront2, sensors.PDCRangeRear2	72, 73, 115, 116	주차 거리 그림
+안전·감지	74	타이어 공기압 경고	sensors.tirePressureWarning	730	
+전기·하이브리드	75	배터리 충전량	sensors.SOCBatteryHybrid	93	하이브리드·전기차만
+전기·하이브리드	76	배터리 온도	sensors.batteryTemp	94	하이브리드·전기차만
+전기·하이브리드	77	전기 주행가능거리	driving.displayRangeElectricVehicle	92	하이브리드·전기차만
+전기·하이브리드	78	전력 배분	driving.electricalPowerDistribution	91	하이브리드·전기차만
+전기·하이브리드	79	급속 충전	vehicle.fastCharging	748	전기차만
+전원·차량	80	차량 배터리	sensors.battery	68	
+전원·차량	81	시동 상태	vehicle.statePWF	744	
+전원·차량	82	헤드유닛 전원 상태	vehicle.powerStateHeadUnit	742	
+전원·차량	83	키 위치	driving.keyPosition	38	
+전원·차량	84	키 번호	driving.keyNumber	101	운전자별 설정
+전원·차량	85	차종	vehicle.type	84	
+전원·차량	86	국가	vehicle.country	82	
+전원·차량	87	언어	vehicle.language	83	
+전원·차량	88	단위	vehicle.units, vehicle.unitSpeed	86, 85	
+전원·차량	89	시각	vehicle.time, vehicle.systemTime, vehicle.userTimeZone	109, 108, 745	
