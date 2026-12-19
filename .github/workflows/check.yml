@@ -1,0 +1,37 @@
+name: 빌드 · 8바이트 정렬 점검
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 도구 설치 (clang, lld, llvm)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq clang lld llvm
+
+      - name: 빌드 (build.sh, 차의 ksh가 못 읽는 스크립트 검사 포함)
+        run: |
+          cp -r plugin /tmp/plugin-committed
+          ./build.sh
+
+      - name: 8바이트 정렬 점검 (tools/check_align.py)
+        run: python3 tools/check_align.py
+
+      - name: plugin/ 이 소스와 같은지 (다르면 경고만)
+        if: always()
+        run: |
+          if diff -rq /tmp/plugin-committed plugin > /tmp/plugin.diff; then
+            echo "plugin/ 은 소스에서 빌드한 것과 같다."
+          else
+            echo "::warning::plugin/ 의 파일이 소스에서 빌드한 것과 다르다. 소스를 고친 뒤 ./build.sh 를 돌려 plugin/ 도 함께 올렸는지 확인할 것."
+            cat /tmp/plugin.diff
+          fi
