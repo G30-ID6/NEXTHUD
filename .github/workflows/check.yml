@@ -1,10 +1,15 @@
 name: 빌드 · 8바이트 정렬 점검
 
+# 맨 위에 zip을 올리면(Add file > Upload files) 먼저 풀어서 넣고(tools/unpack_zip.py), 그 결과를 빌드·점검한다.
 on:
   push:
-    branches: [main]
+    branches: ['**']
   pull_request:
   workflow_dispatch:
+
+permissions:
+  contents: write
+  statuses: write
 
 jobs:
   check:
@@ -12,6 +17,30 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.ref }}
+
+      - name: 올린 zip 풀기
+        id: unpack
+        if: github.event_name != 'pull_request'
+        run: python3 tools/unpack_zip.py
+
+      - name: 푼 내용 올리기
+        id: commit
+        if: steps.unpack.outputs.changed == '1'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -q -m "zip 풀기: ${{ steps.unpack.outputs.zipname }}"
+          git push origin HEAD:${{ github.ref_name }}
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: 아직 풀지 않은 zip (Pull request)
+        if: github.event_name == 'pull_request'
+        run: |
+          if ls *.zip >/dev/null 2>&1; then
+            echo "::notice::맨 위에 zip이 있다. 올린 쪽(push) 실행에서 풀리고, 푼 결과의 점검은 그 실행이 이 Pull request에 표시한다."
+          fi
 
       - name: 도구 설치 (clang, lld, llvm)
         run: |
@@ -23,3 +52,15 @@ jobs:
 
       - name: 8바이트 정렬 점검 (tools/check_align.py)
         run: python3 tools/check_align.py
+
+      # zip을 풀어 올린 커밋은 GitHub 규칙상 점검이 다시 돌지 않으므로, 이 결과를 그 커밋에 붙인다
+      - name: 푼 커밋에 점검 결과 표시
+        if: always() && steps.commit.outputs.sha
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          state=success; [ "${{ job.status }}" = success ] || state=failure
+          gh api "repos/${{ github.repository }}/statuses/${{ steps.commit.outputs.sha }}" \
+            -f state=$state -f context="빌드 · 8바이트 정렬 점검 (zip)" \
+            -f description="zip을 푼 결과: 빌드와 8바이트 정렬 점검" \
+            -f target_url="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
