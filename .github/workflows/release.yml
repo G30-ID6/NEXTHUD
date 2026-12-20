@@ -1,7 +1,7 @@
 name: Release 만들기
 
 # 버전 태그(G30-NEXTHUD-v*)를 올리면 돈다: 빌드, 8바이트 정렬 점검, 설치 zip을 만들어 그 태그의 Release에 붙인다.
-# 태그의 이름은 carplay-advanced.sh의 VERSION= 과 같아야 한다(다르면 멈춘다). 이름에 beta가 있으면 pre-release로 만든다.
+# 태그의 이름은 carplay-advanced.sh의 VERSION= 과 같아야 한다(다르면 멈춘다). pre-release로 만들지 않는다(beta도 Latest).
 # zip: nbtevo-carplay-advanced/ 폴더 하나(carplay-advanced.sh, plugin/, LICENSE, NOTICE): 앱 설치와 USB 업데이트가 그대로 쓴다.
 on:
   push:
