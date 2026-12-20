@@ -63,10 +63,9 @@ jobs:
           h="${TAG/-v/ v}"; h="${h/-beta/ beta}"      # G30-NEXTHUD-v1.1-beta -> the CHANGELOG heading "G30-NEXTHUD v1.1 beta"
           notes=$(awk -v t="$h" 'index($0,"## ")==1 { if (on) exit; if ($0 == "## " t) { on=1; next } } on' CHANGELOG.md)
           [ -n "$notes" ] || notes="$TAG"
-          pre=; case "$TAG" in *beta*|*alpha*|*rc*) pre=--prerelease ;; esac
           if gh release view "$TAG" > /dev/null 2>&1; then
             gh release upload "$TAG" "dist/$NAME" --clobber
           else
-            gh release create "$TAG" "dist/$NAME" --title "$TAG" --notes "$notes" $pre
+            gh release create "$TAG" "dist/$NAME" --title "$TAG" --notes "$notes" --latest
           fi
           echo "### Release $TAG: $NAME" >> "$GITHUB_STEP_SUMMARY"
