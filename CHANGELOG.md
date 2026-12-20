@@ -18,10 +18,15 @@
   the lines as it starts to come near, no blur on the way.
 - New theme **M TrackView** (HUD 테마): idle, the driver's rev band lit up to the engine speed with the gear under its 8 (D or, in
   manual, a light-blue M, and the gear number as large); the intro: the three stripes fly in one by one, a light sweeps over them,
-  they leave to the right (red first), the band sweeps 0 -> 8 -> the engine speed; the route: the road laid on the ground from the
-  driver's asphalt and roundabout pictures, with the lane data (the lane count, the lanes to take tinted, each lane's arrows small and
-  fitted inside it), the junction or the roundabout coming nearer with the distance, the arrow on the ground (light to deep blue, a
-  white rim, a blue glow, a red chevron on its head). The other themes' route screens are unchanged.
+  they leave to the right (red first), the band sweeps 0 -> 8 -> the engine speed. Its route guidance is the chosen 길안내 방식
+  (기본 by default; its own ground road and its pictures went).
+- Route: what is left of the route is a thin bar at the bottom (no more "남은 거리" text beside the junction's distance): it fills
+  as the car drives (its whole the most seen on this route, raised on a reroute), a light head, the destination a fine ring with a
+  red dot, the distance small (14 px) beside it; within 60 m the arrival screen instead. Shown where 남은 거리 is set to show.
+- Floating: the lanes and the road's edges under the darts, below them (no overlap: the darts kept above the road); the darts' row
+  0.8 as wide; the turn signal as the edge bars (it met the darts).
+- A change in the menu (길안내 방식 and the other NEXTHUD settings) applies at once, also during a route (was within 2 s); the
+  route style's "표시 안 함" tick now shows in the menu.
 - Menu: the cards theme is gone from HUD 테마 (a kept one draws the basic theme); 길안내 방식 has "표시 안 함 (평소 화면)": the usual
   screen stays during a route; "시작 인사 켜기" is now "인트로 보여주기" (off: no intro at start or after a theme change); a new page
   거리 경고 (자동 / R 기어에서만 / 끄기); the gear lever test is gone.

@@ -316,7 +316,6 @@ alignas(8) u32 g_arrivedUntil = 0;  // v3.43: the arrival shown after the route 
 alignas(8) u8 g_routeArrow = 0;  // v3.37: the route's arrows (menu 길안내 방식): 0 the carpet, 1 floating darts, 2 the cards' screen
 alignas(8) bool g_mtv = false;  // v1.1 beta: the M TrackView theme (nexthud_theme 8; nexthudmtv.h), drawn over the basic theme's rules
 void mtvIdle(u32 now);
-void mtvRoad(const struct State &st, int n, const bool *take, bool lanes, bool known, int turn, bool uturn, int dm);
 alignas(8) u8 g_theme = 0;  // nexthud_theme: 0 carpet (the default), 1 neon, 4 cards, 6 drive mode (2 classic, 3 fighter jet, 5 colourful: gone)
 void clear() {
   memset(g_hud, 0, sizeof g_hud);
@@ -2082,6 +2081,7 @@ const char *warnText(int cw) {
 // windscreen) and shallow: 66 rows for 130 px of half-width (it was 98 rows for 92). The road's middle moves away from the turn's
 // side (g_roadX) so that the arrow's head stays in the picture
 const int kRoadHalf = 240, kHorizon = 40;
+const int kFloatRoadTop = 84;  // v1.1 beta: the floating style's road starts here (the darts above it)
 // v1.5: the road's half-width at its bottom row: 240 (wider than the picture), 170 with the lane marks (every lane on the road)
 alignas(8) int g_roadHalf = kRoadHalf;
 // v1.3: the road's bottom row: 148, or 118 while the song has its line under the route ("song on its own line")
@@ -2691,7 +2691,6 @@ struct MarkPiece {
   u8 a, b;
 };
 alignas(8) static P8 g_mkPt[64];
-extern Rgb g_mkCyan;  // v1.1 beta (nexthudmtv.h)
 alignas(8) static MarkPiece g_mkPc[16];
 alignas(8) static u32 g_mkNp, g_mkNc;
 void mkStart(bool cyan) {
@@ -2775,7 +2774,7 @@ void mkDraw(int hw, u32 a16) {
           nw += hit == 0;
         }
       if (nc)
-        blend(px, py, g_mkCyan, nc * a16 >> 4);  // v1.1 beta: M TrackView paints the way to take in its light blue
+        blend(px, py, kCyan, nc * a16 >> 4);
       if (nw)
         blend(px, py, kWhite, nw * a16 >> 4);
     }
@@ -3781,7 +3780,7 @@ void standChevrons(int turn, int zTurn, int dm, u32 now) {
   int nD = ang >= 60 ? 5 : 3;
   if (nD == 5 && h8 > 26 * 8)
     h8 = 26 * 8;
-  int gap8 = h8 * 15 >> 3;                                        // centre to centre
+  int gap8 = h8 * 12 >> 3;  // centre to centre; v1.1 beta (the driver: "a little narrower"): 12 / 8 (was 15 / 8), the row 0.8 as wide
   ModeLook ml = arrowLook();
   int cx8 = (W / 2) * 8, cy8 = (50 + ease * 26 / 300) * 8;        // the row's middle
   {  // v3.74: the row fitted between the distance's line (row 40) and the lane marks (4 px clear), smaller if it must be
@@ -3794,7 +3793,7 @@ void standChevrons(int turn, int zTurn, int dm, u32 now) {
       room = 8 * 8;
     if (2 * ext > room) {
       h8 = (int)hud::udiv((u32)h8 * (u32)room, (u32)(2 * ext));
-      gap8 = h8 * 15 >> 3;
+      gap8 = h8 * 12 >> 3;
       ext = h8 * 266 >> 8;
     }
     if (cy8 + ext > lim8)
@@ -3993,6 +3992,85 @@ void arriveSide(const State &st, int dm, u32 now) {
     (void)col;
   }
 }
+// v1.1 beta (the driver: "the route's remaining distance and the junction's get mixed up: the remaining one as a bar at the bottom"):
+// what is left of the route as a thin bar filling as the car drives (its whole: the most left seen on this route, raised on a
+// reroute), a light head where the car is, the destination a fine ring with a red dot at its end, the distance small beside it
+alignas(8) int g_remTot = 0;  // m; 0: no route
+// how much of a pixel (0 .. 16, a 4 x 4 grid) lies within r8 (1/8 px) of the point (cx8, cy8)
+u32 diskCover(int x, int y, int cx8, int cy8, int r8) {
+  u32 n = 0;
+  int rr = r8 * r8;
+  for (int j = 0; j < 4; j++)
+    for (int i = 0; i < 4; i++) {
+      int dx = x * 8 + 1 + i * 2 - cx8, dy = y * 8 + 1 + j * 2 - cy8;
+      n += dx * dx + dy * dy <= rr ? 1u : 0u;
+    }
+  return n;
+}
+void diskBlend(int cx8, int cy8, int rOut8, int rIn8, Rgb c, u32 a256) {
+  int r = (rOut8 >> 3) + 1;
+  for (int y = (cy8 >> 3) - r; y <= (cy8 >> 3) + r; y++)
+    for (int x = (cx8 >> 3) - r; x <= (cx8 >> 3) + r; x++) {
+      u32 cv = diskCover(x, y, cx8, cy8, rOut8);
+      if (rIn8 > 0)
+        cv -= diskCover(x, y, cx8, cy8, rIn8);
+      if (cv)
+        blend256(x, y, c, a256 * cv >> 4);
+    }
+}
+void drawRemBar(int remM, const char *num, const char *unit, int y) {
+  if (remM > g_remTot)
+    g_remTot = remM;
+  int tot = g_remTot < 1 ? 1 : g_remTot;
+  int done = tot - remM;
+  done = done < 0 ? 0 : done;
+  u32 f = (u32)hud::udiv((u32)done * 1024u, (u32)tot);  // 0 .. 1024 driven
+  int nw = textWidth(kTiny, num), uw = textWidth(kTiny, unit);
+  const int x0 = 60;
+  int x1 = 262 - nw - 1 - uw - 13;  // the bar's end; then the destination's ring (5 px on), the distance (8 px after it)
+  int len = x1 - x0;
+  if (len < 40)
+    return;
+  int xf8 = x0 * 8 + (int)((u32)(len * 8) * f >> 10);  // the head (1/8 px)
+  const Rgb kTrack = { 120, 128, 145 };
+  int fl = (xf8 >> 3) - x0;
+  // the track: a hairline coming in over its first sixth, a tick at each quarter
+  for (int x = x0; x < x1; x++) {
+    int t6 = (x - x0) * 6;
+    u32 a = t6 >= len ? 120u : (u32)hud::udiv((u32)t6 * 120u, (u32)len);
+    blend256(x, y, kTrack, a);
+  }
+  for (int q = 1; q < 4; q++) {
+    int xq = x0 + (len * q >> 2);
+    for (int k = -2; k <= 2; k++)
+      blend256(xq, y + k, kTrack, 55);
+  }
+  // driven: deep blue at the start to light blue and white at the head, a soft glow round it
+  for (int x = x0; x < (xf8 >> 3); x++) {
+    u32 t = fl > 0 ? (u32)hud::udiv((u32)(x - x0) * 256u, (u32)fl) : 256u;  // 0 .. 256 along the driven part
+    Rgb c = { (u8)(40 + (130 * t >> 8)), (u8)(72 + (148 * t >> 8)), (u8)(205 + (50 * t >> 8)) };
+    u32 a = 38u + t * 4u;
+    a = a > 256 ? 256 : a;
+    alignas(8) static const u8 kGlow[5] = { 49, 46, 36, 23, 13 };  // a 2 px line blurred (2.5 px), its strength x0.6
+    for (int k = -4; k <= 4; k++)
+      blend256(x, y + k, c, a * kGlow[k < 0 ? -k : k] >> 8);
+    blend256(x, y - 1, c, a >> 1);
+    blend256(x, y, c, a);
+    blend256(x, y + 1, c, a >> 1);
+  }
+  // the head: a halo, a fine ring, a white core
+  int cy8 = y * 8 + 4;
+  diskBlend(xf8, cy8, 40, 0, Rgb{ 110, 185, 255 }, 70);
+  diskBlend(xf8, cy8, 28, 20, Rgb{ 200, 230, 255 }, 256);
+  diskBlend(xf8, cy8, 11, 0, Rgb{ 255, 255, 255 }, 256);
+  // the destination: a fine ring, a red dot
+  int ex8 = (x1 + 5) * 8 + 4;
+  diskBlend(ex8, cy8, 27, 21, Rgb{ 220, 225, 235 }, 230);
+  diskBlend(ex8, cy8, 13, 0, Rgb{ 232, 40, 28 }, 256);
+  int tx = x1 + 13;
+  tx += text(kTiny, tx, y - 12, num, Rgb{ 175, 180, 190 });
+  text(kTiny, tx + 1, y - 12, unit, Rgb{ 120, 126, 138 });
+}
 void screenRoute(const State &st, const Info &in, u32 now) {
   if (g_routeArrow == 2) {  // v3.37: by the route style (the theme's by default)
     screenCards(st, in, now);
@@ -4034,9 +4112,7 @@ void screenRoute(const State &st, const Info &in, u32 now) {
   rx = rx < 110 ? 110 : rx;
   int cw = kRR - rx;
   alignas(8) static char rem[48], street[160];
-  rem[0] = 0;
-  if (st.remS[0])
-    snprintf(rem, sizeof rem, "남은 거리 %s%s", st.remS, unitName(st.remU));  // v2.7: "남은 거리 5.5km"
+  rem[0] = 0;  // v1.1 beta: what is left of the route a bar at the bottom (drawRemBar), no longer a text in the lines
   if (st.exitNo[0])
     snprintf(street, sizeof street, "출구 %s %s", st.exitNo, st.road);
   else
@@ -4065,14 +4141,17 @@ void screenRoute(const State &st, const Info &in, u32 now) {
   int nlShow = st.laneOwn != 2 ? st.nl : 0;  // v3.43 (the driver: "the lanes sooner"): held ones of this junction too
   if (nlShow > 0)
     g_roadHalf = nlShow >= 5 ? 112 : nlShow >= 4 ? 128 : 150;  // v1.5: the lane marks: the whole road on screen (v3.23: narrower: the outer lanes' marks and the edges inside x 10 .. 266)
+  bool bottomUsed = false;
   if (in.gearLine == 2) {  // v3.3: the gear row in the bottom line's place
     drawGearRow(kSongL, kSongR - kSongL, kSongY);
     g_roadBottom = 118;
+    bottomUsed = true;
   } else {
     u32 n = routeItems(st, in, 2, street, rem);  // v2.1: the route's own bottom items
     if (n) {
       drawItems(n, in.rmode[1], kSongL, kSongR - kSongL, kSongY, 0, lineKey(st, in, 2), now);
       g_roadBottom = 118;
+      bottomUsed = true;
     }
   }
   int turn = 0;
@@ -4110,21 +4189,34 @@ void screenRoute(const State &st, const Info &in, u32 now) {
   int zm = (known ? zTurn : 580) - 200;
   zm = zm < 278 ? 278 : zm > 400 ? 400 : zm;
   bool arrive = !known && arriveType;
+  // v1.1 beta: the remaining distance's bar (where 남은 거리 is set to show), not near the end (the arrival takes over): under the
+  // road at row 137, or between the road and the bottom line's items at row 119 (the road then ends at row 112)
+  if (in.rline[kRtRem] && remM > 60 && !arrive) {
+    g_roadBottom = bottomUsed ? 112 : 118;
+    drawRemBar(remM, st.remS, unitName(st.remU), bottomUsed ? 119 : 137);
+  }
   if (arrive || nearEnd) {  // v3.15: the arrival seen from the side (no road in perspective); v3.43: near the end too
     arriveSide(st, nearEnd ? remM : dm, now);
-    return;
-  }
-  if (g_mtv) {  // v1.1 beta: M TrackView: its road on the ground (the driver's textures), the lanes, the roundabout
-    bool rbT = st.type == 6 || st.type == 7 || (st.type >= 28 && st.type <= 46);
-    mtvRoad(st, n, take, laneInfo, known, turn, uturn, dm);
-    if (!known && !rbT)
-      shapePicture(st);  // a U-turn, a ferry ...: the flat picture over the road
     return;
   }
   // v3.68 (the driver: "the floating arrows and the route picture overlap: keep the floating ones; the lanes by colour only, not
   // painted"): in the floating style no road and no junction under the darts
   if (!(known && !uturn && g_routeArrow == 1))
     drawRoad(n, take, known || arrive ? zTurn : 1280, known && turn && !uturn ? zTurn : 0, arrive, now);  // v1.5: a turn: the junction
+  else {
+    // v1.1 beta (the driver: "show the lanes under the floating ones", then "the lanes and the arrows must not overlap"): the lanes
+    // and edges, no junction, only below kFloatRoadTop (coming out of the dark over 8 rows); the darts kept above it
+    alignas(8) static u8 keep[(kFloatRoadTop + 8 - kHorizon) * kHudW * 4];
+    u8 *top = g_hud + kHorizon * W * 4;
+    memcpy(keep, top, sizeof keep);
+    drawRoad(n, take, 1280, 0, false, now);
+    for (int y = kHorizon; y < kFloatRoadTop + 8; y++) {
+      u32 a = y < kFloatRoadTop ? 0u : (u32)(y - kFloatRoadTop + 1) * 32u;  // the road's share: 0, then 32 .. 256
+      u8 *p = g_hud + y * W * 4, *o = keep + (y - kHorizon) * W * 4;
+      for (int i = 0; i < W * 4; i++)
+        p[i] = (u8)((o[i] * (256 - a) + p[i] * a) >> 8);
+    }
+  }
   if (!known) {
     if (laneInfo)
       drawLaneMarks(st, n, zm);
@@ -4135,7 +4227,7 @@ void screenRoute(const State &st, const Info &in, u32 now) {
   // v3.37 (the driver's photo: "the basic theme's arrow was that"): the basic and the close-up theme the carpet on the road again
   // (below); the floating darts in neon and AR
   if (!uturn && g_routeArrow == 1) {  // v3.37: by the route style  // v3.12: straight on too, as upright chevrons up the road (v3.23: every theme, not AR alone)
-    g_markTop8 = 99999;  // v3.74 (the driver: "the road arrows and the floating ones must not overlap"): the darts kept above the marks
+    g_markTop8 = (kFloatRoadTop + 7) * 8;  // v3.74: the darts kept above the marks; v1.1 beta: and above the road (3 px clear)
     zm = 278;            // the marks at their nearest place, at the bottom (they rose with the distance into the darts' row)
     g_straightU = 0;
     g_laneHalfU = 0;
@@ -5504,7 +5596,14 @@ void run() {
       sleepMs(gap);
     }  // v3.52: fastGap  // v3.20: 80 ms while the AR chevrons stream, else 250 (v3.26: 40 while the close-up car moves)
     u32 now = nowMs();
-    if (!cfgRead || now - tCfg >= 2000) {
+    // v1.1 beta: the menu's poke (a setting changed): read them again now, not at the next 2 s
+    alignas(8) static char pokeB[4];
+    bool poke = cfgRead && readFile("/dev/shmem/nexthud_cfg_now", pokeB, sizeof pokeB) >= 0;
+    if (poke) {
+      unlink("/dev/shmem/nexthud_cfg_now");
+      logLine("nexthud: a setting changed in the menu: applied at once");
+    }
+    if (!cfgRead || poke || now - tCfg >= 2000) {
       bool o = cfgHas("nexthud_off");
       alignas(8) static Info in;
       in = info;
@@ -5691,6 +5790,8 @@ void run() {
       alignas(8) static bool hadRoute = false;
       alignas(8) static int lastRem = -1;
       bool rt = st.have && st.known;
+      if (!rt)
+        g_remTot = 0;  // v1.1 beta: the remaining bar's whole starts again with the next route
       if (rt) {
         lastRem = remShownM(st);
         if (lastRem >= 0 && lastRem <= 100)
@@ -6228,12 +6329,12 @@ void run() {
       bool low = st.have && st.known;  // v3.7: during a route low at the sides (at row 46 they ran over the distance and the top line)
       // v3.57 (the driver: "nothing overlapping"): on the cards' route screen the left arrow beside the way's picture (at the edge it
       // ran over the street and the turn's name)
-      bool cardsRoute = low && g_routeArrow == 2;
+      bool cardsRoute = low && (g_routeArrow == 2 || g_routeArrow == 1);  // v1.1 beta: the floating ones too (the left arrow met them)
       if (cardsRoute) {  // v3.57: edge bars there (the arrows met the way's picture)
         if (turn == 1 || turn == 3)
-          drawBlinkBar(false);
+          drawBlinkBar(false, g_routeArrow == 1 ? 46 : 24);  // v1.1 beta: floating: under the distance's figures
         if (turn == 2 || turn == 3)
-          drawBlinkBar(true);
+          drawBlinkBar(true, g_routeArrow == 1 ? 46 : 24);
       } else {
         if (turn == 1 || turn == 3)
           drawBlink(false, low, low && info.gearLine == 3 ? 26 : 0);  // v3.22: in from the gear column

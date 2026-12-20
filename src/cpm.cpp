@@ -2237,11 +2237,11 @@ int routeLevel() {
   char p[128];
   cfgPath(kTunes[kTuneRoute].file, p, sizeof p);
   u32 v = flagGet(p) ? flagNum(p, 0, 0, 100000) : 0;
-  if (v != 1 && (v < 5 || v > 7)) {  // none yet (or the old 0, as the theme): the theme's
+  if (v != 1 && v != 9 && (v < 5 || v > 7)) {  // none yet (or the old 0, as the theme): the theme's (v1.1 beta: 9 not shown, its own)
     int th = tuneLevel(kTuneTheme);
     v = themeRoute(th >= 0 ? kTunes[kTuneTheme].val[th] : 0);
   }
-  for (int k = 0; k < 4; k++)
+  for (int k = 0; k < tuneCount(kTuneRoute); k++)  // v1.1 beta: the fifth (표시 안 함) too (was 4: its tick never showed)
     if (kTunes[kTuneRoute].val[k] == v)
       return k;
   return 0;
@@ -2310,6 +2310,13 @@ void writeNum(const char *name, u32 val) {
     }
   }
 }
+// v1.1 beta (the driver: "a change of the guidance style during a route must show at once"): a poke for nexthud, which reads its
+// settings again at once when it sees it (else every 2 s); in /dev/shmem (RAM, no flash writes)
+void pokeNexthud() {
+  int fd = open("/dev/shmem/nexthud_cfg_now", O_WRONLY | O_CREAT | O_TRUNC, 0666);
+  if (fd >= 0)
+    close(fd);
+}
 bool setTune(int t, int k) {
   alignas(8) char p[128];
   writeNum(kTunes[t].file, kTunes[t].val[k]);
@@ -2322,9 +2329,10 @@ bool setTune(int t, int k) {
     writeNum(kTunes[kTuneRoute].file, themeRoute(kTunes[t].val[k]));
     tuneModels(kTuneRoute);
   }
+  pokeNexthud();
   char b[160];
   snprintf(b, sizeof b, "CarPlayMenu: %s -> %s%u (%s)", kTunes[t].label, kTunes[t].val[k] || t >= kLaneTuneN ? "" : "off, ",
-           kTunes[t].val[k], t < kLaneTuneN || t == kTuneRedraw ? "applies from the next route" : "applies in 2 s");
+           kTunes[t].val[k], t < kLaneTuneN || t == kTuneRedraw ? "applies from the next route" : "applies at once");
   logLine(b);
   return true;
 }
@@ -2364,7 +2372,8 @@ bool setLine(const LineItem &t, u32 line) {
     lineModels(*art);
   }
   alignas(8) char b[128];
-  snprintf(b, sizeof b, "CarPlayMenu: NEXTHUD %s -> %s (applies in 2 s)", t.label, v == 1 ? "top line" : v == 2 ? "bottom line" : "off");
+  pokeNexthud();
+  snprintf(b, sizeof b, "CarPlayMenu: NEXTHUD %s -> %s (applies at once)", t.label, v == 1 ? "top line" : v == 2 ? "bottom line" : "off");
   logLine(b);
   return true;
 }

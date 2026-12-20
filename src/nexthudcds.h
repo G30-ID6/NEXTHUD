@@ -541,7 +541,7 @@ void chevronOut(int tip8, int yc8, int h8, int th8, int dir, Rgb c, u32 a16) {  
 }
 // v3.57 (the driver: "the turn signal and the way overlap"): the cards' route screen: a slim green light bar down the screen's edge on
 // the signal's side (rows 22 .. 98, beside the cards' text, clear of the way's picture), growing from its middle as the lamp comes on
-void drawBlinkBar(bool right) {
+void drawBlinkBar(bool right, int y0 = 24) {
   // v3.60 (the driver: "the left one is not seen", "sequential"): at x 12 (was 7: outside the HUD's sight), three segments lit one
   // after the other from the top down (90 ms apart), then fading together
   alignas(8) const Rgb green = { 255, 150, 24 }, pale = { 255, 214, 150 };  // v3.62 (the driver): amber, as the car's own
@@ -558,7 +558,7 @@ void drawBlinkBar(bool right) {
     }
     if (!on)
       continue;
-    int ya = 24 + sgm * 26, yb = ya + 22;
+    int ya = y0 + sgm * 26, yb = ya + 22;
     for (int y = ya; y <= yb; y++) {
       int dd = y - ya < yb - y ? y - ya : yb - y;  // softer at its ends
       u32 f = dd >= 4 ? 256u : (u32)(dd + 1) * 51;
