@@ -1,5 +1,30 @@
 # Changelog
 
+## G30-NEXTHUD v1.1 beta
+
+- New theme **M TrackView** (HUD 테마): idle, the driver's rev band lit up to the engine speed with the gear under its 8 (D or, in
+  manual, a light-blue M, and the gear number as large); the intro: the three stripes fly in one by one, a light sweeps over them,
+  they leave to the right (red first), the band sweeps 0 -> 8 -> the engine speed; the route: the road laid on the ground from the
+  driver's asphalt and roundabout pictures, with the lane data (the lane count, the lanes to take tinted, each lane's arrows small and
+  fitted inside it), the junction or the roundabout coming nearer with the distance, the arrow on the ground (light to deep blue, a
+  white rim, a blue glow, a red chevron on its head). The other themes' route screens are unchanged.
+- Menu: the cards theme is gone from HUD 테마 (a kept one draws the basic theme); 길안내 방식 has "표시 안 함 (평소 화면)": the usual
+  screen stays during a route; "시작 인사 켜기" is now "인트로 보여주기" (off: no intro at start or after a theme change); a new page
+  거리 경고 (자동 / R 기어에서만 / 끄기); the gear lever test is gone.
+- Speed warnings (a user: cut off on the right beside a long turn distance): one form with the limit first, "80km/h 구간",
+  "80km/h · 250m", "30km/h 보호구역", "80km/h 단속", the car's own warning text too when its limit can be read; a shorter form
+  ("80km/h 단속", "30km/h 보호") where the line is narrow. Red only over the limit, as before.
+- Section checks (a user: the warning stayed when the end camera was not passed): paired with the nearest end camera ahead when the
+  section starts; it ends there, or 1 km farther from it than the car has been (another road), or after 15 minutes when no end camera
+  was found (40 minutes otherwise).
+- Distance screen (a user: bollards at a traffic light switched to it): automatic now means no route on show and only the front middle
+  sensors; or in R only, or off (R still shows the reverse view).
+- Reverse: the distance alone, without its box.
+- USB log: every minute the memory of mm-ipod, HmiMain3D, Connectivity and our helper (mem.txt), and every crash dump or watchdog
+  report of the unit copied once (dumps/), to find the cause of a user's three resets.
+- Releases: a version tag (G30-NEXTHUD-v...) builds, checks the 8-byte alignment and puts the install zip on its GitHub Release
+  (.github/workflows/release.yml).
+
 ## G30-NEXTHUD v1.0 beta
 
 The versions start again from v1.0 beta (the line before it ended at v3.81).
