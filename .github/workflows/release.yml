@@ -1,0 +1,72 @@
+name: Release 만들기
+
+# 버전 태그(G30-NEXTHUD-v*)를 올리면 돈다: 빌드, 8바이트 정렬 점검, 설치 zip을 만들어 그 태그의 Release에 붙인다.
+# 태그의 이름은 carplay-advanced.sh의 VERSION= 과 같아야 한다(다르면 멈춘다). 이름에 beta가 있으면 pre-release로 만든다.
+# zip: nbtevo-carplay-advanced/ 폴더 하나(carplay-advanced.sh, plugin/, LICENSE, NOTICE): 앱 설치와 USB 업데이트가 그대로 쓴다.
+on:
+  push:
+    tags: ['G30-NEXTHUD-v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release를 만들 태그 (예: G30-NEXTHUD-v1.1-beta)'
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      TAG: ${{ github.event.inputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
+
+      - name: 태그와 VERSION 확인
+        run: |
+          v=$(sed -n 's/^VERSION=//p' carplay-advanced.sh)
+          echo "VERSION=$v, 태그=$TAG"
+          [ "$v" = "$TAG" ] || { echo "::error::태그($TAG)와 carplay-advanced.sh의 VERSION($v)이 다르다"; exit 1; }
+
+      - name: 도구 설치 (clang, lld, llvm)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq clang lld llvm zip
+
+      - name: 빌드 (build.sh)
+        run: ./build.sh
+
+      - name: 8바이트 정렬 점검 (tools/check_align.py)
+        run: python3 tools/check_align.py
+
+      - name: 설치 zip 만들기
+        id: zip
+        run: |
+          # G30-NEXTHUD-v1.1-beta -> G30_NEXTHUD_v1.1beta_install.zip (README의 이름 규칙)
+          ver=${TAG#G30-NEXTHUD-}; ver=${ver//-/}
+          name="G30_NEXTHUD_${ver}_install.zip"
+          rm -rf dist && mkdir -p dist/nbtevo-carplay-advanced
+          cp -r carplay-advanced.sh plugin LICENSE NOTICE dist/nbtevo-carplay-advanced/
+          (cd dist && zip -qr "$name" nbtevo-carplay-advanced)
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+          ls -l dist
+
+      - name: Release 만들기 (있으면 파일만 바꾼다)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NAME: ${{ steps.zip.outputs.name }}
+        run: |
+          h="${TAG/-v/ v}"; h="${h/-beta/ beta}"      # G30-NEXTHUD-v1.1-beta -> the CHANGELOG heading "G30-NEXTHUD v1.1 beta"
+          notes=$(awk -v t="$h" 'index($0,"## ")==1 { if (on) exit; if ($0 == "## " t) { on=1; next } } on' CHANGELOG.md)
+          [ -n "$notes" ] || notes="$TAG"
+          pre=; case "$TAG" in *beta*|*alpha*|*rc*) pre=--prerelease ;; esac
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh release upload "$TAG" "dist/$NAME" --clobber
+          else
+            gh release create "$TAG" "dist/$NAME" --title "$TAG" --notes "$notes" $pre
+          fi
+          echo "### Release $TAG: $NAME" >> "$GITHUB_STEP_SUMMARY"

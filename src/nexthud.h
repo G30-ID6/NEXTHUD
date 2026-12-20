@@ -5324,7 +5324,7 @@ void playSideEntry(u32 &seq) {
 
 void run() {
   g_log = logLine;
-  logLine("nexthud: NEXTHUD loop start (G30-NEXTHUD v1.0 beta)");
+  logLine("nexthud: NEXTHUD loop start (G30-NEXTHUD v1.1 beta)");
   if (!clockInit()) {
     logLine("nexthud: no clock_gettime: not started");
     return;
