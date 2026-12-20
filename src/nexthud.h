@@ -1419,7 +1419,7 @@ void frontLamps(const Pic *sigPic, int x0, int y0, int w, int h, int yMax) {
   u32 dim = g_lampWarn ? 256 - (g_blinkE >= 256 ? 256u : g_blinkE) : 256 - (g_blinkE * 200 >> 8);  // v3.68: a warning's red off there
   headSteady(cx, w * 86 >> 8, y0 + h - (h * 124 >> 8), w * 256 / 238, g_headE, yMax, sg & 1 ? dim : 256u, sg & 2 ? dim : 256u);
   if (sigPic && g_blinkE) {  // v3.62: amber, a clean shape
-    lampLayer(*sigPic, x0, y0, 2u, cx, (w >> 1) + 2, &kCarOff140);  // v1.2 beta (the driver: "not sequential"): all at once
+    lampLayer(*sigPic, x0, y0, 2u, cx, (w >> 1) + 2, &kCarOff140);  // v1.1 beta (the driver: "not sequential"): all at once
     layerLamp(kLampAmber, g_blinkE);
   }
 }
@@ -1441,9 +1441,55 @@ void rearLamps(int sig, int x0, int y0) {
     layerLamp(kLampRed, red);
   }
   if (sig >= 1 && sig <= 3 && g_blinkE) {
-    lampLayer(*kRearPic[0][sig], x0, y0, 2u, x0 + (w >> 1), (w >> 1) + 2, 0);  // v1.2 beta: all at once, as the car
+    lampLayer(*kRearPic[0][sig], x0, y0, 2u, x0 + (w >> 1), (w >> 1) + 2, 0);  // v1.1 beta: all at once, as the car
     layerLamp(kLampAmber, g_blinkE);
   }
+}
+// v1.1 beta (the driver: the close-up's lines changed as it came near, and blurred on the way): its way in drawn at 15 sizes, each
+// inked at its own size (nexthudart.h kCloseZ, runs of black and literal pixels): the one nearest the width wanted, unpacked into one
+// buffer (kept while the same), drawn scaled the last few pixels
+alignas(8) u8 g_zPx[(238 * 152 + 1) / 2];
+alignas(8) Pic g_zPic;
+alignas(8) int g_zIdx = -1;
+const Pic &closeUnpack(int i) {
+  if (g_zIdx != i) {
+    const PicZ &z = kCloseZ[i];
+    u32 n = z.w * z.h, o = 0;
+    for (u32 b = 0; b < (n + 1) / 2 && b < sizeof g_zPx; b++)
+      g_zPx[b] = 0;
+    for (u32 t = 0; t < z.n && o < n;) {
+      u32 c = z.rle[t++];
+      if (c < 128)
+        o += c + 1;
+      else {
+        u32 L = c - 127;
+        for (u32 q = 0; q < L && o < n; q++, o++) {
+          u32 v = (z.rle[t + (q >> 1)] >> ((q & 1) * 4)) & 15;
+          if (v && (o >> 1) < sizeof g_zPx)
+            g_zPx[o >> 1] |= (u8)(o & 1 ? v << 4 : v);
+        }
+        t += (L + 1) >> 1;
+      }
+    }
+    g_zPic = { z.w, z.h, z.pal, g_zPx };
+    g_zIdx = i;
+  }
+  return g_zPic;
+}
+const Pic &closeStep(int dw) {
+  int best = -1, bd = dw - (int)kCarOff140.w;
+  bd = bd < 0 ? -bd : bd;
+  int de = (int)kClosePic[0][0]->w - dw;
+  de = de < 0 ? -de : de;
+  for (int i = 0; i < kCloseZN; i++) {
+    int d = (int)kCloseZ[i].w - dw;
+    d = d < 0 ? -d : d;
+    if (d < bd)
+      bd = d, best = i;
+  }
+  if (de <= bd)
+    return *kClosePic[0][0];
+  return best < 0 ? kCarOff140 : closeUnpack(best);
 }
 void drawClose(int k, u32 now) {
   int sig = g_turnNow && g_blinkLit ? g_turnNow : 0;
@@ -1475,7 +1521,7 @@ void drawClose(int k, u32 now) {
   const Pic &pc = g_closeRear ? *kCloseRearPic[lamps][0] : *kClosePic[0][0];  // v3.55 / v3.56: the lamps over it
   int w0 = (int)still.w, dw = w0 + (((int)pc.w - w0) * e >> 8), bottom = 91 + (36 * e >> 8);  // the still at row 2 .. 1.7 x at row -24
   g_metal = true;
-  pictureScaled(pc, W / 2, bottom, dw, 1, tint, false);
+  pictureScaled(g_closeRear ? pc : closeStep(dw), W / 2, bottom, dw, 1, tint, false);  // v1.1 beta: the nearest size's own drawing
   g_metal = false;
   {  // v3.56: the lamps over the close-up (scaled: the lamp pixels alone, at their strength)
     g_lampMask = g_closeRear ? 0 : kClosePic[0][0];
@@ -4193,7 +4239,7 @@ void introCar(int i, int cx, int phase, u32 a16) {
 }
 // v3.5: the side view on to the rear: 0 .. 7 = 100 .. 170 degrees (rear_sheet.png), the same way
 void rearTurnCar(int i, int cx, int phase, u32 a16) {
-  const Pic &pc = g_lights ? *kRTLitPic[i] : *kRTPic[i];  // v1.2 beta: the tail lights lit with the headlights
+  const Pic &pc = g_lights ? *kRTLitPic[i] : *kRTPic[i];  // v1.1 beta: the tail lights lit with the headlights
   int x = cx - (int)pc.w / 2, y = kCarBottom + 1 - (int)pc.h;
   pictureA(pc, x, y, false, a16);
   for (int k = 0; k < kRTWheelN[i]; k++)
@@ -4220,7 +4266,7 @@ void drawRear(int sig, u32 a16) {
 }
 // v3.5: one step of the front car's turn to its rear (0 the front .. 18 the rear): 1 .. 8 the greeting's 10 .. 80 degrees, 9 the
 // side view, 10 .. 17 the rear sheet's 100 .. 170 degrees; all standing on row 90, in the middle
-// v1.2 beta (the driver: "the rear wheels must not turn"; "no change of size"): the first half from rot_sheet6.png (the wheels straight),
+// v1.1 beta (the driver: "the rear wheels must not turn"; "no change of size"): the first half from rot_sheet6.png (the wheels straight),
 // the second from rear_sheet2.png (105 .. 165), the rear car its 180-degree cell; all 89 px high
 const int kRotN = 1 + kRotSideN + kRTFrames + 1;
 void rotFrame(int k, u32 a16 = 16) {
@@ -4826,7 +4872,7 @@ void playFrontIntro(u32 &seq, bool rear = false) {
   bool neon = g_theme == 1;
   g_tintOn = neon || g_closeOn;  // v3.38: the close-up theme's entrance in the drive mode's colour too
   g_tint = neon ? kNeonCyan : g_closeTint;
-  // v1.2 beta (the driver: the drawings changed as it came to face him): the drive and the turn from tables (nexthudart.h
+  // v1.1 beta (the driver: the drawings changed as it came to face him): the drive and the turn from tables (nexthudart.h
   // kIntroPath*: 64 frames, slowing down, turning 90 -> 0 over the last 65 %), each frame one drawing (no blending), the last the
   // front car itself; all 89 px high (no change of size)
   (void)travel;
@@ -5416,7 +5462,7 @@ void playSideEntry(u32 &seq) {
 
 void run() {
   g_log = logLine;
-  logLine("nexthud: NEXTHUD loop start (G30-NEXTHUD v1.2 beta)");
+  logLine("nexthud: NEXTHUD loop start (G30-NEXTHUD v1.1 beta)");
   if (!clockInit()) {
     logLine("nexthud: no clock_gettime: not started");
     return;
