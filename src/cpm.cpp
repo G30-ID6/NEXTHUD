@@ -2063,7 +2063,7 @@ alignas(8) const char kUpdateSh[] = "/var/opt/hmi/data/rw/Plugins/CarPlayMenu/up
 // old way is still tried and its failure logged.
 const char *const kUpdateReq = "/dev/shmem/carplaymenu-update.req";
 const char *const kUpdatePid = "/dev/shmem/carplaymenu-update.pid";
-const unsigned kActUsb = 404, kActBack = 409, kActGearTest = 1140;  // v3.50: the gear lever test
+const unsigned kActUsb = 404, kActBack = 409;  // v1.1 beta: the gear lever test (1140, v3.50) gone
 bool runUpdate(const char *what) {
   if (!flagGet(kUpdateSh)) {
     logLine("CarPlayMenu: update.sh missing: nothing done");
@@ -2095,21 +2095,6 @@ bool onUsbUpdate(void *, const bmw::Parcel &) {
   logLine("CarPlayMenu: Install from USB and restart -> update.sh usb");
   return runUpdate(kWhatUsb);
 }
-// v3.50 (the driver: "a gear test button, for when I can"): the gear lever test: NEXTHUD shows the steps from its start (car file),
-// CarPlayMenu logs every candidate's change with the time and sums them up at the end. Read only: nothing goes to the car.
-extern u32 g_gtStart;
-extern bool g_gtSummed;
-void cdsWrite();
-bool onGearTest(void *, const bmw::Parcel &) {
-  u32 t = hud::nowMs();
-  g_gtStart = t ? t : 1;
-  g_gtSummed = false;
-  alignas(8) char b[120];
-  snprintf(b, sizeof b, "CarPlayMenu: t=%u gear lever test started (D S D M M+ M- D, 15 s each after 5 s)", t / 1000);
-  logLine(b);
-  cdsWrite();
-  return true;
-}
 bool onGoBack(void *, const bmw::Parcel &) {
   logLine("CarPlayMenu: Go back to the previous version -> update.sh back");
   return runUpdate(kWhatBack);
@@ -2130,7 +2115,7 @@ struct Tune {
 inline int tuneCount(int t);
 inline unsigned tuneAction(int t, int k);
 inline unsigned tuneModel(int t, int k);
-const int kTuneN = 19, kLaneTuneN = 4;  // v3.14: +nexthud_route_style  // v3.3: +nexthud_theme  // the first kLaneTuneN: Lane row tuning (its "Recommended settings" resets these only)  // v2.7: +nexthud_greet  // v2.9: +nexthud_gear_line
+const int kTuneN = 20, kLaneTuneN = 4;  // v1.1 beta: +nexthud_near  // v3.14: +nexthud_route_style  // v3.3: +nexthud_theme  // the first kLaneTuneN: Lane row tuning (its "Recommended settings" resets these only)  // v2.7: +nexthud_greet  // v2.9: +nexthud_gear_line
 const Tune kTunes[kTuneN] = {
   // info15: a fifth choice, 1 = always and every junction's lanes, as TMAP shows them (rgkombi.cpp readTuning) (action 364, model 366)
   { "kombi_lanes_within", 0, 205, 213, { 300, 500, 800, 0, 1 }, 2, "Lane row from", 364, 366 },
@@ -2160,9 +2145,13 @@ const Tune kTunes[kTuneN] = {
   { "nexthud_speed_src", 0, 803, 807, { 0, 1, 2, 3 }, 0, "NEXTHUD: speed warning" },
   { "nexthud_greet", 0, 960, 965, { 0, 1, 5, 7 }, 0, "NEXTHUD: greeting phrase" },  // v2.9: 0 random (of 8), else a fixed phrase (1 행복한 하루, 5 풀악셀 안전, 7 GOOD VIBES)
   { "nexthud_gear_line", 0, 1001, 1005, { 0, 1, 2, 3 }, 0, "NEXTHUD: gear row" },   // v2.9: 0 off, 1 top line, 2 bottom line; v3.3: 3 a column left
-  { "nexthud_theme", 0, 1041, 1045, { 0, 1, 4, 6, 7 }, 0, "NEXTHUD: HUD theme", 1121, 1122 },  // v3.38: 6 (AR) gone from the menu (its radio, 1044, not shown)  // v3.36: 7 the close-up (back as a theme: the car picture follows the theme)
+  // v1.1 beta: the cards theme (4, action 1043) gone from the menu (a kept 4 draws the basic theme); 1044 (was AR, 6) = 8 M TrackView
+  { "nexthud_theme", 0, 1041, 1045, { 0, 1, 4, 8, 7 }, 0, "NEXTHUD: HUD theme", 1121, 1122 },  // v3.38: 6 (AR) gone from the menu (its radio, 1044, not shown)  // v3.36: 7 the close-up (back as a theme: the car picture follows the theme)
   // v3.14: a route: 0 as the theme draws it, 1 the KOMBI's own arrows (NEXTHUD closed during a route); two radios, the other ids unused
-  { "nexthud_route_style", 0, 1090, 1094, { 5, 1, 6, 7 }, 0, "NEXTHUD: route guidance" },  // v3.37: 5 basic (the carpet), 1 KOMBI, 6 floating, 7 cards; none / 0: the theme's (set with the theme)  // v3.11: 카펫, 네온, 카드형, 드라이브 모드 (컬러풀, 전투기 gone; 1080 / 1081 defined, unused)  // v3.9: AR 카펫, 네온, 전투기 HUD, 카드형, 컬러풀 (기본 gone)          // v3.4: the radios 기본 (2), AR 카펫 (0), 네온 (1)
+  // v1.1 beta: a fifth choice 9 = not shown (the usual screen stays during a route) (action 1143, model 1144)
+  { "nexthud_route_style", 0, 1090, 1094, { 5, 1, 6, 7, 9 }, 0, "NEXTHUD: route guidance", 1143, 1144 },  // v3.37: 5 basic (the carpet), 1 KOMBI, 6 floating, 7 cards; none / 0: the theme's (set with the theme)  // v3.11: 카펫, 네온, 카드형, 드라이브 모드 (컬러풀, 전투기 gone; 1080 / 1081 defined, unused)  // v3.9: AR 카펫, 네온, 전투기 HUD, 카드형, 컬러풀 (기본 gone)          // v3.4: the radios 기본 (2), AR 카펫 (0), 네온 (1)
+  // v1.1 beta: the distance screen from the parking sensors: 0 automatic, 1 in R only, 2 off (three radios; the fourth id unused)
+  { "nexthud_near", 0, 1145, 1149, { 0, 1, 2, 3 }, 0, "NEXTHUD: distance screen" },
 };
 const int kTuneRedraw = 8;
 inline int tuneCount(int t) {
@@ -2481,6 +2470,11 @@ TUNE_STUB(18, 0)  // v3.14: NEXTHUD route guidance (the theme / the KOMBI's arro
 TUNE_STUB(18, 1)
 TUNE_STUB(18, 2)
 TUNE_STUB(18, 3)
+TUNE_STUB(18, 4)  // v1.1 beta: route guidance not shown
+TUNE_STUB(19, 0)  // v1.1 beta: the distance screen
+TUNE_STUB(19, 1)
+TUNE_STUB(19, 2)
+TUNE_STUB(19, 3)
 TUNE_STUB(17, 0)  // v3.3: NEXTHUD HUD theme (AR carpet / neon)
 TUNE_STUB(17, 1)
 TUNE_STUB(17, 2)  // v3.4: the classic look
@@ -3085,7 +3079,8 @@ bool appOnInit(bmw::PluginApp *self) {
                                            { onTune150, onTune151, onTune152, onTune153 },
                                            { onTune160, onTune161, onTune162, onTune163 },
                                            { onTune170, onTune171, onTune172, onTune173, onTune174 },
-                                           { onTune180, onTune181, onTune182, onTune183 } };
+                                           { onTune180, onTune181, onTune182, onTune183, onTune184 },
+                                           { onTune190, onTune191, onTune192, onTune193 } };
     for (int t = 0; t < kTuneN; t++)
       for (int k = 0; k < tuneCount(t); k++) {
         if (!tunes[t][k])
@@ -3140,10 +3135,6 @@ bool appOnInit(bmw::PluginApp *self) {
     g.object = self;
     g.stub = onGoBack;
     self->addHandler(kActBack, g);
-    bmw::ActionDelegate gt;  // v3.50: the gear lever test
-    gt.object = self;
-    gt.stub = onGearTest;
-    self->addHandler(kActGearTest, gt);
   }
   bool ok = self->onInit();  // non-virtual call = the base implementation
   cdsStart(self);  // v3.0: the car data for NEXTHUD (CDS), 1.5 s later on the plugin thread

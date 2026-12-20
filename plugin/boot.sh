@@ -370,6 +370,15 @@ if [ -z "$CPM_DIR" ] || [ -n "$CPM_USBLOG" ]; then
             { echo "== $t min $(date 2>/dev/null)"; pidin -F '%a %b %N %p %J %B' 2>/dev/null | lim 60; } >> "$S/hogs.txt" 2>&1  # G30-3.9: hogs has no -i here
             for f in /dev/shmem/kombi_cap.pcap /dev/shmem/kombi_cap.pcap.old; do [ -f $f ] && cp -f $f "$S/${f##*/}.new" 2>/dev/null; done
           fi
+          # v1.1 beta (a user's head unit reset three times, cause unknown): the memory of the processes we live in, every minute
+          # (a slow leak shows as a growing line), and every crash dump or watchdog report the unit wrote, copied once by its name
+          { echo "== $t min $(date 2>/dev/null)"; pidin info 2>/dev/null | lim 4
+            for p in mm-ipod HmiMain3D Connectivity cat; do pidin -P $p mem 2>/dev/null | lim 12; done; } >> "$S/mem.txt" 2>&1
+          for f in /var/dump/* /var/dumps/* /fs/sda1/dump/*; do
+            [ -f "$f" ] || continue
+            mkdir -p "$S/dumps" 2>/dev/null
+            [ -f "$S/dumps/${f##*/}" ] || cp -f "$f" "$S/dumps/${f##*/}" 2>/dev/null
+          done
           copyall  # v3.28: every log, safely (copied as .new, flushed, then put in place)
           s0=$SECONDS  # v1.9: from here (a sample or the signal test takes minutes of its own)
         done

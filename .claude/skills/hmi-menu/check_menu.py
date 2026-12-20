@@ -55,6 +55,11 @@ def main():
     sens = [(int(a), int(m)) for a, m in re.findall(r'\{ (\d+), (\d+), \d+, "\w+"(?:, 0)? \}', cpp)]  # kSens, kColours
     sens += [(int(a), int(m)) for a, m in re.findall(r'\{ (\d+), (\d+), "\w+", "[^"]*" \}', cpp)]  # kCars (hud_car words)
     commands = {int(a) for a in re.findall(r'kAct\w* = (\d+)', cpp)}  # command buttons: kActRestart, ...
+    # v1.1 beta: the radio groups of kTunes (actions action0..+3 and models model0..+3, a fifth pair when given) and kFlips
+    for a0, m0, a4, m4 in re.findall(r'\{ "\w+", (?:0|"\w+"), (\d+), (\d+), \{ [^}]* \}, \d+, "[^"]*"(?:, (\d+), (\d+))? \}', cpp):
+        sens += [(int(a0) + k, int(m0) + k) for k in range(4)]
+        if a4:
+            sens.append((int(a4), int(m4)))
     handled = {a for a, _, _ in opt} | {a for a, _ in sens} | commands
     set_models = {m for _, m, _ in opt} | {m for _, m in sens}
 

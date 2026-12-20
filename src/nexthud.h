@@ -314,6 +314,9 @@ alignas(8) const Rgb kNeonRed = { 236, 96, 112 }, kNeonRedDeep = { 196, 70, 88 }
 // v3.9: the colourful theme's
 alignas(8) u32 g_arrivedUntil = 0;  // v3.43: the arrival shown after the route ended at its destination
 alignas(8) u8 g_routeArrow = 0;  // v3.37: the route's arrows (menu 길안내 방식): 0 the carpet, 1 floating darts, 2 the cards' screen
+alignas(8) bool g_mtv = false;  // v1.1 beta: the M TrackView theme (nexthud_theme 8; nexthudmtv.h), drawn over the basic theme's rules
+void mtvIdle(u32 now);
+void mtvRoad(const struct State &st, int n, const bool *take, bool lanes, bool known, int turn, bool uturn, int dm);
 alignas(8) u8 g_theme = 0;  // nexthud_theme: 0 carpet (the default), 1 neon, 4 cards, 6 drive mode (2 classic, 3 fighter jet, 5 colourful: gone)
 void clear() {
   memset(g_hud, 0, sizeof g_hud);
@@ -760,6 +763,8 @@ struct Info {
   u8 rmode[2];
   u8 speedSrc;  // v2.1: the speed warning from 0 the car (its own warning box, read), 1 the police's cameras, 2 the car's, else the cameras
   bool learn;   // v2.1: where the car's warnings come, kept (nexthud_learned) and used with the cameras
+  bool mtv, routeHide;  // v1.1 beta: the M TrackView theme; the route not shown (nexthud_route_style 9)
+  u8 nearMode;  // v1.1 beta: the distance screen from the sensors: 0 automatic, 1 in R only, 2 off (R still shows the reverse view)
   u8 greetId;   // v2.9: the greeting phrase chosen in the menu (0 random, 1..8 a fixed phrase)
   bool songOnce;     // v3.14: the song only for 5 s after it changes (nexthud_song_once)
   u8 routeArrow;     // v3.37: 0 the carpet, 1 floating darts, 2 the cards' screen, 255 the theme's
@@ -1581,6 +1586,10 @@ void neonHaloC(const Pic &pc, int x0, int y0, u32 now, Rgb ca, Rgb cb, u32 k256)
 }
 void screenIdle(const State &st, const Info &in, u32 now) {
   g_closeUp = 0;
+  if (g_mtv) {  // v1.1 beta: M TrackView: the rev band and the gear
+    mtvIdle(now);
+    return;
+  }
   if (g_theme == 6)  // v3.11: the drive theme: the bumper (whatever the car picture setting), the lines under it as the carpet's
     idleBumper(in.gearLine == 3);  // v3.22: narrower beside the gear column
   else if (g_closeOn) {  // v3.36: the close-up theme: the front close, and the rear close while turned round for the signal
@@ -1702,6 +1711,7 @@ struct Warn {
   bool on, red;
   int lim;   // a camera's limit (0: the car's warning, its number read from its text)
   char text[96];
+  char shortT[48];  // v1.1 beta: the same in fewer letters ("80km/h 단속", "30km/h 보호"), where the line is narrow
 };
 alignas(8) Warn g_w;
 // a point on the road in 1e-5 degree, from (lat, lon) towards (lat2, lon2): metres ahead along the course c (whole degrees) and across
@@ -1861,8 +1871,39 @@ struct Own {
   int lim, dist, cam, secLim;
   u32 tLearn, tSec;
   int learnLim;
+  int secEnd, secMin;  // v1.1 beta: the section's end camera (-1 none found) and the least distance to it so far (m)
 };
 alignas(8) Own g_own;
+// v1.1 beta (a user: "the section warning stays when I don't pass both cameras"): a section is paired with its end camera when it
+// starts: the nearest end camera (flag 2) ahead within 30 km. It ends at that camera as before, or once the car is 1 km farther from
+// it than it has been (another road), or after 15 minutes when no end camera was found (40 minutes otherwise, as before)
+int roughDist(int lat, int lon, int c, int i, int *fwdOut = 0) {
+  int f, sd;
+  aheadOf(lat, lon, c, kCamLat[i], kCamLon[i], f, sd);
+  if (fwdOut)
+    *fwdOut = f;
+  int a = f < 0 ? -f : f, b = sd < 0 ? -sd : sd;
+  return a > b ? a + (b >> 1) : b + (a >> 1);
+}
+int sectionEnd(int lat, int lon, int c) {
+  int best = -1, bd = 30001;
+  for (u32 i = 0; i < kCamN; i++) {
+    if (!(kCamFl[i] & 2))
+      continue;
+    int dl = kCamLat[i] - lat;
+    if (dl < -27000 || dl > 27000)  // ~30 km of latitude
+      continue;
+    int dn = kCamLon[i] - lon;
+    if (dn < -36000 || dn > 36000)
+      continue;
+    int f, d = roughDist(lat, lon, c, (int)i, &f);
+    if (f > -200 && d < bd) {
+      bd = d;
+      best = (int)i;
+    }
+  }
+  return best;
+}
 void ownUpdate(const State &st, const Info &in, u32 now) {
   Own &o = g_own;
   alignas(8) static bool init;
@@ -1885,14 +1926,24 @@ void ownUpdate(const State &st, const Info &in, u32 now) {
         o.section = true;
         o.secLim = kCamLim[o.cam];
         o.tSec = now;
+        o.secEnd = sectionEnd(st.lat, st.lon, st.course);
+        o.secMin = 1 << 30;
       } else if (kCamFl[o.cam] & 2)
         o.section = false;
     }
     o.cam = c;
     o.dist = d;
+    if (o.section && o.secEnd >= 0) {
+      int de = roughDist(st.lat, st.lon, st.course, o.secEnd);
+      o.secMin = de < o.secMin ? de : o.secMin;
+      if (de > o.secMin + 1000) {
+        o.section = false;
+        logLine("nexthud: section check ended: 1 km farther from its end camera (another road)");
+      }
+    }
   } else if (!fix)
     o.cam = -1;
-  if (o.section && now - o.tSec > 2400000)
+  if (o.section && now - o.tSec > (o.secEnd >= 0 ? 2400000u : 900000u))
     o.section = false;
   bool learned = o.learnLim && now - o.tLearn < 25000;
   if (!learned)
@@ -1918,10 +1969,31 @@ int warnLimOf(const char *s) {
     }
   return 0;
 }
+// v1.1 beta (a user: the warning was cut off on the right beside a long turn distance): every warning in one form, the limit first:
+// "80km/h 구간" (a section check), "80km/h · 250m" (a camera ahead), "30km/h 보호구역" (a school zone), "80km/h 단속" (else); the
+// car's own text the same way when its limit can be read from it. shortT: the narrow form ("80km/h 단속", "30km/h 보호")
+bool hasWord(const char *s, const char *w) {
+  for (; *s; s++)
+    if (startsWith(s, w))
+      return true;
+  return false;
+}
+void warnForms(int lim, int kind, int dist) {  // kind 0 a camera, 1 a section, 2 a school zone, 3 neither (no distance)
+  if (kind == 1)
+    snprintf(g_w.text, sizeof g_w.text, "%dkm/h 구간", lim);
+  else if (kind == 2)
+    snprintf(g_w.text, sizeof g_w.text, "%dkm/h 보호구역", lim);
+  else if (kind == 0 && dist > 0)
+    snprintf(g_w.text, sizeof g_w.text, "%dkm/h · %dm", lim, dist);
+  else
+    snprintf(g_w.text, sizeof g_w.text, "%dkm/h 단속", lim);
+  snprintf(g_w.shortT, sizeof g_w.shortT, kind == 2 ? "%dkm/h 보호" : "%dkm/h 단속", lim);
+}
 void warnPick(const State &st, const Info &in) {
   g_w.on = g_w.red = false;
   g_w.lim = 0;
   g_w.text[0] = 0;
+  g_w.shortT[0] = 0;
   bool car = st.warn && in.speedSrc != 1;
   if (car) {
     // v3.43 (the driver: "not red unless I'm speeding"; "red for a long time after the camera": a 30 km/h zone's warning lasts the
@@ -1929,7 +2001,14 @@ void warnPick(const State &st, const Info &in) {
     g_w.on = true;
     g_w.lim = warnLimOf(st.warnS);
     g_w.red = g_w.lim > 0 && st.speed >= 0 && st.speed > g_w.lim * 10;
-    snprintf(g_w.text, sizeof g_w.text, "%s", st.warnS);
+    if (g_w.lim > 0) {
+      bool zone = hasWord(st.warnS, "보호") || hasWord(st.warnS, "어린이") || hasWord(st.warnS, "스쿨");
+      int kind = zone ? 2 : hasWord(st.warnS, "구간") ? 1 : 3;
+      warnForms(g_w.lim, kind, 0);
+    } else {
+      snprintf(g_w.text, sizeof g_w.text, "%s", st.warnS);
+      snprintf(g_w.shortT, sizeof g_w.shortT, "%s", st.warnS);
+    }
     return;
   }
   if (in.speedSrc == 0 || !g_own.on)
@@ -1939,11 +2018,15 @@ void warnPick(const State &st, const Info &in) {
   g_w.red = st.speed >= 0 && st.speed > g_own.lim * 10;  // km/h x10 over the limit
   bool zone = g_own.cam >= 0 && (kCamFl[g_own.cam] & 4);
   if (g_own.cam >= 0 && !(g_own.learnLim))
-    snprintf(g_w.text, sizeof g_w.text, "%s %d · %dm", zone ? "보호구역" : "단속", g_own.lim, g_own.dist);
+    warnForms(g_own.lim, zone ? 2 : 0, g_own.dist);
   else if (g_own.section && !g_own.learnLim)
-    snprintf(g_w.text, sizeof g_w.text, "구간단속 %d", g_own.lim);
+    warnForms(g_own.lim, 1, 0);
   else
-    snprintf(g_w.text, sizeof g_w.text, "단속 %d", g_own.lim);
+    warnForms(g_own.lim, 3, 0);
+}
+// the warning's text for a line cw px wide: the long form when it fits, else the short one
+const char *warnText(int cw) {
+  return g_w.shortT[0] && textWidth(kSmall, g_w.text) > cw ? g_w.shortT : g_w.text;
 }
 
 // ---- the road as seen from the seat ------------------------------------------------------------------------------------------------
@@ -2562,6 +2645,7 @@ struct MarkPiece {
   u8 a, b;
 };
 alignas(8) static P8 g_mkPt[64];
+extern Rgb g_mkCyan;  // v1.1 beta (nexthudmtv.h)
 alignas(8) static MarkPiece g_mkPc[16];
 alignas(8) static u32 g_mkNp, g_mkNc;
 void mkStart(bool cyan) {
@@ -2645,7 +2729,7 @@ void mkDraw(int hw, u32 a16) {
           nw += hit == 0;
         }
       if (nc)
-        blend(px, py, kCyan, nc * a16 >> 4);
+        blend(px, py, g_mkCyan, nc * a16 >> 4);  // v1.1 beta: M TrackView paints the way to take in its light blue
       if (nw)
         blend(px, py, kWhite, nw * a16 >> 4);
     }
@@ -3062,7 +3146,7 @@ void screenCards(const State &st, const Info &in, u32 now) {
   int dirT = turn > 0 ? 1 : -1;
   {  // the street (the warning in its place); v3.35: row 25. v3.37 (the driver's photo: the way's head over the street): a turn's way
      // rises into that row: the street then on the left, up to the picture (x 12 .. 140), scrolling when longer
-    const char *t2 = g_w.on && g_w.text[0] ? g_w.text : street;
+    const char *t2 = g_w.on && g_w.text[0] ? warnText(junction ? kMcL - 26 : 200) : street;
     Rgb c2 = g_w.on && g_w.text[0] ? (g_w.red ? kRed : kAmber) : warm;
     if (t2[0]) {
       if (junction)
@@ -3916,9 +4000,10 @@ void screenRoute(const State &st, const Info &in, u32 now) {
   // v2.1: the warning shown (g_w: the car's, red; or a camera ahead from the police's list, amber, red over its limit)
   g_arrowCol = g_w.on && g_w.red && ((now / 300) & 1) ? kRed : accent();
   if (g_w.on && g_w.text[0]) {
-    int lw = textWidth(kSmall, g_w.text);
+    const char *wt = warnText(cw);  // v1.1 beta: the short form where the long one does not fit
+    int lw = textWidth(kSmall, wt);
     lw = lw > cw ? cw : lw;
-    textFit(kSmall, kRR - lw, 4, g_w.text, g_w.red ? kRed : kAmber, cw);
+    textFit(kSmall, kRR - lw, 4, wt, g_w.red ? kRed : kAmber, cw);
   } else if (in.gearLine == 1) {  // v3.3: the gear row in the top line's place
     drawGearRow(rx, cw, 4);
   } else {  // v2.1: the route's own top items (the street, what is left, the seven), in turn or joined as set
@@ -3981,6 +4066,13 @@ void screenRoute(const State &st, const Info &in, u32 now) {
   bool arrive = !known && arriveType;
   if (arrive || nearEnd) {  // v3.15: the arrival seen from the side (no road in perspective); v3.43: near the end too
     arriveSide(st, nearEnd ? remM : dm, now);
+    return;
+  }
+  if (g_mtv) {  // v1.1 beta: M TrackView: its road on the ground (the driver's textures), the lanes, the roundabout
+    bool rbT = st.type == 6 || st.type == 7 || (st.type >= 28 && st.type <= 46);
+    mtvRoad(st, n, take, laneInfo, known, turn, uturn, dm);
+    if (!known && !rbT)
+      shapePicture(st);  // a U-turn, a ferry ...: the flat picture over the road
     return;
   }
   // v3.68 (the driver: "the floating arrows and the route picture overlap: keep the floating ones; the lanes by colour only, not
@@ -5148,6 +5240,7 @@ void pdcArc(bool front, int zone, int v, u32 now) {
   pdcBand(front, zone, r8 - 10, r8 + 10, c, a);      // the rim
   pdcBand(front, zone, r8 - 3, r8 + 3, white, a * 6 >> 4);  // its white core
 }
+#include "nexthudmtv.h"  // v1.1 beta: the M TrackView theme
 void screenReverse(u32 now) {
   alignas(8) const Rgb white = { 255, 255, 255 }, grey = { 150, 156, 166 }, floor = { 40, 110, 200 };
   // v3.57: a cool floor light under the car, and a faint scan running out from the rear bumper every 1.6 s
@@ -5208,11 +5301,7 @@ void screenReverse(u32 now) {
       edge8(p0, p1, 4, c, 7);
       disc8(lx * 8, ly * 8, 10, 10, c, 12);
     }
-    // v3.57: a dark glass pill with a fine rim in the zone's colour and a light line on top
-    boxFill(tx - 5, ty + 4, tx + lw + 5, ty + 27, kDark, 13);
-    boxLine(tx - 5, ty + 4, tx + lw + 5, ty + 27, c, 7);
-    for (int x = tx - 3; x <= tx + lw + 3; x++)
-      blend(x, ty + 5, white, 3);
+    // v1.1 beta (the driver: "no box round the distance"): the figure alone (v3.57 had a dark glass pill with a rim round it)
     text(kSmall, tx, ty + 2, lab, c);
     (void)num;
   } else {
@@ -5384,14 +5473,19 @@ void run() {
       in.rear = false;
       in.turnRear = !cfgHas("nexthud_no_turn_rear");  // v3.5: on by default
       in.wheels = in.side;  // v2.7: the side view always rolls its wheels
-      in.gearLine = (u8)cfgNum("nexthud_gear_line", 0, 3);  // v2.9: the gear row on 0 off, 1 top, 2 bottom; v3.3: 3 a column left
-      in.theme = (u8)cfgNum("nexthud_theme", 0, 7);  // v3.36: 7 the close-up (the basic theme with the car brought close)
+      in.gearLine = (u8)cfgNum("nexthud_gear_line", 0, 3);
+      in.nearMode = (u8)cfgNum("nexthud_near", 0, 2);  // v1.1 beta  // v2.9: the gear row on 0 off, 1 top, 2 bottom; v3.3: 3 a column left
+      in.theme = (u8)cfgNum("nexthud_theme", 0, 8);  // v3.36: 7 the close-up (the basic theme with the car brought close)
+      in.mtv = in.theme == 8;  // v1.1 beta: 8 M TrackView (on the basic theme's rules)
+      if (in.theme == 8 || in.theme == 4)
+        in.theme = 0;  // v1.1 beta: the cards theme (4) is gone from the menu: a kept 4 is the basic theme
       in.close = in.theme == 7;  // v3.7: 3 fighter jet, 4 cards; v3.9: 5 colourful
       if (in.theme == 5 || in.theme == 6)
         in.theme = 0;  // v3.11: the colourful theme is gone; v3.38 (the driver): the AR theme too (its floating darts stay as a route style)
       if (in.theme == 2 || in.theme == 3)
         in.theme = 0;  // v3.10: the fighter jet is gone too: AR carpet  // v3.9: the classic look is gone: AR carpet        // v3.3: 0 AR carpet, 1 neon; v3.4: 2 the classic look
-      if (cfgRead && (in.side != info.side || in.rear != info.rear || in.close != info.close || in.theme != info.theme))  // v2.9: the car picture was changed: its entrance again (v3.38: and the theme, in its own look)
+      if (cfgRead && (in.side != info.side || in.rear != info.rear || in.close != info.close || in.theme != info.theme || in.mtv != info.mtv) &&
+          !cfgHas("nexthud_no_intro"))  // v1.1 beta: "show the intro" off: none on a theme change either  // v2.9: the car picture was changed: its entrance again (v3.38: and the theme, in its own look)
         replayAnim = in.side ? 1 : in.rear ? 3 : 2;
       in.greetId = (u8)cfgNum("nexthud_greet", 0, 8);  // v2.9: 0 random, 1..8 a fixed phrase
       changed = changed || in.greetId != info.greetId || in.gearLine != info.gearLine;
@@ -5409,14 +5503,16 @@ void run() {
       in.rmode[1] = (u8)cfgNum("nexthud_rbot_mode", 1, 1);
       in.speedSrc = (u8)cfgNum("nexthud_speed_src", 0, 2);
       in.learn = !cfgHas("nexthud_no_learn");
-      u32 rs = cfgNum("nexthud_route_style", 0, 7);  // v3.14: route guidance: 0 the theme's, 1 the KOMBI's own arrows
+      u32 rs = cfgNum("nexthud_route_style", 0, 9);  // v3.14: route guidance: 0 the theme's, 1 the KOMBI's own arrows
+      in.routeHide = rs == 9;  // v1.1 beta: not shown: the usual screen stays during a route
       in.legacyRoute = rs == 1;
       in.routeArrow = rs == 5 ? 0 : rs == 6 ? 1 : rs == 7 ? 2 : 255;  // v3.37: 5 basic (carpet), 6 floating, 7 cards; else the theme's
       in.songOnce = cfgHas("nexthud_song_once");  // v2.9: the flat maneuver arrow instead of the AR road
       introOn = !cfgHas("nexthud_no_intro");
       dbg = cfgHas("hud_debug");  // v2.6: the turn-signal test overlay follows the debug switch
       changed = changed || in.mode[0] != info.mode[0] || in.mode[1] != info.mode[1] || in.side != info.side || in.wheels != info.wheels ||
-                in.rmode[0] != info.rmode[0] || in.rmode[1] != info.rmode[1] || in.speedSrc != info.speedSrc || in.learn != info.learn || in.theme != info.theme || in.routeArrow != info.routeArrow;
+                in.rmode[0] != info.rmode[0] || in.rmode[1] != info.rmode[1] || in.speedSrc != info.speedSrc || in.learn != info.learn || in.theme != info.theme || in.routeArrow != info.routeArrow ||
+                in.mtv != info.mtv || in.routeHide != info.routeHide || in.nearMode != info.nearMode;
       if (changed) {
         alignas(8) char b[400];
         snprintf(b, sizeof b, "nexthud: menu: %s; lines (date time song artist place drive distance) %u %u %u %u %u %u %u, modes %u %u, car %u; "
@@ -5434,6 +5530,7 @@ void run() {
       in.greet = info.greet;
       info = in;
       g_theme = in.theme;
+      g_mtv = in.mtv;
       g_routeArrow = in.routeArrow != 255 ? in.routeArrow : in.theme == 1 || in.theme == 6 ? 1 : in.theme == 4 ? 2 : 0;  // v3.37
       g_closeOn = in.close;  // v3.34: the close-up by the car picture
       g_gearColOn = in.gearLine == 3;
@@ -5446,6 +5543,8 @@ void run() {
     bool got = readState(fresh);
     if (got)
       st = fresh;
+    if (got && info.routeHide)
+      st.have = 0, st.known = 0;  // v1.1 beta: route guidance not shown: the usual screen stays (the car's own warnings still come)
     {  // v3.68 (the driver: "the guidance moves on before I have turned"): TMAP's next maneuver comes at 0 m, at the junction's entry
        // (the 2026-12-19 log: the new maneuvers at 0 m, the turn itself still ahead): a turn passed within 40 m stays on the screen
        // (at 0 m) until the car's course has turned 60 % of it, 60 m are driven, or 12 s
@@ -5652,7 +5751,9 @@ void run() {
         alignas(8) char mb[64];
         snprintf(mb, sizeof mb, "nexthud: intro in drive mode %d", g_driveMode);
         logLine(mb);
-        if (g_theme == 6)
+        if (g_mtv)
+          playMtvIntro(seq);         // v1.1 beta: M TrackView: the three stripes, then its rev band
+        else if (g_theme == 6)
           playBumperIntro(seq);      // v3.17: the AR theme: its bumper fades in, the headlights flash
         else if (info.side)
           playSideEntry(seq);        // v2.8: the side car drives in and stays side (no turn to the front)
@@ -5843,7 +5944,9 @@ void run() {
       info.greet = nullptr;
     g_now = now;
     if (replayAnim && !st.warn && !(st.have && st.known)) {  // v2.8: the car picture was changed: play its entrance once (idle only)
-      if (g_theme == 6)
+      if (g_mtv)
+        playMtvIntro(seq);  // v1.1 beta
+      else if (g_theme == 6)
         playBumperIntro(seq);  // v3.17: the AR theme shows its bumper whatever the car picture
       else if (replayAnim == 1)
         playSideEntry(seq);
@@ -5912,6 +6015,18 @@ void run() {
           if (g_pdcR[i] >= 0 && g_pdcR[i] < best)
             best = g_pdcR[i];
         }
+        // v1.1 beta (a user: bollards beside the car at a traffic light switched to the distance screen): automatic now means no
+        // route on show and only the front middle sensors (what is ahead of the bumper, not beside it); "in R only" and "off" never
+        // from the sensors
+        if (info.nearMode == 0) {
+          best = 9999;
+          for (int i = 2; i < 4; i++)
+            if (g_pdcF[i] >= 0 && g_pdcF[i] < best)
+              best = g_pdcF[i];
+          if (st.have && st.known)
+            best = 9999;
+        } else
+          best = 9999;
         int sp = st.speed;
         if (!nearOn)
           nearOn = best < 60 && sp >= 0 && sp < 80;  // v3.38: 60 cm in, 90 out (the sensors give cm)
@@ -5921,7 +6036,7 @@ void run() {
       bool rev = !testing && (g_gear == 'R' || nearOn);
       if (rev != revOn) {
         // the plain screen's front car (not the side or the rear view, not the AR bumper, no route, no warning) turns round first
-        bool frontCar = !info.side && !info.rear && g_theme != 6 && !(st.have && st.known) && !shown;
+        bool frontCar = !info.side && !info.rear && g_theme != 6 && !g_mtv && !(st.have && st.known) && !shown;
         alignas(8) static u8 was[kHudW * kHudH * 4];
         if (rev) {
           clear();  // what the screen shows now, for the fade
@@ -5962,7 +6077,7 @@ void run() {
         tTurnLast = now ? now : 1;
       }
       turnWas = turn;
-      bool plain = !testing && !revOn && !(st.have && st.known) && !shown && !info.side && !info.rear && g_theme != 6;  // v3.11: the drive theme's bumper does not turn
+      bool plain = !testing && !revOn && !(st.have && st.known) && !shown && !info.side && !info.rear && g_theme != 6 && !g_mtv;  // v3.11: the drive theme's bumper does not turn
       // v3.69 (the driver's video: front, rear, front within 3 s): the rear after 4 s on (was 2.8 s: a signal of about 3 s turned
       // just as it ended and came straight back); once there it stays at least 1.5 s
       static u32 tRearAt = 0;

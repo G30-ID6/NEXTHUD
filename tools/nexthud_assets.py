@@ -455,7 +455,7 @@ def main():
             except UnicodeDecodeError:
                 pass
     small = [chr(c) for c in range(0x20, 0x7F)] + ks + list('♪·…°→')
-    big = list('0123456789.,:mkMK -SPORT')  # v3.34: '-' (a negative torque); v3.79: SPORT (the drive mode's banner)
+    big = list('0123456789.,:mkMK -SPORTDN')  # v1.1 beta: D, N (M TrackView's gear as large as its number)  # v3.34: '-' (a negative torque); v3.79: SPORT (the drive mode's banner)
     gs, hs = glyphs(20, small)  # v1.0 after the car: 13 px was too small in the HUD
     gb, hb = glyphs(40, big)
     gm, hm = glyphs(28, list('0123456789.,-'))  # v3.45: the sport panel's rpm (the driver: "too large"): 0.7 of the big
@@ -643,12 +643,138 @@ def main():
             lines.append('  ' + ','.join(str(v) for v in flat[i:i + 48]) + ',')
         lines.append('};')
         lines.append('alignas(8) const BanPic %s = { %d, %d, %sRgb, %sDim };' % (nm, w, h, nm, nm))
+    mtv_assets(lines)
     emit_font(lines, 'kSmall', gs, hs)
     emit_font(lines, 'kBig', gb, hb)
     emit_font(lines, 'kMid', gm, hm)
     lines.append('}  // namespace nexthud')
     open(OUT, 'w').write('\n'.join(lines) + '\n')
     print('%s: small %d glyphs, big %d glyphs, %d bytes' % (OUT, len(gs), len(gb), os.path.getsize(OUT)))
+
+
+def mtv_assets(lines):
+    """v1.1 beta: M TrackView. The rev band (the driver's two generated pictures, unlit and lit, tools/nexthud/mtv_band_*.png) cut to
+    252 x 60 with each pixel's rpm (x32, 0 .. 256 = 0 .. 8000 rpm: the slope by the distance along it, the straight part by x); the
+    three stripes of its intro (one bar each, a vertical shade and a light rim, with a soft glow round it); the route's road: the
+    driver's asphalt strip (64 x 64: 11 texels of glow, 42 of road between its edge lines, 11 of glow) and roundabout ring (128 x 128,
+    the ring's outer edge at radius 46.9), RGB565; and the ground's tables for the HUD's rows 64 .. 149 (a camera 75770 / F = 219: the
+    ground's depth Z of each row, ground units a pixel x256 and pixels a unit x4096; for Z = 8 k the row x8 and F / Z x65536), so that
+    the drawing needs no division"""
+    import math
+    from PIL import ImageDraw, ImageFilter
+    d = os.path.join(ROOT, 'tools', 'nexthud')
+    B = Image.open(os.path.join(d, 'mtv_band_base.png')).convert('RGB')
+    L = Image.open(os.path.join(d, 'mtv_band_lit.png')).convert('RGB').resize(B.size, Image.LANCZOS)
+    Ba = np.array(B).astype(float)
+    La = np.array(L).astype(float)
+    for a in (Ba, La):
+        a[440:, 1380:] = 0  # the generator's mark (an empty corner)
+    poly = [(178, 452), (300, 345), (400, 272), (440, 255)]
+    seg = [math.hypot(poly[i + 1][0] - poly[i][0], poly[i + 1][1] - poly[i][1]) for i in range(3)]
+    tot = sum(seg)
+    ys, xs = np.mgrid[0:Ba.shape[0], 0:Ba.shape[1]]
+    R = np.zeros(xs.shape)
+    best = np.full(xs.shape, 1e9)
+    acc = 0
+    for i in range(3):
+        (ax, ay), (bx, by) = poly[i], poly[i + 1]
+        dx, dy = bx - ax, by - ay
+        l2 = dx * dx + dy * dy
+        t = np.clip(((xs - ax) * dx + (ys - ay) * dy) / l2, 0, 1)
+        px, py = ax + t * dx, ay + t * dy
+        dd = np.hypot(xs - px, ys - py)
+        sel = dd < best
+        best[sel] = dd[sel]
+        R[sel] = (acc + t[sel] * seg[i]) / tot * 2.0
+        acc += seg[i]
+    hor = xs >= 440
+    R[hor] = 2 + (xs[hor] - 440) / (1435 - 440) * 6
+    cx0, cy0, cx1, cy1 = 140, 205, 1480, 525
+    hw = 252
+    hh = round((cy1 - cy0) * hw / (cx1 - cx0))
+
+    def small(a):
+        return np.array(Image.fromarray(a[cy0:cy1, cx0:cx1].clip(0, 255).astype('uint8')).resize((hw, hh), Image.BOX))
+    Bs, Ls = small(Ba), small(La)
+    Rs = np.array(Image.fromarray(R[cy0:cy1, cx0:cx1].astype('float32'), mode='F').resize((hw, hh), Image.BILINEAR))
+    Ls = np.maximum(Ls, Bs)  # lit is never darker than unlit
+    rmap = np.clip(np.round(Rs * 32), 0, 255).astype('uint8')
+
+    def arr(name, a):
+        flat = np.asarray(a).flatten().tolist()
+        lines.append('alignas(8) const unsigned char %s[%d] = {' % (name, len(flat)))
+        for i in range(0, len(flat), 48):
+            lines.append('  ' + ','.join(str(v) for v in flat[i:i + 48]) + ',')
+        lines.append('};')
+
+    def arr16(name, a):
+        flat = np.asarray(a).flatten().tolist()
+        lines.append('alignas(8) const unsigned short %s[%d] = {' % (name, len(flat)))
+        for i in range(0, len(flat), 24):
+            lines.append('  ' + ','.join(str(v) for v in flat[i:i + 24]) + ',')
+        lines.append('};')
+
+    def arr32(name, a, t='int'):
+        flat = [int(v) for v in a]
+        lines.append('alignas(8) const %s %s[%d] = {' % (t, name, len(flat)))
+        for i in range(0, len(flat), 16):
+            lines.append('  ' + ','.join(str(v) for v in flat[i:i + 16]) + ',')
+        lines.append('};')
+    lines.append('// v1.1 beta: M TrackView (tools/nexthud_assets.py mtv_assets)')
+    lines.append('struct MtvBand { unsigned w, h; const unsigned char *base, *lit, *rpm; };')
+    arr('kMtvBandBase', Bs)
+    arr('kMtvBandLit', Ls)
+    arr('kMtvBandRpm', rmap)
+    lines.append('alignas(8) const MtvBand kMtvBand = { %d, %d, kMtvBandBase, kMtvBandLit, kMtvBandRpm };' % (hw, hh))
+    # the intro's bars: drawn at 4x, a vertical shade and a light rim on the upper part, a soft glow round it
+    cols = [(70, 160, 245), (28, 58, 175), (228, 38, 28)]
+    BW, HGT, SL, SS, G = 15, 44, 19, 4, 6
+    for i, c in enumerate(cols):
+        w, h = (BW + SL + 2 * G) * SS, (HGT + 2 * G) * SS
+        m = Image.new('L', (w, h), 0)
+        ImageDraw.Draw(m).polygon([((SL + G) * SS, G * SS), ((SL + G + BW) * SS, G * SS), ((G + BW) * SS, (HGT + G) * SS), (G * SS, (HGT + G) * SS)], fill=255)
+        a = np.zeros((h, w, 3))
+        for y in range(h):
+            a[y] = np.clip(np.array(c) * (1.15 - 0.35 * y / h), 0, 255)
+        rim = np.array(m.filter(ImageFilter.FIND_EDGES)).astype(float) / 255
+        top = np.zeros((h, w))
+        top[:int(h * 0.3)] = 1
+        mm = np.array(m).astype(float) / 255
+        a = np.clip(a + (rim * top)[:, :, None] * 90, 0, 255) * mm[:, :, None]
+        im = Image.fromarray(a.astype('uint8')).resize((w // SS, h // SS), Image.BOX)
+        A = np.array(im).astype(float)
+        glow = np.array(im.filter(ImageFilter.GaussianBlur(3))).astype(float) * 0.4
+        A = np.clip(np.maximum(A, glow), 0, 255).astype('uint8')
+        nm = 'kMtvBar%d' % i
+        arr(nm + 'Rgb', A)
+        lines.append('alignas(8) const BanPic %s = { %d, %d, %sRgb, %sRgb };  // dim: never read (drawn without it)' % (nm, A.shape[1], A.shape[0], nm, nm))
+    lines.append('alignas(8) const BanPic *const kMtvBars[3] = { &kMtvBar0, &kMtvBar1, &kMtvBar2 };')
+
+    def to565(a):
+        a = a.astype(int)
+        return (((a[:, :, 0] >> 3) << 11) | ((a[:, :, 1] >> 2) << 5) | (a[:, :, 2] >> 3)).astype('uint16')
+    st = np.array(Image.open(os.path.join(d, 'mtv_road_strip.png')).convert('RGB'))[0:1200]
+    sl, sr = 141, 562  # its edge lines
+    k = (sr - sl) / 42.0
+    st = st[:, int(round(sl - 11 * k)):int(round(sr + 11 * k))]
+    strip = np.array(Image.fromarray(st).resize((64, 64), Image.LANCZOS))
+    arr16('kMtvRoad', to565(strip))
+    rg = np.array(Image.open(os.path.join(d, 'mtv_road_ring.png')).convert('RGB')).astype(float)
+    yy, xx = np.mgrid[0:1024, 0:1024]
+    rg[np.hypot(xx - 512, yy - 512) > 430] = 0  # the generator's mark outside it
+    ring = np.array(Image.fromarray(rg.astype('uint8')).resize((128, 128), Image.LANCZOS))
+    arr16('kMtvRing', to565(ring))
+    asph = strip[:, 25:40].reshape(-1, 3).mean(0)
+    lines.append('alignas(8) const unsigned char kMtvAsph[3] = { %d, %d, %d };  // the road between its lines, plain' % tuple(int(v) for v in asph))
+    # the ground's tables
+    FH, F, YH = 75770.0, 219.0, 32.4
+    zs = [FH / (y - YH) for y in range(64, 150)]
+    arr32('kMtvZ', [round(z) for z in zs])
+    arr32('kMtvKx', [round(z / F * 256) for z in zs])
+    arr32('kMtvInvKx', [round(F / z * 4096) for z in zs])
+    zk = [max(8, 8 * k) for k in range(0, 512)]
+    arr32('kMtvRowOfZ', [min(4095, round((YH + FH / z) * 8)) for z in zk])
+    arr32('kMtvFoZ', [round(F / z * 65536) for z in zk])
 
 
 if __name__ == '__main__':
