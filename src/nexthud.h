@@ -1419,7 +1419,7 @@ void frontLamps(const Pic *sigPic, int x0, int y0, int w, int h, int yMax) {
   u32 dim = g_lampWarn ? 256 - (g_blinkE >= 256 ? 256u : g_blinkE) : 256 - (g_blinkE * 200 >> 8);  // v3.68: a warning's red off there
   headSteady(cx, w * 86 >> 8, y0 + h - (h * 124 >> 8), w * 256 / 238, g_headE, yMax, sg & 1 ? dim : 256u, sg & 2 ? dim : 256u);
   if (sigPic && g_blinkE) {  // v3.62: amber, a clean shape
-    lampLayer(*sigPic, x0, y0, 2u, cx, (int)((w >> 1) * g_blinkSweep >> 8) + 2, &kCarOff140);
+    lampLayer(*sigPic, x0, y0, 2u, cx, (w >> 1) + 2, &kCarOff140);  // v1.2 beta (the driver: "not sequential"): all at once
     layerLamp(kLampAmber, g_blinkE);
   }
 }
@@ -1441,7 +1441,7 @@ void rearLamps(int sig, int x0, int y0) {
     layerLamp(kLampRed, red);
   }
   if (sig >= 1 && sig <= 3 && g_blinkE) {
-    lampLayer(*kRearPic[0][sig], x0, y0, 2u, x0 + (w >> 1), (int)((w >> 1) * g_blinkSweep >> 8) + 2, 0);
+    lampLayer(*kRearPic[0][sig], x0, y0, 2u, x0 + (w >> 1), (w >> 1) + 2, 0);  // v1.2 beta: all at once, as the car
     layerLamp(kLampAmber, g_blinkE);
   }
 }
@@ -4193,7 +4193,7 @@ void introCar(int i, int cx, int phase, u32 a16) {
 }
 // v3.5: the side view on to the rear: 0 .. 7 = 100 .. 170 degrees (rear_sheet.png), the same way
 void rearTurnCar(int i, int cx, int phase, u32 a16) {
-  const Pic &pc = *kRTPic[i];
+  const Pic &pc = g_lights ? *kRTLitPic[i] : *kRTPic[i];  // v1.2 beta: the tail lights lit with the headlights
   int x = cx - (int)pc.w / 2, y = kCarBottom + 1 - (int)pc.h;
   pictureA(pc, x, y, false, a16);
   for (int k = 0; k < kRTWheelN[i]; k++)
@@ -4220,14 +4220,17 @@ void drawRear(int sig, u32 a16) {
 }
 // v3.5: one step of the front car's turn to its rear (0 the front .. 18 the rear): 1 .. 8 the greeting's 10 .. 80 degrees, 9 the
 // side view, 10 .. 17 the rear sheet's 100 .. 170 degrees; all standing on row 90, in the middle
-const int kRotN = 19;
+// v1.2 beta (the driver: "the rear wheels must not turn"; "no change of size"): the first half from rot_sheet6.png (the wheels straight),
+// the second from rear_sheet2.png (105 .. 165), the rear car its 180-degree cell; all 89 px high
+const int kRotN = 1 + kRotSideN + kRTFrames + 1;
 void rotFrame(int k, u32 a16 = 16) {
   if (k <= 0)
     pictureA(kCarOff140, (W - (int)kCarOff140.w) / 2, kCarY, false, a16);
-  else if (k <= 9)
-    introCar(9 - k, W / 2, 0, a16);
-  else if (k <= 17)
-    rearTurnCar(k - 10, W / 2, 0, a16);
+  else if (k <= kRotSideN) {
+    const Pic &pc = *kRotSide[kRotSideN - k];  // 15 .. 90 degrees
+    pictureA(pc, W / 2 - (int)pc.w / 2, kCarBottom + 1 - (int)pc.h, false, a16);
+  } else if (k <= kRotSideN + kRTFrames)
+    rearTurnCar(k - kRotSideN - 1, W / 2, 0, a16);
   else
     drawRear(0, a16);
 }
@@ -4823,24 +4826,24 @@ void playFrontIntro(u32 &seq, bool rear = false) {
   bool neon = g_theme == 1;
   g_tintOn = neon || g_closeOn;  // v3.38: the close-up theme's entrance in the drive mode's colour too
   g_tint = neon ? kNeonCyan : g_closeTint;
-  for (int f = 0; f < kIntroMoveN && ok; f++) {
-    int i = f < 24 ? 0 : 1 + (f - 24) / 3;
+  // v1.2 beta (the driver: the drawings changed as it came to face him): the drive and the turn from tables (nexthudart.h
+  // kIntroPath*: 64 frames, slowing down, turning 90 -> 0 over the last 65 %), each frame one drawing (no blending), the last the
+  // front car itself; all 89 px high (no change of size)
+  (void)travel;
+  for (int f = 0; f < kIntroPathN && ok; f++) {
+    int i = kIntroPathCell[f];
+    phase = kIntroPathPh[f];
     clear();
     if (rear && i > 0)
-      rearTurnCar(i - 1, introCx(f), phase, 16);  // v3.5: the rear greeting: on from the side view to the rear
+      rearTurnCar(i - 1 < kRTFrames ? i - 1 : kRTFrames - 1, kIntroPathX[f], phase, 16);  // v3.5: the rear greeting
     else
-      introCar(i, introCx(f), phase, 16);
+      introCar(i, kIntroPathX[f], phase, 16);
     ok = g_out.presentRaw(g_hud, ++seq);
     alive(nowMs());
     sleepMs(40);
     shown++;
-    travel += (introCx(f) - introCx(f + 1)) * 16;  // px x 16 moved to the next frame
-    if (travel >= 85) {                            // 18 degrees of a ~17 px wheel: ~5.3 px
-      phase = (phase + 1) & 3;
-      travel = travel >= 170 ? 0 : travel - 85;
-    }
   }
-  for (int k = 1; k <= 4 && ok; k++) {  // the last angle fades into the front car (v3.5: the rear car)
+  for (int k = 1; k <= 4 && ok && rear; k++) {  // the rear car: the last angle fades into it (the front car is the last drawing)
     clear();
     if (rear) {
       rearTurnCar(kRTFrames - 1, kIntroEnd, phase, (u32)(16 - 4 * k));
@@ -4905,7 +4908,7 @@ void playFrontIntro(u32 &seq, bool rear = false) {
     }
   }
   alignas(8) char b[80];
-  snprintf(b, sizeof b, "nexthud: greeting: %d of %d frames%s", shown, kIntroMoveN + 12, ok ? "" : " (a post refused: stopped)");
+  snprintf(b, sizeof b, "nexthud: greeting: %d of %d frames%s", shown, kIntroPathN + 40, ok ? "" : " (a post refused: stopped)");
   logLine(b);
   g_tintOn = g_closeOn;  // v3.38: the neon look of the entrance ends with it (the close-up theme keeps its mode colour)
   g_tint = g_closeTint;
@@ -5413,7 +5416,7 @@ void playSideEntry(u32 &seq) {
 
 void run() {
   g_log = logLine;
-  logLine("nexthud: NEXTHUD loop start (G30-NEXTHUD v1.1 beta)");
+  logLine("nexthud: NEXTHUD loop start (G30-NEXTHUD v1.2 beta)");
   if (!clockInit()) {
     logLine("nexthud: no clock_gettime: not started");
     return;

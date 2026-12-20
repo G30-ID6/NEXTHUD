@@ -1,5 +1,19 @@
 # Changelog
 
+## G30-NEXTHUD v1.2 beta
+
+- The car's pictures redrawn (the driver's chosen drawings, tools/nexthud): the greeting from intro_sheet9.png (90 .. 15 degrees,
+  the front wheels steered towards the driver), all 89 px high, one drawing a frame (no blending), its last the front car itself, on
+  a path from tables (slowing down, turning over the last 65 %); the side view's wheels turn.
+- The front car's tyres with their tread (car_off.png, car_on.png: every front picture).
+- The turn to the rear: its first half with straight wheels (rot_sheet6.png), its second from rear_sheet2.png, the rear car its
+  180-degree cell; no change of size; the tail lights lit with the headlights during the turn.
+- The reverse view's turn up (top_sheet2.png): the lower right, the camera and the third brake light drawn whole, the lines as wide
+  as the front car's at every step.
+- Lamps where the car has them (the driver's photos): front, the headlight's outer lower edge and the mirror's strip, with the
+  driver's rays; rear, the turn signal the top bar (a thin strip on the inner lamp, the top wedge of the outer one) and the mirror's
+  lamp, the tail and brake lights the lower bars; solid shapes. The turn signal lights all at once, 350 ms on, 350 off (no sweep).
+
 ## G30-NEXTHUD v1.1 beta
 
 - New theme **M TrackView** (HUD 테마): idle, the driver's rev band lit up to the engine speed with the gear under its 8 (D or, in
