@@ -1085,6 +1085,9 @@ ModeLook modeLook() {
 }
 void blend256(int x, int y, Rgb c, u32 a);  // below, with the layer
 // v3.13: a soft light on the floor under the car / the bumper (row cy, half width hw px, strength 0..256 at its middle)
+// v1.2-test3 (the driver: "with the gear column at the side the car is covered"): the car moved right beside the column (its black
+// plate cut the close-up's left side): 0, or the shift in px while the column shows (screenIdle sets it; run() clears it each frame); the car's floor light moves with it
+alignas(8) int g_carDx = 0;
 void floorGlow(int cy, int hw, Rgb c, int strength) {
   int hw2 = hw * hw;
   u32 inv = hud::udiv(1u << 20, (u32)hw2);  // 2^20 / hw2: no division by a variable in the loop
@@ -1092,8 +1095,9 @@ void floorGlow(int cy, int hw, Rgb c, int strength) {
     int dy = y - cy, fy = 16 - (dy < 0 ? -dy * 16 / 10 : dy * 16 / 3);
     if (fy <= 0)
       continue;
-    for (int x = W / 2 - hw; x < W / 2 + hw; x++) {
-      int dx = x - W / 2, f = hw2 - dx * dx;
+    int cx = W / 2 + g_carDx;  // v1.2-test3: under the car where it is
+    for (int x = cx - hw; x < cx + hw; x++) {
+      int dx = x - cx, f = hw2 - dx * dx;
       if (f > 0)
         blend256(x, y, c, (u32)(((hud::u64)f * inv >> 12) * (u32)strength >> 8) * (u32)fy >> 4);  // f / hw2 * 256
     }
@@ -1510,7 +1514,7 @@ void drawClose(int k, u32 now) {
   int lamps = 0;  // v3.56: the brake and the turn signal over it (rearLamps, frontLamps); v3.62: the rear unlit too
   const Pic &still = g_closeRear ? *kRearPic[lamps][0] : kCarOff140;
   if (e <= 0) {
-    int sx = (W - (int)still.w) / 2;
+    int sx = (W - (int)still.w) / 2 + g_carDx;
     pictureTint(still, sx, kCarY, tint);
     if (g_closeRear)
       rearLamps(sig, sx, kCarY);
@@ -1521,7 +1525,7 @@ void drawClose(int k, u32 now) {
   const Pic &pc = g_closeRear ? *kCloseRearPic[lamps][0] : *kClosePic[0][0];  // v3.55 / v3.56: the lamps over it
   int w0 = (int)still.w, dw = w0 + (((int)pc.w - w0) * e >> 8), bottom = 91 + (36 * e >> 8);  // the still at row 2 .. 1.7 x at row -24
   g_metal = true;
-  pictureScaled(g_closeRear ? pc : closeStep(dw), W / 2, bottom, dw, 1, tint, false);  // v1.1 beta: the nearest size's own drawing
+  pictureScaled(g_closeRear ? pc : closeStep(dw), W / 2 + g_carDx, bottom, dw, 1, tint, false);  // v1.1 beta: the nearest size's own drawing
   g_metal = false;
   {  // v3.56: the lamps over the close-up (scaled: the lamp pixels alone, at their strength)
     g_lampMask = g_closeRear ? 0 : kClosePic[0][0];
@@ -1529,24 +1533,24 @@ void drawClose(int k, u32 now) {
     if (g_closeRear && red) {  // v3.62: the lamps as clean shapes (layer: rim, glass, glow)
       layerBegin();
       g_lampOnly = 4u, g_lampA = 256;
-      pictureScaled(be ? *kCloseRearPic[2][0] : *kCloseRearPic[1][0], W / 2, bottom, dw, 0, tint, false);
+      pictureScaled(be ? *kCloseRearPic[2][0] : *kCloseRearPic[1][0], W / 2 + g_carDx, bottom, dw, 0, tint, false);
       layerLamp(kLampRed, red, 80);  // the close-up's rays bigger
     }
     if (sig && g_blinkE) {
       layerBegin();
       g_lampOnly = 2u, g_lampA = 256;
-      pictureScaled(g_closeRear ? *kCloseRearPic[0][sig] : *kClosePic[0][sig], W / 2, bottom, dw, 0, tint, false);
+      pictureScaled(g_closeRear ? *kCloseRearPic[0][sig] : *kClosePic[0][sig], W / 2 + g_carDx, bottom, dw, 0, tint, false);
       layerLamp(kLampAmber, g_blinkE, g_closeRear ? 80u : 10u);  // v3.66: the front's rays are gone by its mask: its mirror's small lamp kept
     }
     g_lampOnly = 0, g_lampMask = 0;
     if (!g_closeRear) {
       int dh0 = (int)hud::udiv(pc.h * (u32)dw, pc.w);
       u32 dim = 256 - (g_blinkE * 200 >> 8);
-      headSteady(W / 2, dw * 88 >> 8, bottom - (dh0 * 124 >> 8), (int)hud::udiv((u32)dw * 256, 238), g_headE, 91 - g_closeUp, sig & 1 ? dim : 256u,
+      headSteady(W / 2 + g_carDx, dw * 88 >> 8, bottom - (dh0 * 124 >> 8), (int)hud::udiv((u32)dw * 256, 238), g_headE, 91 - g_closeUp, sig & 1 ? dim : 256u,
                  sig & 2 ? dim : 256u);
     }
   }
-  int x0 = W / 2 - dw / 2 - 1, x1 = W / 2 + dw / 2 + 1;
+  int x0 = W / 2 + g_carDx - dw / 2 - 1, x1 = W / 2 + g_carDx + dw / 2 + 1;
   x0 = x0 < 0 ? 0 : x0, x1 = x1 > W ? W : x1;
   int L = 92 - g_closeUp;  // the top line's row
   for (int y = L - 24; y <= bottom && y < H; y++) {  // the near part fades out, above the info lines
@@ -1561,7 +1565,7 @@ void drawClose(int k, u32 now) {
   if (ft < 1600) {  // the headlights' flash: the lamps at 0.345 of the width out from the middle, 0.483 of the height up (kCloseOn)
     int dh = (int)hud::udiv(pc.h * (u32)dw, pc.w);
     int ly = bottom - (dh * 124 >> 8), lx = dw * 88 >> 8;
-    headFlash(W / 2, lx, ly, 256, fe, 91 - g_closeUp);  // v3.55
+    headFlash(W / 2 + g_carDx, lx, ly, 256, fe, 91 - g_closeUp);  // v3.55
     g_fastUntil = g_smoothUntil = now + 200;
   }
 }
@@ -1632,6 +1636,9 @@ void neonHaloC(const Pic &pc, int x0, int y0, u32 now, Rgb ca, Rgb cb, u32 k256)
 }
 void screenIdle(const State &st, const Info &in, u32 now) {
   g_closeUp = 0;
+  // v1.2-test3: beside the gear column (x 18 .. 42 with its plate) the front car moves right: 12 px (its mirror clear of the column),
+  // the close-up 24 px (its left side no longer under the plate)
+  g_carDx = in.gearLine == 3 && !in.side ? (g_closeOn ? 24 : 12) : 0;
   if (g_mtv) {  // v1.1 beta: M TrackView: the rev band and the gear
     mtvIdle(st, in, now);  // v1.2 beta: and the info lines under it
     return;
@@ -1663,13 +1670,13 @@ void screenIdle(const State &st, const Info &in, u32 now) {
       floorGlow(kCarBottom - 1, 90, modeKind(g_driveMode) == 1 ? kNeonRedDeep : modeKind(g_driveMode) == 2 ? kSkyBlue : kCyan, 90);  // v3.13 carpet: a soft cyan floor light (v3.44: red in sport)
     if (g_theme == 1)
     {
-      neonHalo(kCarOff140, (W - (int)kCarOff140.w) / 2, kCarY, now);  // v3.37: its halo under it
-      pictureTint(*pc, (W - (int)kCarOff140.w) / 2, kCarY, kNeonCyan);  // v3.3 neon: the car in cyan (its lamps keep their colour)
+      neonHalo(kCarOff140, (W - (int)kCarOff140.w) / 2 + g_carDx, kCarY, now);  // v3.37: its halo under it
+      pictureTint(*pc, (W - (int)kCarOff140.w) / 2 + g_carDx, kCarY, kNeonCyan);  // v3.3 neon: the car in cyan (its lamps keep their colour)
     } else {
       // v3.44 (the driver: "the basic theme's car a rich neon red in sport; in the other modes its colour as it is with a slight
       // neon-like halo"): sport the neon red with a red halo, else white with a faint cool halo
       bool sport = modeKind(g_driveMode) == 1;
-      int cx0 = (W - (int)kCarOff140.w) / 2;
+      int cx0 = (W - (int)kCarOff140.w) / 2 + g_carDx;
       // v3.44: a mode change opens out from the middle as the close-up's, the halo swelling and settling
       alignas(8) static const Rgb white = { 245, 245, 245 };
       alignas(8) static Rgb bc = { 245, 245, 245 }, bo = { 245, 245, 245 };
@@ -1691,7 +1698,7 @@ void screenIdle(const State &st, const Info &in, u32 now) {
       else
         picture(*pc, cx0, kCarY);
     }
-    frontLamps(sigPic140(g_turnNow && g_blinkLit ? g_turnNow : 0), (W - (int)kCarOff140.w) / 2, kCarY, (int)kCarOff140.w, (int)kCarOff140.h, 91);  // v3.56
+    frontLamps(sigPic140(g_turnNow && g_blinkLit ? g_turnNow : 0), (W - (int)kCarOff140.w) / 2 + g_carDx, kCarY, (int)kCarOff140.w, (int)kCarOff140.h, 91);  // v3.56
     g_carSignal = true;  // the car shows the turn signal: no arrows at the edges
   }
   // v3.44 (the driver: "in sport, the rpm and the torque in every theme"): the sport panel in the info lines' place
@@ -4346,11 +4353,11 @@ const Pic &rearPic(int sig) {
 void drawRear(int sig, u32 a16) {
   if (a16 < 16) {  // fading in or out (the turns): as before
     const Pic &pc = rearPic(sig);
-    pictureA(pc, (W - (int)pc.w) / 2, kCarY, false, a16);
+    pictureA(pc, (W - (int)pc.w) / 2 + g_carDx, kCarY, false, a16);
     return;
   }
   const Pic &pc = *kRearPic[0][0];  // v3.62: unlit; its lamps over it as clean shapes (rearLamps)
-  int x = (W - (int)pc.w) / 2;
+  int x = (W - (int)pc.w) / 2 + g_carDx;
   if (g_theme == 1)
     pictureTint(pc, x, kCarY, kNeonCyan);
   else
@@ -4364,12 +4371,12 @@ void drawRear(int sig, u32 a16) {
 const int kRotN = 1 + kRotSideN + kRTFrames + 1;
 void rotFrame(int k, u32 a16 = 16) {
   if (k <= 0)
-    pictureA(kCarOff140, (W - (int)kCarOff140.w) / 2, kCarY, false, a16);
+    pictureA(kCarOff140, (W - (int)kCarOff140.w) / 2 + g_carDx, kCarY, false, a16);
   else if (k <= kRotSideN) {
     const Pic &pc = *kRotSide[kRotSideN - k];  // 15 .. 90 degrees
-    pictureA(pc, W / 2 - (int)pc.w / 2, kCarBottom + 1 - (int)pc.h, false, a16);
+    pictureA(pc, W / 2 + g_carDx - (int)pc.w / 2, kCarBottom + 1 - (int)pc.h, false, a16);
   } else if (k <= kRotSideN + kRTFrames)
-    rearTurnCar(k - kRotSideN - 1, W / 2, 0, a16);
+    rearTurnCar(k - kRotSideN - 1, W / 2 + g_carDx, 0, a16);
   else
     drawRear(0, a16);
 }
@@ -5491,7 +5498,7 @@ void playRevIn(u32 &seq, bool frontCar, const u8 *was) {
     playRot(seq, 0, kRotN - 1);  // the front car turns to its rear (v3.5's turn)
     for (int k = 1; k <= 4 && ok; k++) {  // the rear car into the first frame
       clear();
-      pictureA(*kRearPic[0][0], (W - (int)kRearPic[0][0]->w) / 2, kCarY, false, (u32)(16 - 4 * k));
+      pictureA(*kRearPic[0][0], (W - (int)kRearPic[0][0]->w) / 2 + g_carDx, kCarY, false, (u32)(16 - 4 * k));
       revFrameAt(0, lit, (u32)(4 * k));
       ok = revStep(seq, 40);
     }
@@ -5521,7 +5528,7 @@ void playRevOut(u32 &seq, bool frontCar) {
     for (int k = 1; k <= 4 && ok; k++) {
       clear();
       revFrameAt(0, lit, (u32)(16 - 4 * k));
-      pictureA(*kRearPic[0][0], (W - (int)kRearPic[0][0]->w) / 2, kCarY, false, (u32)(4 * k));
+      pictureA(*kRearPic[0][0], (W - (int)kRearPic[0][0]->w) / 2 + g_carDx, kCarY, false, (u32)(4 * k));
       ok = revStep(seq, 40);
     }
     if (ok)
@@ -6211,6 +6218,7 @@ void run() {
         else
           nearOn = best < 90 && (sp < 0 || sp < 120);
       }
+      g_carDx = info.gearLine == 3 && !info.side ? (g_closeOn ? 24 : 12) : 0;  // v1.2-test3: the turns and the reverse fades too
       bool rev = !testing && (g_gear == 'R' || nearOn);
       if (rev != revOn) {
         // the plain screen's front car (not the side or the rear view, not the AR bumper, no route, no warning) turns round first
@@ -6283,6 +6291,7 @@ void run() {
         clear();
       }
     }
+    g_carDx = 0;  // v1.2-test3: only the idle screen moves the car (screenIdle)
     if (testing)
       screenTest(testStep, now);
     else if (revOn)
