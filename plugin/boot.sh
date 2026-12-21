@@ -11,6 +11,27 @@
 # point there too. The disk is mounted long before (devb-sdmmc, fs-qnx6 /fs/sda1).
 D=${CPM_DIR:-/var/opt/hmi/data/rw/carplaymenu}          # CPM_DIR, CPM_PLUGIN_DIR, CPM_LOG: tests only
 [ -d $D ] || D=/fs/sda1/opt/hmi/data/ID5/carplaymenu
+# HUD notes follow iDrive (nexthud_lang, else nexthud_hmi_lang, else Korean)
+HL=ko
+[ -f "$D/nexthud_hmi_lang" ] && HL=`cat "$D/nexthud_hmi_lang"`
+[ -f "$D/nexthud_lang" ] && HL=`cat "$D/nexthud_lang"`
+case "$HL" in ru*) HL=ru ;; en*) HL=en ;; *) HL=ko ;; esac
+if [ "$HL" = ru ]; then
+  T_USB="USB"; T_BACK="Прошлая версия"; T_REQ="Запрос принят"; T_LOOK="ищем патч"
+  T_M3="Старт через 3 мин (стойте)"; T_M2="Старт через 2 мин (стойте)"; T_M1="Старт через 1 мин (стойте)"
+  T_S1="Ничего не включайте"; T_S2="Левый поворотник"; T_S3="Правый поворотник"; T_S4="Аварийка"
+  T_S5="Всё выключите"; T_S6="Передача P"; T_S7="Передача R"; T_S8="Передача N"; T_S9="Передача D"; T_S10="Оставьте P: конец"
+elif [ "$HL" = en ]; then
+  T_USB="USB install"; T_BACK="Previous version"; T_REQ="Request received"; T_LOOK="looking for the patch"
+  T_M3="Starts in 3 min (stay stopped)"; T_M2="Starts in 2 min (stay stopped)"; T_M1="Starts in 1 min (stay stopped)"
+  T_S1="Do not switch anything on"; T_S2="Left indicator"; T_S3="Right indicator"; T_S4="Hazard lights"
+  T_S5="Switch everything off"; T_S6="Gear P"; T_S7="Gear R"; T_S8="Gear N"; T_S9="Gear D"; T_S10="Leave P: done"
+else
+  T_USB="USB 설치"; T_BACK="이전 버전으로"; T_REQ="요청 받음"; T_LOOK="패치를 찾는 중"
+  T_M3="3분 뒤 시작 (정차 후 대기)"; T_M2="2분 뒤 시작 (정차 후 대기)"; T_M1="1분 뒤 시작 (정차 후 대기)"
+  T_S1="아무것도 켜지 마세요"; T_S2="왼쪽 깜빡이를 켜세요"; T_S3="오른쪽 깜빡이를 켜세요"; T_S4="비상등을 켜세요"
+  T_S5="모두 끄세요"; T_S6="기어 P"; T_S7="기어 R"; T_S8="기어 N"; T_S9="기어 D"; T_S10="기어 P로 두세요: 끝"
+fi
 PL=${CPM_PLUGIN_DIR:-${D%/carplaymenu}/Plugins/CarPlayMenu}
 LOG=${CPM_LOG:-/dev/shmem/carplaymenu.log}
 log() { echo "CarPlayMenu: boot.sh: $*" >> $LOG; }
@@ -78,7 +99,7 @@ helper_up() {
             U=${CPM_UPDATE_SH:-/var/opt/hmi/data/rw/Plugins/CarPlayMenu/update.sh}
             [ -f $U ] || U=/fs/sda1/opt/hmi/data/ID5/Plugins/CarPlayMenu/update.sh
             ulog "update helper (pid $$): request '$a' -> $U"
-            [ "$a" = usb ] && hudmsg "USB 설치|요청 받음: 패치를 찾는 중" 4 || hudmsg "이전 버전으로|요청 받음" 4
+            [ "$a" = usb ] && hudmsg "$T_USB|$T_REQ: $T_LOOK" 4 || hudmsg "$T_BACK|$T_REQ" 4
             # v3.28: a watchdog: an update.sh still running after 4 minutes (a stick gone stale after standby hangs every read of it) is
             # ended, so the helper takes the next press; not once it handed over to restart.sh (it removed its running file then)
             ksh $U $a &
@@ -177,7 +198,7 @@ if [ -z "$CPM_DIR" ] || [ -n "$CPM_USBLOG" ]; then
           sleep 60; continue
         fi
         echo "$(date 2>/dev/null): logger $TOK ($(cat $PL/version 2>/dev/null)${ONLY:+, started again by NEXTHUD}) writes to $st" >> "$U/status.txt" 2>/dev/null  # v1.0
-        hastest && { echo "signal test: TEST seen, it starts in 3 minutes" >> "$S/usblog.txt"; hudnote "0/10|3분 뒤 시작 (정차 후 대기)"; }  # v1.9
+        hastest && { echo "signal test: TEST seen, it starts in 3 minutes" >> "$S/usblog.txt"; hudnote "0/10|$T_M3"; }  # v1.9
         L=$S/usblog.txt
         echo "CarPlayMenu: boot.sh: USB log: writing to $S" >> $LOG
         flush() { CPM_SYNC=1 LD_PRELOAD=$PL/libcpprobe.so /bin/cat < /dev/null > /dev/null 2>&1; }
@@ -292,16 +313,16 @@ if [ -z "$CPM_DIR" ] || [ -n "$CPM_USBLOG" ]; then
             done > "$TD/pps_step_${1%%/*}.txt" 2>&1
             sleep $2
           }
-          step 1/10 20 "아무것도 켜지 마세요"
-          step 2/10 20 "왼쪽 깜빡이를 켜세요"
-          step 3/10 20 "오른쪽 깜빡이를 켜세요"
-          step 4/10 20 "비상등을 켜세요"
-          step 5/10 15 "모두 끄세요"
-          step 6/10 12 "기어 P"
-          step 7/10 12 "기어 R"
-          step 8/10 12 "기어 N"
-          step 9/10 12 "기어 D"
-          step 10/10 8 "기어 P로 두세요: 끝"
+          step 1/10 20 "$T_S1"
+          step 2/10 20 "$T_S2"
+          step 3/10 20 "$T_S3"
+          step 4/10 20 "$T_S4"
+          step 5/10 15 "$T_S5"
+          step 6/10 12 "$T_S6"
+          step 7/10 12 "$T_S7"
+          step 8/10 12 "$T_S8"
+          step 9/10 12 "$T_S9"
+          step 10/10 8 "$T_S10"
           rm -f /dev/shmem/nexthud.test
           for p in $P; do kill $p 2>/dev/null; done
           sloginfo > "$TD/sloginfo.txt" 2>&1
@@ -372,8 +393,8 @@ if [ -z "$CPM_DIR" ] || [ -n "$CPM_USBLOG" ]; then
             exit 0
           fi
           echo "== $t min $(date 2>/dev/null)" >> "$S/uptime.txt"
-          [ $t = 1 ] && hastest && hudnote "0/10|2분 뒤 시작 (정차 후 대기)"  # v1.9
-          [ $t = 2 ] && hastest && hudnote "0/10|1분 뒤 시작 (정차 후 대기)"
+          [ $t = 1 ] && hastest && hudnote "0/10|$T_M2"  # v1.9
+          [ $t = 2 ] && hastest && hudnote "0/10|$T_M1"
           [ $t = 3 ] && hastest && sigtest  # v1.3; v1.9: TEST in any case, in NEXTHUD_LOG or at the stick's top
           # v2.7: detached with a 25 s hard kill, so a blocking read can never stall the logger (v2.6 hung here at 1 min)
           [ $t = 1 ] && { probe 1 & pp=$!; ( sleep 25; kill -9 $pp 2>/dev/null ) & }

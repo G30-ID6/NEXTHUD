@@ -14,6 +14,30 @@ R=/var/opt/hmi/data/rw
 [ -d $R ] || R=/fs/sda1/opt/hmi/data/ID5
 P=$R/Plugins/CarPlayMenu
 D=$R/carplaymenu
+# HUD notes follow iDrive (nexthud_lang, else nexthud_hmi_lang, else Korean)
+HL=ko
+[ -f "$D/nexthud_hmi_lang" ] && HL=`cat "$D/nexthud_hmi_lang"`
+[ -f "$D/nexthud_lang" ] && HL=`cat "$D/nexthud_lang"`
+case "$HL" in ru*) HL=ru ;; en*) HL=en ;; *) HL=ko ;; esac
+if [ "$HL" = ru ]; then
+  T_USB="USB"; T_BACK="Прошлая версия"; T_FAIL="Ошибка"; T_SEELOG="смотрите лог"
+  T_BUSY="Уже идёт"; T_WAIT="Ждём USB (30 с)"; T_NOPATCH="На USB нет патча"
+  T_MANY="На USB разные патчи"; T_NOVER="Нет файла version"; T_MISS="На USB не хватает файлов"
+  T_NOPREV="Нет прошлой версии"; T_SPACE="Мало места"; T_COPY="Ошибка копирования"
+  T_KEEP="остаётся"; T_FOUND="Найдено"; T_COPYING="копируем"; T_DONE="Готово"; T_RESTART="перезапуск"
+elif [ "$HL" = en ]; then
+  T_USB="USB install"; T_BACK="Previous version"; T_FAIL="Failed"; T_SEELOG="see the log"
+  T_BUSY="Already running"; T_WAIT="Waiting for USB (30 s)"; T_NOPATCH="No patch folder on USB"
+  T_MANY="Different patches on USB"; T_NOVER="Patch has no version file"; T_MISS="Patch files missing on USB"
+  T_NOPREV="No previous version"; T_SPACE="Not enough space"; T_COPY="Copy failed"
+  T_KEEP="kept"; T_FOUND="Found"; T_COPYING="copying"; T_DONE="Done"; T_RESTART="restarting"
+else
+  T_USB="USB 설치"; T_BACK="이전 버전으로"; T_FAIL="실패"; T_SEELOG="기록을 확인하세요"
+  T_BUSY="이미 진행 중입니다"; T_WAIT="USB를 기다리는 중 (30초)"; T_NOPATCH="USB에 패치 폴더가 없습니다"
+  T_MANY="USB에 서로 다른 패치"; T_NOVER="버전 파일이 없는 패치"; T_MISS="USB의 패치 파일이 빠짐"
+  T_NOPREV="이전 버전이 없습니다"; T_SPACE="저장 공간 부족"; T_COPY="복사 실패"
+  T_KEEP="유지"; T_FOUND="찾음"; T_COPYING="복사 중"; T_DONE="완료"; T_RESTART="재시작합니다"
+fi
 BACKUPS=/var/opt/carplay-advanced-backups
 [ -d /var/opt ] || BACKUPS=/fs/sda1/opt/carplay-advanced-backups
 LOG=/dev/shmem/carplaymenu.log
@@ -30,8 +54,8 @@ note() {
   [ "${2:-8}" = 0 ] && return 0
   ( sleep ${2:-8}; [ "$(cat /dev/shmem/nexthud.note 2>/dev/null)" = "$1" ] && rm -f /dev/shmem/nexthud.note ) > /dev/null 2>&1 &
 }
-TITLE="USB 설치"; [ "$1" = back ] && TITLE="이전 버전으로"
-fail() { log "NOT DONE: $*"; note "$TITLE|실패: ${HUDWHY:-기록을 확인하세요}" 12; [ -n "$STAGE" ] && [ -d "$STAGE" ] && rm -rf "$STAGE"; rm -f $RUNNING; exit 1; }
+TITLE="$T_USB"; [ "$1" = back ] && TITLE="$T_BACK"
+fail() { log "NOT DONE: $*"; note "$TITLE|$T_FAIL: ${HUDWHY:-$T_SEELOG}" 12; [ -n "$STAGE" ] && [ -d "$STAGE" ] && rm -rf "$STAGE"; rm -f $RUNNING; exit 1; }
 
 # v1.3 beta (a forum post: an install failed after ~70 updates, the head unit's disk full of backups): the free space and the backups
 # freekb DIR: the free KB of DIR's partition in $fk (empty: unknown); df, else libcpprobe.so's CPM_DF (statvfs)
@@ -71,7 +95,7 @@ ACTION=$1
 old=$(cat $RUNNING 2>/dev/null)
 if [ -n "$old" ] && [ "$old" != "$$" ] && kill -0 "$old" 2>/dev/null; then
   log "an update is already running (pid $old): this press does nothing"
-  note "$TITLE|이미 진행 중입니다" 6
+  note "$TITLE|$T_BUSY" 6
   exit 0
 fi
 echo $$ > $RUNNING
@@ -109,7 +133,7 @@ if [ "$ACTION" = usb ]; then
     [ -f $SCAN ] || log "looking at the sticks took over 10 s (a stale stick?): looked again"
     [ -s $SCAN ] && { found=1; break; }
     tries=$((tries + 1))
-    [ $tries = 1 ] && { log "no patch on a stick yet: looking again every 3 s for 30 s"; note "$TITLE|USB를 기다리는 중 (30초)" 0; }
+    [ $tries = 1 ] && { log "no patch on a stick yet: looking again every 3 s for 30 s"; note "$TITLE|$T_WAIT" 0; }
     sleep 3
   done
   n=0
@@ -129,31 +153,31 @@ if [ "$ACTION" = usb ]; then
   rm -f $SCAN
   if [ "$n" -eq 0 ]; then
     for m in /mnt /fs /media; do log "$m: $(ls $m 2>/dev/null | tr '\n' ' ')"; done
-    HUDWHY="USB에 패치 폴더가 없습니다"
+    HUDWHY="$T_NOPATCH"
     fail "no patch on a USB stick (unpack G30_HUD_Patch_*.zip onto the stick: nbtevo-carplay-advanced/plugin)"
   fi
-  HUDWHY="USB에 서로 다른 패치 $n개"
+  HUDWHY="$T_MANY $n"
   [ "$n" -eq 1 ] || fail "$n different patches on the USB stick: leave only the one to install"
   new=$(cat "$SRC/version" 2>/dev/null)
-  HUDWHY="버전 파일이 없는 패치"
+  HUDWHY="$T_NOVER"
   case "$new" in G30-*) ;; *) fail "the patch on the stick has no G30 version file (version): not one of these G30 patches" ;; esac
   if [ -f "$P/hud_only" ]; then FILES=$FILES_HUD; else FILES=$FILES_FULL; fi
-  HUDWHY="USB의 패치 파일이 빠짐 ($cur 유지)"
+  HUDWHY="$T_MISS ($cur $T_KEEP)"
   for f in $FILES; do
     [ -s "$SRC/$f" ] || fail "$f missing or empty on the stick: the stick's copy is incomplete"
   done
-  note "$TITLE|찾음: ${new#G30-NEXTHUD-} 복사 중" 0
+  note "$TITLE|$T_FOUND: ${new#G30-NEXTHUD-} $T_COPYING" 0
 else
   for b in $(ls -d "$BACKUPS"/*/plugin 2>/dev/null); do   # in name order: the date first, so the last is the newest
     b=${b%/plugin}
     [ -f "$b/COMMITTED" ] && [ -f "$b/plugin/CarPlayMenu.manifest" ] && [ -f "$b/plugin/libCarPlayMenu.so" ] \
       && [ -f "$b/plugin/librghook.so" ] && [ -f "$b/plugin/boot.sh" ] && SRC=$b/plugin
   done
-  HUDWHY="이전 버전이 없습니다"
+  HUDWHY="$T_NOPREV"
   [ -n "$SRC" ] || fail "no earlier version in $BACKUPS"
   new=$(cat "$SRC/version" 2>/dev/null); [ -n "$new" ] || new='before G30-3.0'
   log "the version before: $SRC ($new)"
-  note "$TITLE|${new#G30-NEXTHUD-} 복사 중" 0
+  note "$TITLE|${new#G30-NEXTHUD-} $T_COPYING" 0
   FILES=
   for f in "$SRC"/*; do [ -f "$f" ] && [ ! -L "$f" ] && FILES="$FILES ${f##*/}"; done
 fi
@@ -169,12 +193,12 @@ if [ -n "$fk" ] && [ "$fk" -lt "$NEED" ]; then
   prune_backups 1 "$KEEPDIR"
   freekb "${BACKUPS%/*}"; nbackups
   log "space after removing old backups: ${fk:-unknown} KB free; backups: $nb"
-  HUDWHY="저장 공간 부족 ($cur 유지)"
+  HUDWHY="$T_SPACE ($cur $T_KEEP)"
   [ -n "$fk" ] && [ "$fk" -lt "$NEED" ] && fail "not enough space on ${BACKUPS%/*}: $fk KB free, $NEED KB needed"
 fi
 
 # ---- staged and compared in a new backup folder -----------------------------------------------------------------------------
-HUDWHY="복사 실패 ($cur 유지)"
+HUDWHY="$T_COPY ($cur $T_KEEP)"
 mkdir -p "$BACKUPS" || fail "cannot make $BACKUPS"
 stamp=$(date '+%Y%m%d-%H%M%S' 2>/dev/null); [ -n "$stamp" ] || stamp=00000000-000000
 BACKUP=$BACKUPS/$stamp-$$-$ACTION
@@ -226,7 +250,7 @@ echo 'File transaction completed.' > "$BACKUP/COMMITTED"
 ksh "$P/boot.sh" > /dev/null 2>&1 || log "boot.sh failed: the links are made again at the next boot"
 prune_backups 2  # v1.3 beta: the newest two backups stay (this one and the one before)
 log "DONE: $new in place (the earlier one in $BACKUP/plugin); restarting the head unit"
-note "$TITLE|완료: ${new#G30-NEXTHUD-} · 재시작합니다" 0
+note "$TITLE|$T_DONE: ${new#G30-NEXTHUD-} · $T_RESTART" 0
 rm -f "$D/boot_pending"   # a restart asked for, not a failed boot (boot.sh's bootloop guard)
 rm -f $RUNNING
 exec ksh "$P/restart.sh"

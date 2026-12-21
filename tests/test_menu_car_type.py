@@ -229,7 +229,7 @@ class MenuCarType(unittest.TestCase):
         """info1: "HUD info without a route" in both menus' main page, after "Lane row tuning": four choices (off, clock, now
         playing, both; none lit = off) and the clock's time zone (UTC+9 the default), files the KOMBI worker reads every 2 s"""
         tunes = self.tunes()[4:]
-        self.assertEqual([(t[0], t[3], t[4]) for t in tunes], [('kombi_info', [0, 1, 2, 3], 0), ('kombi_clock_utc', [9, 0, 8, 10], 0),
+        self.assertEqual([(t[0], t[3], t[4]) for t in tunes], [('kombi_info', [0, 1, 2, 3], 0), ('kombi_clock_utc', [9, 0, 8, 10, 3], 0),
                                                                ('kombi_info_song', [0, 1, 2, 3, 4], 0),
                                                                ('kombi_info_note', [0, 1, 2, 3], 0)])
         self.assertEqual(len(self.flips()), 5)

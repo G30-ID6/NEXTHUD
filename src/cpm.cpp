@@ -2124,7 +2124,7 @@ const Tune kTunes[kTuneN] = {
   { "kombi_alert_restore", "kombi_no_alert_restore", 253, 261, { 0, 5, 10, 20 }, 2, "Resend after a camera warning" },
   // HUD info without a route: 0 off, 1 clock, 2 now playing, 3 both; the KOMBI worker reads it every 2 s (no restart, no route)
   { "kombi_info", 0, 284, 292, { 0, 1, 2, 3 }, 0, "HUD info without a route" },
-  { "kombi_clock_utc", 0, 304, 312, { 9, 0, 8, 10 }, 0, "Clock time zone (UTC+)" },
+  { "kombi_clock_utc", 0, 304, 312, { 9, 0, 8, 10, 3 }, 0, "Clock time zone (UTC+)", 1185, 1186 },
   // info5: the song: 0 title in parts, 1 title cut, 2 title and artist in turn (cut), 3 "Artist - Title" in parts;
   // info6: 4 "Title - Artist" (info9: one line, cut as "Title (long: cut)") (action 340, model 342)
   { "kombi_info_song", 0, 324, 332, { 0, 1, 2, 3, 4 }, 0, "Song display", 340, 342 },
@@ -2266,6 +2266,20 @@ int tuneLevel(int t) {
       cfgPath(kTunes[t].off, q, sizeof q);
       if (flagGet(q))
         return 0;  // the switch file: off
+    }
+    if (t == 5) {  // clock: no file yet, Russian iDrive -> UTC+3
+      alignas(8) char lb[8], lp[128];
+      cfgPath("nexthud_lang", lp, sizeof lp);
+      if (!flagGet(lp))
+        cfgPath("nexthud_hmi_lang", lp, sizeof lp);
+      int n = 0;
+      int fd = open(lp, 0);
+      if (fd >= 0) {
+        n = (int)read(fd, lb, sizeof lb - 1);
+        close(fd);
+      }
+      if (n >= 2 && lb[0] == 'r' && lb[1] == 'u')
+        return 4;
     }
     return kTunes[t].def;
   }
@@ -2432,6 +2446,7 @@ TUNE_STUB(5, 0)
 TUNE_STUB(5, 1)
 TUNE_STUB(5, 2)
 TUNE_STUB(5, 3)
+TUNE_STUB(5, 4)  // UTC+3
 TUNE_STUB(6, 0)
 TUNE_STUB(6, 1)
 TUNE_STUB(6, 2)
@@ -2696,7 +2711,7 @@ void *coreThread(void *) {
 // are looked up at run time (dlsym): a firmware without them only logs it, and the plugin still loads (a missing symbol would make
 // the HMI refuse the whole plugin). The values go to /dev/shmem/nexthud.car, which NEXTHUD (in mm-ipod) reads. File
 // nexthud_no_cds in the settings folder turns it off.
-alignas(8) const char *const kCdsProps[37] = { "controls.turnSignal", "controls.headlights", "controls.lights", "driving.gear",
+alignas(8) const char *const kCdsProps[38] = { "controls.turnSignal", "controls.headlights", "controls.lights", "driving.gear",
                                             "driving.brakeContact", "driving.mode",
                                             // v3.18: the parking sensors (the reverse view): each side's six zones, and their status
                                             "sensors.PDCRangeFront", "sensors.PDCRangeRear", "sensors.PDCStatus",
@@ -2718,9 +2733,10 @@ alignas(8) const char *const kCdsProps[37] = { "controls.turnSignal", "controls.
                                             "driving.acceleratorPedal", "driving.speedActual", "driving.acceleration",
                                             // v3.66 (the driver: "the floating arrows turning with the car"): the steering wheel's
                                             // angle, logged only (once a second): does it come, how often, its units
-                                            "driving.steeringWheel" };  // v3.11: the drive mode (the drive theme)  // v3.5: the brake (the rear car's brake lights)
+                                            "driving.steeringWheel",
+                                            "vehicle.language" };  // HUD chrome language  // v3.11: the drive mode (the drive theme)  // v3.5: the brake (the rear car's brake lights)
 enum { kCdsTurn, kCdsHead, kCdsLights, kCdsGear, kCdsBrake, kCdsMode, kCdsPdcF, kCdsPdcR, kCdsPdcS, kCdsRpm, kCdsTorque, kCdsMode35, kCdsPdcF2, kCdsPdcR2, kCdsShift, kCdsStyle, kCdsCand0,
-       kCdsFast0 = kCdsCand0 + 17, kCdsN = kCdsCand0 + 21, kCdsSpeed = kCdsCand0 + 18 };  // v3.82: driving.speedActual (km/h)  // v3.66: + the steering wheel (fast)  // v3.50: the lever candidates; the last three come many times a second
+       kCdsFast0 = kCdsCand0 + 17, kCdsN = kCdsCand0 + 22, kCdsSpeed = kCdsCand0 + 18, kCdsLang = kCdsCand0 + 21 };  // vehicle.language  // v3.82: driving.speedActual (km/h)  // v3.66: + the steering wheel (fast)  // v3.50: the lever candidates; the last three come many times a second
 // v3.50: the gear lever test (menu Update and tools): its start (CLOCK_MONOTONIC ms, 0 none), in the car file for NEXTHUD's steps;
 // 5 s to get ready, seven steps of 15 s, 5 s "done" (nexthud.h kGtTotal; v3.72: S and M only)
 const u32 kGtTotal = 115000;
@@ -2835,9 +2851,24 @@ int turnOut(u32 now) {
   }
   return g_hazLatch && v <= 0 ? 3 : v;
 }
+// persist ru / ko / en for NEXTHUD and the USB scripts (before CDS, and after a language change)
+void langPersist(int n) {
+  const char *w = n == 14 ? "ru" : n == 12 ? "ko" : (n == 2 || n == 3) ? "en" : 0;
+  if (!w)
+    return;  // unknown number: leave the last known word (Korean until the first mapped value)
+  alignas(8) char p[128];
+  mkdir(kCfgDir, 0777);
+  cfgPath("nexthud_hmi_lang", p, sizeof p);
+  int fd = open(p, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+  if (fd < 0)
+    return;
+  write(fd, w, 2);
+  close(fd);
+}
+
 // all the values at once, whole (a side file renamed over it)
 void cdsWrite() {
-  alignas(8) char b[1280];  // v3.50: 1152 (the gear test's line); v3.58: 1280, NEXTHUD reads 1300  // v3.18: 240 -> 400 (the parking sensors); v3.20: 1024 (their raw values too); NEXTHUD reads 1100; v3.38: 1088 (the shift indicator)
+  alignas(8) char b[1312];  // lang line; v3.50: 1152 (the gear test's line); v3.58: 1280, NEXTHUD reads 1300  // v3.18: 240 -> 400 (the parking sensors); v3.20: 1024 (their raw values too); NEXTHUD reads 1100; v3.38: 1088 (the shift indicator)
   alignas(8) char pf[64], pr[64];
   alignas(8) static const char *const kZ[6] = { "outLeft", "left", "middleLeft", "middleRight", "right", "outRight" };
   // v3.37: the second pair when the first never came
@@ -2867,7 +2898,7 @@ void cdsWrite() {
                    "pdcf %s %u\npdcr %s %u\npdcs %d %u\n"
                    // v3.20: the raw values as they came (the first drive's car log was empty; v3.19's front / rear and mode never came)
                    "rawf %.70s\nrawr %.70s\nraws %.50s\nrawm %.50s\nrawf2 %.90s\nrawr2 %.90s\nrawsh %.50s\nrawds %.50s\n"  // v3.37: the second pair; v3.38: the shift indicator
-                   "rpm %d %u\ntorque %d %u\nrawe %.60s | %.60s\nrawm35 %.60s\ncspeed %d %u\nend\n",  // v3.21; v3.82: the car's speed
+                   "rpm %d %u\ntorque %d %u\nrawe %.60s | %.60s\nrawm35 %.60s\ncspeed %d %u\nlang %d %u\nend\n",  // v3.21; v3.82: the car's speed; vehicle.language
                    g_gtStart, turnOut(hud::nowMs()), g_cdsCount[kCdsTurn] + (g_hazLatch ? 1000000u : 0u), cdsNum(g_cdsVal[kCdsHead], "headlights"),
                    g_cdsCount[kCdsHead], cdsNum(g_cdsVal[kCdsLights], "brights"), cdsNum(g_cdsVal[kCdsLights], "parking"),
                    cdsNum(g_cdsVal[kCdsGear], "gear"), g_cdsCount[kCdsGear], cdsAny(g_cdsVal[kCdsBrake]), g_cdsCount[kCdsBrake],
@@ -2881,7 +2912,8 @@ void cdsWrite() {
                    cdsAny(g_cdsVal[kCdsRpm]), g_cdsCount[kCdsRpm],
                    cdsAny(g_cdsVal[kCdsTorque]), g_cdsCount[kCdsTorque], g_cdsVal[kCdsRpm][0] ? g_cdsVal[kCdsRpm] : "-",
                    g_cdsVal[kCdsTorque][0] ? g_cdsVal[kCdsTorque] : "-", g_cdsVal[kCdsMode35][0] ? g_cdsVal[kCdsMode35] : "-",
-                   cdsNum(g_cdsVal[kCdsSpeed], "speedActual"), g_cdsCount[kCdsSpeed]);
+                   cdsNum(g_cdsVal[kCdsSpeed], "speedActual"), g_cdsCount[kCdsSpeed],
+                   cdsNum(g_cdsVal[kCdsLang], "language"), g_cdsCount[kCdsLang]);
   if (n <= 0)
     return;
   // v3.1: one fixed record written over the old one at offset 0, NUL padded (as rghook.c's route file): QNX's /dev/shmem has no
@@ -2928,6 +2960,12 @@ bool cdsChanged(void *obj, const void *val) {
   u32 now = hud::nowMs();
   if (i == kCdsTurn)
     hazardSeen(cdsNum(nv, "turnSignal"), now);  // v3.68
+  if (i == kCdsLang && !same) {
+    langPersist(cdsNum(nv, "language"));
+    pokeNexthud();
+    if (g_app)
+      tuneModels(5);  // clock default follows the language until a zone is chosen
+  }
   bool inTest = g_gtStart && now - g_gtStart < kGtTotal + 5000;  // v3.50: during the gear test every change, with the time
   bool want;
   if (i >= kCdsCand0)
@@ -2992,7 +3030,7 @@ void cdsRegister() {
     dl.stub = &cdsChanged;
     g_cdsAdd(g_app, nm, 0, dl);
   }
-  logLine("CarPlayMenu: CDS: turnSignal, headlights, lights, gear, brakeContact, mode, PDCRangeFront / Rear (and 2), PDCStatus, the engine, 20 lever candidates, the steering wheel registered");
+  logLine("CarPlayMenu: CDS: turnSignal, headlights, lights, gear, brakeContact, mode, PDCRangeFront / Rear (and 2), PDCStatus, the engine, 20 lever candidates, the steering wheel, language registered");
 }
 void runNoop(void *) {}
 void runRun(void *) {  // the plugin thread, 1.5 s after onInit (as the open plugins do: the connector is up by then)
@@ -3082,7 +3120,7 @@ bool appOnInit(bmw::PluginApp *self) {
                                            { onTune20, onTune21, onTune22, onTune23 },
                                            { onTune30, onTune31, onTune32, onTune33 },
                                            { onTune40, onTune41, onTune42, onTune43 },
-                                           { onTune50, onTune51, onTune52, onTune53 },
+                                           { onTune50, onTune51, onTune52, onTune53, onTune54 },
                                            { onTune60, onTune61, onTune62, onTune63, onTune64 },
                                            { onTune70, onTune71, onTune72, onTune73 },
                                            { onTune80, onTune81, onTune82, onTune83 },

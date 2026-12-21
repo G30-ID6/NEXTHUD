@@ -41,6 +41,7 @@ using namespace pip;
 
 // ---- small things -----------------------------------------------------------------------------------------------------------------
 alignas(8) u32 g_logBytes;
+alignas(8) u32 g_logTz = 9;  // hours east of UTC for the log stamp; follows kombi_clock_utc
 int logStamp(char *b);  // v3.6: below, with the clock
 void logLine(const char *s) {
   unsigned long n = 0;
@@ -77,7 +78,7 @@ int logStamp(char *b) {
   alignas(8) Ts t;
   if (g_clock(0, &t) != 0)  // CLOCK_REALTIME
     return 0;
-  u32 d = (u32)((unsigned long)(t.sec + 9 * 3600) % 86400u);
+  u32 d = (u32)((unsigned long)(t.sec + g_logTz * 3600) % 86400u);
   u32 ms = (u32)((unsigned long)t.nsec / 1000000u);
   return snprintf(b, 24, "%02u:%02u:%02u.%03u ", d / 3600u, d / 60u % 60u, d % 60u, ms);
 }
@@ -145,6 +146,8 @@ u32 cfgNum(const char *name, u32 def, u32 max) {
   }
   return def;
 }
+
+#include "nexthudlang.h"  // HUD chrome: ru / ko / en from iDrive's language (needs readFile / kCfgDirs)
 
 // ---- the state file (rgkombi.cpp nhWrite) -----------------------------------------------------------------------------------------
 struct Lane {
@@ -723,7 +726,7 @@ const int kSongY = 121, kSongL = 12, kSongR = 255;
 
 // the local date and time (the plugin's own clock setting, kombi_clock_utc, rgkombi.cpp): "12.16 (수)", "17:11"
 void dateTime(char *date, u32 dcap, char *tm, u32 tcap) {
-  u32 tz = cfgNum("kombi_clock_utc", 9, 14);
+  u32 tz = cfgNum("kombi_clock_utc", langIsRu() ? 3 : 9, 14);
   u32 t = epochSec() + tz * 3600;
   u32 days = t / 86400, sec = t % 86400;
   // the civil date from the days since 1970-01-01 (Howard Hinnant's days_from_civil, inverted), divisions by constants only
@@ -732,8 +735,13 @@ void dateTime(char *date, u32 dcap, char *tm, u32 tcap) {
   u32 doy = doe - (365 * yoe + yoe / 4 - yoe / 100), mp = (5 * doy + 2) / 153;
   u32 d = doy - (153 * mp + 2) / 5 + 1, m = mp < 10 ? mp + 3 : mp - 9;
   u32 y = yoe + era * 400 + (m <= 2 ? 1 : 0);
-  alignas(8) static const char *const kDay[7] = { "목", "금", "토", "일", "월", "화", "수" };  // 1970-01-01 was a Thursday
-  snprintf(date, dcap, "%u.%u.%u.(%s)", y, m, d, kDay[days % 7]);  // v1.0: 2026.12.16.(수)
+  const char *wd = tr(TR_DAY0 + (int)(days % 7));  // 1970-01-01 was a Thursday
+  if (g_lang == kLangKo)
+    snprintf(date, dcap, "%u.%u.%u.(%s)", y, m, d, wd);  // v1.0: 2026.12.16.(수)
+  else if (g_lang == kLangRu)
+    snprintf(date, dcap, "%u.%02u.%u (%s)", d, m, y, wd);  // 21.12.2026 (пн)
+  else
+    snprintf(date, dcap, "%u.%u.%u (%s)", d, m, y, wd);
   snprintf(tm, tcap, "%02u:%02u", sec / 3600, sec / 60 % 60);
 }
 
@@ -813,9 +821,9 @@ u32 lineItemsCfg(const State &st, const Info &in, const u8 *cfg, int line, const
         continue;
       snprintf(d, cap, "%s", in.placeName);
     } else if (it == kItDrive)
-      snprintf(d, cap, "주행시간 %u:%02u", in.driveMin / 60, in.driveMin % 60);
+      snprintf(d, cap, "%s %u:%02u", tr(TR_DRIVE_TIME), in.driveMin / 60, in.driveMin % 60);
     else
-      snprintf(d, cap, "주행거리 %u.%ukm", in.distM / 1000, in.distM / 100 % 10);
+      snprintf(d, cap, "%s %u.%ukm", tr(TR_DRIVE_DIST), in.distM / 1000, in.distM / 100 % 10);
     g_itCol[n++] = c;
   }
   if (last && last[0] && n < 10)
@@ -904,18 +912,15 @@ void greetText(char *d, u32 cap, const char *who, int mode) {
     nm[--n] = 0;
   // v2.9: eight phrases; mode 0 is random (g_greetPick, set when the greeting starts), 1..8 pick one. The ones with a name take it,
   // and drop the name politely when the iPhone gave none
-  alignas(8) static const char *const kBody[9] = {
-    "", "오늘도 행복한 하루!", "오늘도 좋은 하루 되세요!", "좋은 에너지를 가득 싣고 출발~", "오늘도 무사히, 멋지게!",
-    "기분은 풀악셀, 운전은 안전하게!", "TODAY IS YOUR DAY!", "GOOD VIBES ONLY!", "오늘도 좋은 하루가 시작됩니다!"
-  };
   alignas(8) static const u8 kNameP[9] = { 0, 1, 1, 0, 1, 0, 0, 0, 1 };  // which phrases take the name
   int m = mode == 0 ? (int)g_greetPick : mode;
   if (m < 1 || m > 8 || !kGreetShort[m])  // v3.2: the three long phrases (2, 4, 8: wider than the line, they scrolled) are gone
     m = 1;
+  const char *body = tr(TR_GREET1 + m - 1);
   if (kNameP[m] && n)
-    snprintf(d, cap, "%s님, %s", nm, kBody[m]);
+    snprintf(d, cap, g_lang == kLangKo ? "%s님, %s" : "%s, %s", nm, body);
   else
-    snprintf(d, cap, "%s", kBody[m]);
+    snprintf(d, cap, "%s", body);
 }
 
 // v1.0 no route (made larger after the first drive: 13 px text and a 104 px car were too small in the HUD): the car large (140 px from
@@ -2033,14 +2038,14 @@ bool hasWord(const char *s, const char *w) {
 }
 void warnForms(int lim, int kind, int dist) {  // kind 0 a camera, 1 a section, 2 a school zone, 3 neither (no distance)
   if (kind == 1)
-    snprintf(g_w.text, sizeof g_w.text, "%dkm/h 구간", lim);
+    snprintf(g_w.text, sizeof g_w.text, "%dkm/h %s", lim, tr(TR_WARN_SECTION));
   else if (kind == 2)
-    snprintf(g_w.text, sizeof g_w.text, "%dkm/h 보호구역", lim);
+    snprintf(g_w.text, sizeof g_w.text, "%dkm/h %s", lim, tr(TR_WARN_ZONE));
   else if (kind == 0 && dist > 0)
     snprintf(g_w.text, sizeof g_w.text, "%dkm/h · %dm", lim, dist);
   else
-    snprintf(g_w.text, sizeof g_w.text, "%dkm/h 단속", lim);
-  snprintf(g_w.shortT, sizeof g_w.shortT, kind == 2 ? "%dkm/h 보호" : "%dkm/h 단속", lim);
+    snprintf(g_w.text, sizeof g_w.text, "%dkm/h %s", lim, tr(TR_WARN_CAM));
+  snprintf(g_w.shortT, sizeof g_w.shortT, "%dkm/h %s", lim, tr(kind == 2 ? TR_WARN_ZONE_S : TR_WARN_CAM_S));
 }
 void warnPick(const State &st, const Info &in) {
   g_w.on = g_w.red = false;
@@ -2055,8 +2060,15 @@ void warnPick(const State &st, const Info &in) {
     g_w.lim = warnLimOf(st.warnS);
     g_w.red = g_w.lim > 0 && st.speed >= 0 && st.speed > g_w.lim * 10;
     if (g_w.lim > 0) {
-      bool zone = hasWord(st.warnS, "보호") || hasWord(st.warnS, "어린이") || hasWord(st.warnS, "스쿨");
-      int kind = zone ? 2 : hasWord(st.warnS, "구간") ? 1 : 3;
+      bool zone = hasWord(st.warnS, "보호") || hasWord(st.warnS, "어린이") || hasWord(st.warnS, "스쿨") ||
+                  hasWord(st.warnS, "зона") || hasWord(st.warnS, "Зона") || hasWord(st.warnS, "дет") || hasWord(st.warnS, "Дет") ||
+                  hasWord(st.warnS, "школ") || hasWord(st.warnS, "Школ") || hasWord(st.warnS, "school") || hasWord(st.warnS, "School") ||
+                  hasWord(st.warnS, "zone") || hasWord(st.warnS, "Zone");
+      int kind = zone ? 2 : (hasWord(st.warnS, "구간") || hasWord(st.warnS, "участок") || hasWord(st.warnS, "Участок") ||
+                             hasWord(st.warnS, "section") || hasWord(st.warnS, "Section") || hasWord(st.warnS, "средн") ||
+                             hasWord(st.warnS, "Средн") || hasWord(st.warnS, "average") || hasWord(st.warnS, "Average"))
+                                ? 1
+                                : 3;
       warnForms(g_w.lim, kind, 0);
     } else {
       snprintf(g_w.text, sizeof g_w.text, "%s", st.warnS);
@@ -2977,7 +2989,7 @@ void drawFlag(const State &st, int zEnd, u32 now) {
     tipY = 42 + r + (r * 17 >> 3);
   pinLux(bx, tipY, r, col, a, true);
   if (shownM(st) <= 50) {  // beside the head (over it, it hid the head)
-    const char *lab = st.type == 24 ? "왼쪽 도착" : st.type == 25 ? "오른쪽 도착" : "도착";  // v3.14: the destination's side
+    const char *lab = st.type == 24 ? tr(TR_ARRIVE_L) : st.type == 25 ? tr(TR_ARRIVE_R) : tr(TR_ARRIVE);  // v3.14: the destination's side
     int lw = textWidth(kSmall, lab) + 14, hy = tipY - (r * 17 >> 3);
     int lx = bx - lw / 2, ly = by + 6;  // v3.14: on the ground under the pin (over it, the car or the pin came under it)
     lx = lx < 4 ? 4 : lx + lw > W - 4 ? W - 4 - lw : lx;
@@ -2992,7 +3004,7 @@ const char *nextLabel(const State &st) {
   int t = 0;
   bool u = false;
   bool k = turnOf(st, t, u);
-  return (k && (t != 0 || u)) || st.type == 4 || st.type == 18 || st.type == 26 ? "다음 회전" : "다음 안내";
+  return (k && (t != 0 || u)) || st.type == 4 || st.type == 18 || st.type == 26 ? tr(TR_NEXT_TURN) : tr(TR_NEXT_GUIDE);
 }
 const int kFarTurnM = 300;  // v1.9: farther, a turn is shown as straight on (v3.38, the driver: the turn's arrow within 300 m only, was 1 km)
 // v3.3: the distance in metres as the HUD shows it: the iPhone's text ("1.5" km, "800" m) with its unit; the number when no text.
@@ -3103,9 +3115,9 @@ void routeTexts(const State &st, char *num, u32 nn, char *rem, u32 rn, char *str
     snprintf(num, nn, "%d", st.dist);
   rem[0] = 0;
   if (st.remS[0])
-    snprintf(rem, rn, "남은 거리 %s%s", st.remS, unitName(st.remU));
+    snprintf(rem, rn, "%s %s%s", tr(TR_REM), st.remS, unitName(st.remU));
   if (st.exitNo[0])
-    snprintf(street, sn, "출구 %s %s", st.exitNo, st.road);
+    snprintf(street, sn, "%s %s %s", tr(TR_EXIT), st.exitNo, st.road);
   else
     snprintf(street, sn, "%s", st.road);
 }
@@ -3123,20 +3135,20 @@ void vLine8(int ax, int ay, int bx, int by, int w8, Rgb c, u32 a16) {  // standi
 }
 const char *maneuverName(const State &st, int turn, bool known, bool uturn) {
   if (st.type == 10 || st.type == 12 || st.type == 24 || st.type == 25 || st.type == 27)
-    return "목적지";
+    return tr(TR_DEST);
   if (st.type == 4 || st.type == 18 || st.type == 26 || uturn)
-    return "유턴";
+    return tr(TR_UTURN);
   if (st.type == 6 || st.type == 7 || st.type == 19 || (st.type >= 28 && st.type <= 46))
-    return "회전교차로";
+    return tr(TR_ROUND);
   if (!known)
-    return st.exitNo[0] ? "출구" : "안내";
-  if (turn <= -120) return "왼쪽 급회전";
-  if (turn <= -60) return "좌회전";
-  if (turn < 0) return "왼쪽 방향";
-  if (turn >= 120) return "오른쪽 급회전";
-  if (turn >= 60) return "우회전";
-  if (turn > 0) return "오른쪽 방향";
-  return "직진";
+    return st.exitNo[0] ? tr(TR_EXIT_ONLY) : tr(TR_GUIDE);
+  if (turn <= -120) return tr(TR_SHARP_L);
+  if (turn <= -60) return tr(TR_LEFT_TURN);
+  if (turn < 0) return tr(TR_SLIGHT_L);
+  if (turn >= 120) return tr(TR_SHARP_R);
+  if (turn >= 60) return tr(TR_RIGHT_TURN);
+  if (turn > 0) return tr(TR_SLIGHT_R);
+  return tr(TR_STRAIGHT);
 }
 const int kMcL = 146, kMcR = 246, kMcB = 98, kMcT = 50, kMcTL = 184, kMcTR = 208;  // the small road: its bottom and its far end
 inline int mcX(int i, int n, int y) {  // the lane line i of n at row y (kMcT .. kMcB): kInvN for 1 / n, 48 rows (/ 48: a constant)
@@ -3374,7 +3386,7 @@ void screenCards(const State &st, const Info &in, u32 now) {
   textFit(kSmall, lx, 52, name, g_arrowCol, kMcL - 10 - lx);
   if (st.remS[0]) {
     alignas(8) char r2[48];
-    snprintf(r2, sizeof r2, "%s%s 남음", st.remS, unitName(st.remU));
+    snprintf(r2, sizeof r2, "%s%s %s", st.remS, unitName(st.remU), tr(TR_LEFT));
     textFit(kSmall, lx, 74, r2, kAmber, kMcL - 10 - lx);
   }
   // the orange line across, rising under the road; the gear under it left, the distance right
@@ -3992,7 +4004,7 @@ void arriveSide(const State &st, int dm, u32 now) {
   (void)dh;
   // the tag under the pin
   if (dm <= 50) {
-    const char *lab = st.type == 24 ? "왼쪽 도착" : st.type == 25 ? "오른쪽 도착" : "도착";
+    const char *lab = st.type == 24 ? tr(TR_ARRIVE_L) : st.type == 25 ? tr(TR_ARRIVE_R) : tr(TR_ARRIVE);
     int lw = textWidth(kSmall, lab) + 14;
     int lx = px - lw / 2;
     lx = lx < 4 ? 4 : lx + lw > W - 4 ? W - 4 - lw : lx;
@@ -4122,7 +4134,7 @@ void screenRoute(const State &st, const Info &in, u32 now) {
   alignas(8) static char rem[48], street[160];
   rem[0] = 0;  // v1.1 beta: what is left of the route a bar at the bottom (drawRemBar), no longer a text in the lines
   if (st.exitNo[0])
-    snprintf(street, sizeof street, "출구 %s %s", st.exitNo, st.road);
+    snprintf(street, sizeof street, "%s %s %s", tr(TR_EXIT), st.exitNo, st.road);
   else
     snprintf(street, sizeof street, "%s", st.road);
   // v1.4: the car's speed warning during a route: the route stays, the arrow blinks red (every 300 ms) and the warning's text
@@ -4437,7 +4449,8 @@ void screenWarning(const char *warnS, int lim, bool blink, u32 now, int ownLim =
   }
   bool section = false;
   for (const char *p = warnS; *p; p++)
-    if (startsWith(p, "구간"))
+    if (startsWith(p, "구간") || startsWith(p, "участок") || startsWith(p, "Участок") || startsWith(p, "section") ||
+        startsWith(p, "Section"))
       section = true;
   if (lim > 0) {  // v2.1: a camera: its limit's sign always
     snprintf(num, sizeof num, "%d", lim);
@@ -4462,7 +4475,7 @@ void screenWarning(const char *warnS, int lim, bool blink, u32 now, int ownLim =
     int w = textWidth(kBig, num);
     text(kBig, cx - w / 2, cy - 30, num, kDark);
   } else if (num[0]) {  // the section's average speed (v3.3: or the speed now, red)
-    textCentre(kSmall, cx, 2, cur ? "현재 속도" : "평균", cur ? kRed : kWhite, 120);
+    textCentre(kSmall, cx, 2, cur ? tr(TR_SPEED_NOW) : tr(TR_SPEED_AVG), cur ? kRed : kWhite, 120);
     int w = textWidth(kBig, num);
     text(kBig, cx - w / 2, 26, num, cur ? kRed : kWhite);
     textCentre(kSmall, cx, 72, "km/h", kWhite, 120);
@@ -4522,7 +4535,7 @@ void screenNote(char *note) {
       msg = p + 1;
       break;
     }
-  textCentre(kSmall, W / 2, 30, msg == note ? "USB 설치" : note, kCyan, kRight - kLeft);
+  textCentre(kSmall, W / 2, 30, msg == note ? tr(TR_USB) : note, kCyan, kRight - kLeft);
   textCentre(kSmall, W / 2, 66, msg, kWhite, kRight - kLeft);
 }
 // v3.28: the update helper again when an install request waits (the menu's "Install from USB"): after a wake from standby the helper
@@ -4574,13 +4587,19 @@ void helperKick(u32 now) {
 }
 // v3.50 (the driver: "a gear test button, for when I can"): the gear lever test (menu Update and tools, CarPlayMenu logs the values):
 // 5 s to get ready, nine steps of 15 s, 5 s done; as the signal test's screen ("n/9|what to do")
-const char *g_testHead = "신호 시험";
+const char *g_testHead = "신호 시험";  // set from tr() when a test screen is shown
 const u32 kGtTotal = 115000;  // v3.72: 5 s, seven steps of 15 s, 5 s "done" (was nine: 145 s)
 bool gearTest(char *d, u32 cap, u32 now) {
   // v3.72 (the driver: "only M and S: the rest is known"): D S D M M+ M- D (the 2026-12-19 14:14 test: P 3, N 1, D 5; S changed
   // nothing; M at a standstill 5 or 6 by + / -)
-  alignas(8) static const char *const kStep[7] = { "D 로 바꾸세요", "S 로 바꾸세요", "D 로 바꾸세요", "M 으로 바꾸세요", "M 에서 + 한 번",
-                                                    "M 에서 - 한 번", "D 로 바꾸세요" };
+  alignas(8) static const char *kStep[7];
+  kStep[0] = tr(TR_GEAR_D);
+  kStep[1] = tr(TR_GEAR_S);
+  kStep[2] = tr(TR_GEAR_D);
+  kStep[3] = tr(TR_GEAR_M);
+  kStep[4] = tr(TR_GEAR_MP);
+  kStep[5] = tr(TR_GEAR_MM);
+  kStep[6] = tr(TR_GEAR_D);
   alignas(8) static int last = -2;
   alignas(8) static u32 tAsked = 0, tSaved = 0, startWas = 0;
   u32 el = now - g_gtStart;
@@ -4605,8 +4624,8 @@ bool gearTest(char *d, u32 cap, u32 now) {
     }
     if (noLogger) {
       if (now - tAsked < 6000) {
-        snprintf(d, cap, "끝|USB 로그 없음 (NEXTHUD_LOG 폴더)");
-        g_testHead = "기어 변속 시험";
+        snprintf(d, cap, "%s|%s", tr(TR_TEST_DONE), tr(TR_LOG_NONE));
+        g_testHead = tr(TR_TEST_GEAR);
         return true;
       }
     } else
@@ -4618,8 +4637,8 @@ bool gearTest(char *d, u32 cap, u32 now) {
     }
     bool show = tSaved ? now - tSaved < 6000 : now - tAsked < 100000;
     if (show) {
-      snprintf(d, cap, tSaved ? "끝|저장됨 · USB 빼도 됩니다" : "끝|로그 저장 중 · USB 빼지 마세요");
-      g_testHead = "기어 변속 시험";
+      snprintf(d, cap, "%s|%s", tr(TR_TEST_DONE), tSaved ? tr(TR_LOG_OK) : tr(TR_LOG_BUSY));
+      g_testHead = tr(TR_TEST_GEAR);
       return true;
     }
     }
@@ -4634,12 +4653,12 @@ bool gearTest(char *d, u32 cap, u32 now) {
   int k = el < 5000 ? -1 : el >= 110000 ? 7 : (int)((el - 5000) / 15000);
   u32 left = k < 0 ? 5 - el / 1000 : k < 7 ? 15 - (el - 5000 - (u32)k * 15000) / 1000 : 0;
   if (k == -1)
-    snprintf(d, cap, "준비|곧 시작합니다 %u", left);
+    snprintf(d, cap, "%s|%u", tr(TR_TEST_READY), left);
   else if (k < 7)
     snprintf(d, cap, "%d/7|%s  %u", k + 1, kStep[k], left);
   else
-    snprintf(d, cap, "끝|잠시 후 로그 저장");
-  g_testHead = "기어 변속 시험";
+    snprintf(d, cap, "%s|%s", tr(TR_TEST_DONE), tr(TR_TEST_SAVE));
+  g_testHead = tr(TR_TEST_GEAR);
   if (k != last) {
     last = k;
     alignas(8) char m[120];
@@ -4661,7 +4680,7 @@ void screenTest(char *step, u32 now) {
   textCentre(kSmall, W / 2, 8, head, kCyan, kRight - kLeft);
   bool on = (now / 500) & 1;
   textCentre(kSmall, W / 2, 56, msg, on ? kWhite : kAmber, kRight - kLeft);
-  textCentre(kSmall, W / 2, 104, "브레이크를 밟고 정차한 채로", kGrey, kRight - kLeft);
+  textCentre(kSmall, W / 2, 104, tr(TR_TEST_BRAKE), kGrey, kRight - kLeft);
 }
 
 // v3.52 (the driver: "smoother animation"): the moving arrows' frames by what the drawing costs on this head unit: every 40 ms (25 a
@@ -5454,7 +5473,7 @@ void screenReverse(u32 now) {
     text(kSmall, tx, ty + 2, lab, c);
     (void)num;
   } else {
-    text(kSmall, 9, 100, g_pdcN ? "물체 없음" : "센서 대기 중", grey);  // v3.57: one short line, bottom left, clear of the rings
+    text(kSmall, 9, 100, g_pdcN ? tr(TR_PDC_NONE) : tr(TR_PDC_WAIT), grey);  // v3.57: one short line, bottom left, clear of the rings
   }
 }
 // the turn up into the reverse view and back. In: from the plain screen's car (front: it turns to its rear first; the AR theme's
@@ -5568,6 +5587,8 @@ void run() {
     return;
   }
   invInit();
+  langRead(-1);  // persisted / override language before the first picture
+  g_logTz = cfgNum("kombi_clock_utc", langIsRu() ? 3 : 9, 14);
   unlink(kAlive);
   bool up = false, off = true, prevWarn = false;
   alignas(8) static Info info;
@@ -5612,6 +5633,8 @@ void run() {
       logLine("nexthud: a setting changed in the menu: applied at once");
     }
     if (!cfgRead || poke || now - tCfg >= 2000) {
+      langRead(g_langCds);
+      g_logTz = cfgNum("kombi_clock_utc", langIsRu() ? 3 : 9, 14);
       bool o = cfgHas("nexthud_off");
       alignas(8) static Info in;
       in = info;
@@ -6147,7 +6170,7 @@ void run() {
     g_roadHalf = kRoadHalf;
     alignas(8) static char testStep[160];
     bool testing = readTest(testStep, sizeof testStep);  // v1.3: the USB log's signal test (boot.sh)
-    g_testHead = "신호 시험";
+    g_testHead = tr(TR_TEST_SIG);
     if (!testing)
       testing = gearTest(testStep, sizeof testStep, now);  // v3.50: the gear lever test (menu)
     alignas(8) static char noteText[200];

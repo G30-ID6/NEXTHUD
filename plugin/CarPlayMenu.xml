@@ -199,6 +199,7 @@
       <raAction id="305"/>
       <raAction id="306"/>
       <raAction id="307"/>
+      <raAction id="1185"/>
       <hmiAction id="320" target="323"/>
       <raAction id="324"/>
       <raAction id="325"/>
@@ -343,6 +344,8 @@
       <textIdModel id="318" textId="75"><synonyms/></textIdModel>
       <raBoolModel id="315"/>
       <textIdModel id="319" textId="76"><synonyms/></textIdModel>
+      <raBoolModel id="1186"/>
+      <textIdModel id="1187" textId="197"><synonyms/></textIdModel>
       <textIdModel id="322" textId="77"><synonyms/></textIdModel>
       <raBoolModel id="332"/>
       <textIdModel id="336" textId="78"><synonyms/></textIdModel>
@@ -604,6 +607,7 @@
           <radiobutton action="305" id="309" model="313" text="" textModel="317"/>
           <radiobutton action="306" id="310" model="314" text="" textModel="318"/>
           <radiobutton action="307" id="311" model="315" text="" textModel="319"/>
+          <radiobutton action="1185" id="1188" model="1186" text="" textModel="1187"/>
         </components>
       </hmiState>
       <hmiState id="323" text="Song display" textModel="322">

@@ -2,6 +2,9 @@
 
 ## G30-NEXTHUD v1.3 beta
 
+- HUD chrome follows iDrive's language: Russian, Korean, otherwise English. Cyrillic in the small HUD font (streets, songs,
+  the iPhone's name). USB install notes and the signal / gear tests on the HUD use the same language. Clock time zone UTC+3
+  (Moscow); with no zone chosen, a Russian iDrive defaults to UTC+3. The log stamp follows the chosen zone.
 - No stray green or white line on the HUD after an install or a menu restart: NEXTHUD clears the HUD (the guidance cancelled, so
   the cluster, which stays on through a head unit restart, drops the picture) before restart.sh restarts the head unit (it waits
   up to 5 s for the answer; no restart within 60 s: NEXTHUD opens again).

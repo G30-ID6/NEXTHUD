@@ -380,7 +380,7 @@ void carRead(u32 now) {
   if (now && now < nextRead)
     return;
   nextRead = now + 100;
-  alignas(8) static char b[1300];  // v3.50: CarPlayMenu writes 1152; v3.58: 1280  // v3.18: 320 -> 448 (CarPlayMenu writes 400); v3.20: 1100 (it writes 1024)
+  alignas(8) static char b[1332];  // lang line; v3.50: CarPlayMenu writes 1152; v3.58: 1280  // v3.18: 320 -> 448 (CarPlayMenu writes 400); v3.20: 1100 (it writes 1024)
   int n = readFile("/dev/shmem/nexthud.car", b, sizeof b);
   if (n <= 0 || !startsWith(b, "nexthud-car 1"))
     return;
@@ -399,6 +399,11 @@ void carRead(u32 now) {
   int md = carNum(b, "mode");   // v3.11: the drive mode (the drive theme's colours)
   g_rpm = carNum(b, "rpm");      // v3.21: the engine
   g_carSpeed = carNum(b, "cspeed");  // v3.82: the car's own speed, km/h (-1 not known: an older CarPlayMenu)
+  {
+    int lg = carNum(b, "lang");  // vehicle.language; -1 none / older plugin
+    if (lg >= 0)
+      langRead(lg);
+  }
   {  // v3.36: -1 Nm is a value (idling: -3 .. 0, the 2026-12-18 log); "none" only when its line is missing
     alignas(8) int tq[2] = { 0, 0 };
     g_torque = carNums(b, "torque", tq, 1) ? tq[0] : -1;

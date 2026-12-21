@@ -9,8 +9,8 @@
 * The car (tools/nexthud/car_off.png, car_on.png: the driver's own drawings, one framing, white lines on black, the second with the
   headlights lit): cropped to the drawing, the white lines thickened (they are about 1 px at HUD size otherwise), the yellow kept
   over them, scaled to 140 px wide (no route) and 120 px (the warning screen), at most 15 colours. Black is transparent in the HUD.
-* Fonts: Pretendard SemiBold (SIL OFL 1.1, tools/nexthud/fonts; v3.52) on Noto Sans CJK KR Bold's metrics (/usr/share/fonts/opentype/noto). Small, 13 px: ASCII, the 2350 Hangul
-  syllables of KS X 1001 and a few signs; big, 30 px: digits and ". , : m k M K". 2 bits a pixel (4 levels), each glyph cut to
+* Fonts: Pretendard SemiBold (SIL OFL 1.1, tools/nexthud/fonts; v3.52) on Noto Sans CJK KR Bold's metrics (/usr/share/fonts/opentype/noto, or NEXTHUD_NOTO). Small, 20 px: ASCII, the 2350 Hangul
+  syllables of KS X 1001, Cyrillic (А-Я а-я Ёё) and a few signs; big, 40 px: digits and ". , : m k M K". 2 bits a pixel (4 levels), each glyph cut to
   its ink, its advance and offsets kept. Glyphs are sorted by code point (the renderer looks them up by binary search).
 """
 import os, sys
@@ -18,7 +18,7 @@ from PIL import Image, ImageDraw, ImageFont, ImageFilter
 import numpy as np
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-FONT = '/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc'
+FONT = os.environ.get('NEXTHUD_NOTO') or '/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc'
 # v3.52 (the driver: "a classier font"): Pretendard SemiBold (SIL OFL 1.1, tools/nexthud/fonts) for every text, set on Noto's baseline
 # and line height (the HUD's layout was made with Noto's metrics); Noto still measures the lines
 FONT_P = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'nexthud', 'fonts', 'Pretendard-SemiBold.otf')
@@ -726,7 +726,8 @@ def main():
                 ks.append(bytes([hi, lo]).decode('euc-kr'))
             except UnicodeDecodeError:
                 pass
-    small = [chr(c) for c in range(0x20, 0x7F)] + ks + list('♪·…°→')
+    cyr = [chr(c) for c in range(0x410, 0x450)] + ['Ё', 'ё']  # HUD language ru: streets, songs, chrome
+    small = [chr(c) for c in range(0x20, 0x7F)] + ks + cyr + list('♪·…°→')
     big = list('0123456789.,:mkMK -SPORTDN')  # v1.1 beta: D, N (M TrackView's gear as large as its number)  # v3.34: '-' (a negative torque); v3.79: SPORT (the drive mode's banner)
     gs, hs = glyphs(20, small)  # v1.0 after the car: 13 px was too small in the HUD
     gb, hb = glyphs(40, big)
