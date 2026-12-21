@@ -5554,7 +5554,7 @@ void playSideEntry(u32 &seq) {
 
 void run() {
   g_log = logLine;
-  logLine("nexthud: NEXTHUD loop start (G30-NEXTHUD v1.2-test2)");
+  logLine("nexthud: NEXTHUD loop start (G30-NEXTHUD v1.2 beta)");
   if (!clockInit()) {
     logLine("nexthud: no clock_gettime: not started");
     return;
@@ -5870,15 +5870,9 @@ void run() {
         alignas(8) char b[96];
         snprintf(b, sizeof b, "nexthud: not opened (%u in a row)%s", fails, fails >= 6 ? ": not again this boot" : "");
         logLine(b);
-        if (fails >= 6) {  // v1.2-test2: given up: the KOMBI worker's arrows may take the HUD (rgkombi.cpp nhAlive)
-          int gfd = open("/dev/shmem/nexthud.giveup", 0x101, 0666);  // O_WRONLY | O_CREAT
-          if (gfd >= 0)
-            write(gfd, "1\n", 2), close(gfd);
-        }
         continue;
       }
       logLine("nexthud: open: the HUD is ours");
-      unlink("/dev/shmem/nexthud.giveup");  // v1.2-test2
       up = true;
       fails = 0;
       lastHash = 0;
