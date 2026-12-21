@@ -131,6 +131,11 @@
       <raAction id="1146"/>
       <raAction id="1147"/>
       <raAction id="1148"/>
+      <hmiAction id="1168" target="1169"/>
+      <raAction id="1170"/>
+      <raAction id="1171"/>
+      <raAction id="1172"/>
+      <raAction id="1173"/>
       <raAction id="1102"/>
       <raAction id="481"/>
       <raAction id="482"/>
@@ -468,6 +473,10 @@
       <raBoolModel id="1150"/>
       <raBoolModel id="1151"/>
       <raBoolModel id="1152"/>
+      <raBoolModel id="1174"/>
+      <raBoolModel id="1175"/>
+      <raBoolModel id="1176"/>
+      <raBoolModel id="1177"/>
       <raBoolModel id="1103"/>
       <raBoolModel id="488"/>
       <raBoolModel id="505"/>
@@ -535,6 +544,10 @@
       <textIdModel id="1160" textId="190"><synonyms/></textIdModel>
       <textIdModel id="1161" textId="191"><synonyms/></textIdModel>
       <textIdModel id="1162" textId="192"><synonyms/></textIdModel>
+      <textIdModel id="1178" textId="193"><synonyms/></textIdModel>
+      <textIdModel id="1179" textId="194"><synonyms/></textIdModel>
+      <textIdModel id="1180" textId="195"><synonyms/></textIdModel>
+      <textIdModel id="1181" textId="196"><synonyms/></textIdModel>
       <textIdModel id="509" textId="120"><synonyms/></textIdModel>
       <textIdModel id="510" textId="121"><synonyms/></textIdModel>
       <textIdModel id="525" textId="122"><synonyms/></textIdModel>
@@ -648,6 +661,12 @@
           <radiobutton action="1147" id="1159" model="1151" text="" textModel="1162"/>
         </components>
       </hmiState>
+      <hmiState id="1169" text="M TrackView gauge" textModel="1178">
+        <components>
+          <radiobutton action="1170" id="1183" model="1174" text="" textModel="1180"/>
+          <radiobutton action="1171" id="1184" model="1175" text="" textModel="1181"/>
+        </components>
+      </hmiState>
       <hmiState id="1010" text="Gear row" textModel="1021">
         <components>
           <radiobutton action="1001" id="1011" model="1005" text="" textModel="1022"/>
@@ -662,6 +681,7 @@
           <radiobutton action="1042" id="1062" model="1046" text="" textModel="1052"/>
           <radiobutton action="1121" id="1123" model="1122" text="" textModel="1124"/>
           <radiobutton action="1044" id="1163" model="1048" text="" textModel="1164"/>
+          <button action="1168" id="1182" model="1179" text=""/>
           <checkbox action="1070" id="1072" model="1071" text="" textModel="1073"/>
         </components>
       </hmiState>

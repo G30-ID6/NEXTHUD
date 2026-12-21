@@ -21,10 +21,11 @@ void fadeSides(int x, int w, int y, int h, int fw) {
         a[c] = (u8)(a[c] * k >> 8), b[c] = (u8)(b[c] * k >> 8);
     }
 }
-void mtvGear(int gy);
+void mtvGear(int gy, const Font &f = kBig, int right = 258);
 
 // ---- idle: the rev band and the gear ---------------------------------------------------------------------------------------------
 alignas(8) int g_mtvRpm = 0;
+alignas(8) bool g_mtvBottom = false;  // v1.2-test3: the gauge at the bottom (the intro's band sweep ends where the idle screen has it)
 // the light's colour by the engine speed (the driver: "the gauge's colour changing with the rpm"): light blue, white, yellow, orange,
 // red; mode 1: the whole lit part by the engine speed, 2: each part by its own place on the band (zones)
 alignas(8) int g_mtvColMode = 2;  // v1.2 beta: the driver chose the zones (B)
@@ -79,7 +80,7 @@ void mtvBand(int rpm, int y0, u32 a256) {
   }
 }
 // the gear under the band's 8, right-aligned at x 258: D (or M, light blue, in manual) and the gear's number as large; P / N alone
-void mtvGear(int gy) {
+void mtvGear(int gy, const Font &f, int right) {
   alignas(8) char l[2] = { 0, 0 }, g[2] = { 0, 0 };
   bool digit = g_gear >= '1' && g_gear <= '8';
   if (digit)
@@ -88,12 +89,12 @@ void mtvGear(int gy) {
     l[0] = g_manual && g_gear == 'D' ? 'M' : g_gear;
   else
     return;
-  int w1 = textWidth(kBig, l), w2 = g[0] ? textWidth(kBig, g) : 0;
-  int x = 258 - w1 - (g[0] ? 2 + w2 : 0);
+  int w1 = textWidth(f, l), w2 = g[0] ? textWidth(f, g) : 0;
+  int x = right - w1 - (g[0] ? 2 + w2 : 0);
   Rgb lc = l[0] == 'M' ? kMtvLight : Rgb{ 200, 204, 212 };
-  text(kBig, x, gy, l, lc);
+  text(f, x, gy, l, lc);
   if (g[0])
-    text(kBig, x + w1 + 2, gy, g, kWhite);
+    text(f, x + w1 + 2, gy, g, kWhite);
 }
 // v1.2 beta (the driver): the info lines under the band (they were not drawn in this theme): the top one to the right edge under the
 // gear (raised to row 38), the bottom one inside the turn signals' arrows; both fading out at their sides
@@ -106,6 +107,18 @@ void mtvIdle(const State &st, const Info &in, u32 now) {
     g_mtvRpm = target;
   if (g_mtvRpm != was)
     g_fastUntil = now + 200;  // 40 ms frames while the needle moves
+  if (in.mtvBottom) {  // v1.2-test3 (the driver): the gauge at the bottom (ending above row ~140, the HUD's sight there), the info
+    // lines at the top (inside the turn signals' arrows, which come to the top corners), the gear small under the gauge's right end
+    mtvBand(g_mtvRpm, 78, 256);
+    u32 n = lineItems(st, in, 1, nullptr, nullptr);
+    drawItems(n, in.mode[0], 44, 178, 2, 0, lineKey(st, in, 1), now);
+    fadeSides(44, 178, 2, 30, 16);
+    n = lineItems(st, in, 2, nullptr, nullptr);
+    drawItems(n, in.mode[1], 44, 178, 31, 0, lineKey(st, in, 2), now);
+    fadeSides(44, 178, 31, 28, 16);
+    mtvGear(102, kMid);
+    return;
+  }
   mtvBand(g_mtvRpm, 20, 256);
   u32 n = lineItems(st, in, 1, nullptr, nullptr);
   drawItems(n, in.mode[0], 20, 242, kInfoY, 0, lineKey(st, in, 1), now);
@@ -188,9 +201,12 @@ void playMtvIntro(u32 &seq) {
     clear();
     int rpm = f < 14 ? 8000 * kMtvUp[f] / 1000 : 8000 - (8000 - end) * kMtvDown[f - 14] / 1000;
     u32 a = f < 7 ? (u32)(f + 1) * 256 / 7 : 256;
-    mtvBand(rpm, 20, a);
+    mtvBand(rpm, g_mtvBottom ? 78 : 20, a);
     if (f >= 3)
-      mtvGear(38);  // v1.2 beta: where the idle screen has it
+      if (g_mtvBottom)
+        mtvGear(102, kMid);
+      else
+        mtvGear(38);  // v1.2 beta: where the idle screen has it
     post(40);
   }
   g_mtvRpm = end;

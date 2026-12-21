@@ -764,6 +764,7 @@ struct Info {
   bool learn;   // v2.1: where the car's warnings come, kept (nexthud_learned) and used with the cameras
   bool mtv, routeHide;  // v1.1 beta: the M TrackView theme; the route not shown (nexthud_route_style 9)
   u8 nearMode;  // v1.1 beta: the distance screen from the sensors: 0 automatic, 1 in R only, 2 off (R still shows the reverse view)
+  u8 mtvBottom;  // v1.2-test3: M TrackView's gauge at the bottom (nexthud_mtv_gauge 1)
   u8 greetId;   // v2.9: the greeting phrase chosen in the menu (0 random, 1..8 a fixed phrase)
   bool songOnce;     // v3.14: the song only for 5 s after it changes (nexthud_song_once)
   u8 routeArrow;     // v3.37: 0 the carpet, 1 floating darts, 2 the cards' screen, 255 the theme's
@@ -5554,7 +5555,7 @@ void playSideEntry(u32 &seq) {
 
 void run() {
   g_log = logLine;
-  logLine("nexthud: NEXTHUD loop start (G30-NEXTHUD v1.2-test3)");
+  logLine("nexthud: NEXTHUD loop start (G30-NEXTHUD v1.2-test3, gauge option)");
   if (!clockInit()) {
     logLine("nexthud: no clock_gettime: not started");
     return;
@@ -5622,6 +5623,8 @@ void run() {
       in.turnRear = !cfgHas("nexthud_no_turn_rear");  // v3.5: on by default
       in.wheels = in.side;  // v2.7: the side view always rolls its wheels
       in.gearLine = (u8)cfgNum("nexthud_gear_line", 0, 3);
+      in.mtvBottom = (u8)cfgNum("nexthud_mtv_gauge", 0, 1);  // v1.2-test3
+      g_mtvBottom = in.mtvBottom != 0;
       in.nearMode = (u8)cfgNum("nexthud_near", 0, 2);  // v1.1 beta  // v2.9: the gear row on 0 off, 1 top, 2 bottom; v3.3: 3 a column left
       in.theme = (u8)cfgNum("nexthud_theme", 0, 8);  // v3.36: 7 the close-up (the basic theme with the car brought close)
       in.mtv = in.theme == 8;  // v1.1 beta: 8 M TrackView (on the basic theme's rules)
@@ -6362,9 +6365,9 @@ void run() {
           drawBlinkBar(true, g_routeArrow == 1 ? 46 : 24);
       } else if (g_mtv && !low && !shown) {  // v1.2 beta: M TrackView: small, at the bottom corners (beside the bottom line, off the band)
         if (turn == 1 || turn == 3)
-          drawBlink(false, true, 0, 134);
+          drawBlink(false, true, 0, info.mtvBottom ? 20 : 134);  // v1.2-test3: the gauge at the bottom: the top corners
         if (turn == 2 || turn == 3)
-          drawBlink(true, true, 0, 134);
+          drawBlink(true, true, 0, info.mtvBottom ? 20 : 134);
       } else {
         if (turn == 1 || turn == 3)
           drawBlink(false, low, low && info.gearLine == 3 ? 26 : 0);  // v3.22: in from the gear column

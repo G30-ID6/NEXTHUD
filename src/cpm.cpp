@@ -2115,7 +2115,7 @@ struct Tune {
 inline int tuneCount(int t);
 inline unsigned tuneAction(int t, int k);
 inline unsigned tuneModel(int t, int k);
-const int kTuneN = 20, kLaneTuneN = 4;  // v1.1 beta: +nexthud_near  // v3.14: +nexthud_route_style  // v3.3: +nexthud_theme  // the first kLaneTuneN: Lane row tuning (its "Recommended settings" resets these only)  // v2.7: +nexthud_greet  // v2.9: +nexthud_gear_line
+const int kTuneN = 21, kLaneTuneN = 4;  // v1.2-test3: +nexthud_mtv_gauge  // v1.1 beta: +nexthud_near  // v3.14: +nexthud_route_style  // v3.3: +nexthud_theme  // the first kLaneTuneN: Lane row tuning (its "Recommended settings" resets these only)  // v2.7: +nexthud_greet  // v2.9: +nexthud_gear_line
 const Tune kTunes[kTuneN] = {
   // info15: a fifth choice, 1 = always and every junction's lanes, as TMAP shows them (rgkombi.cpp readTuning) (action 364, model 366)
   { "kombi_lanes_within", 0, 205, 213, { 300, 500, 800, 0, 1 }, 2, "Lane row from", 364, 366 },
@@ -2152,6 +2152,9 @@ const Tune kTunes[kTuneN] = {
   { "nexthud_route_style", 0, 1090, 1094, { 5, 1, 6, 7, 9 }, 0, "NEXTHUD: route guidance", 1143, 1144 },  // v3.37: 5 basic (the carpet), 1 KOMBI, 6 floating, 7 cards; none / 0: the theme's (set with the theme)  // v3.11: 카펫, 네온, 카드형, 드라이브 모드 (컬러풀, 전투기 gone; 1080 / 1081 defined, unused)  // v3.9: AR 카펫, 네온, 전투기 HUD, 카드형, 컬러풀 (기본 gone)          // v3.4: the radios 기본 (2), AR 카펫 (0), 네온 (1)
   // v1.1 beta: the distance screen from the parking sensors: 0 automatic, 1 in R only, 2 off (three radios; the fourth id unused)
   { "nexthud_near", 0, 1145, 1149, { 0, 1, 2, 3 }, 0, "NEXTHUD: distance screen" },
+  // v1.2-test3: M TrackView's gauge: 0 at the top (the info lines below), 1 at the bottom (the info above, the gear small under the
+  // gauge's right end); two radios, the other ids unused
+  { "nexthud_mtv_gauge", 0, 1170, 1174, { 0, 1, 2, 3 }, 0, "NEXTHUD: M TrackView gauge" },
 };
 const int kTuneRedraw = 8;
 inline int tuneCount(int t) {
@@ -2484,6 +2487,10 @@ TUNE_STUB(19, 0)  // v1.1 beta: the distance screen
 TUNE_STUB(19, 1)
 TUNE_STUB(19, 2)
 TUNE_STUB(19, 3)
+TUNE_STUB(20, 0)  // v1.2-test3: M TrackView's gauge
+TUNE_STUB(20, 1)
+TUNE_STUB(20, 2)
+TUNE_STUB(20, 3)
 TUNE_STUB(17, 0)  // v3.3: NEXTHUD HUD theme (AR carpet / neon)
 TUNE_STUB(17, 1)
 TUNE_STUB(17, 2)  // v3.4: the classic look
@@ -3089,7 +3096,8 @@ bool appOnInit(bmw::PluginApp *self) {
                                            { onTune160, onTune161, onTune162, onTune163 },
                                            { onTune170, onTune171, onTune172, onTune173, onTune174 },
                                            { onTune180, onTune181, onTune182, onTune183, onTune184 },
-                                           { onTune190, onTune191, onTune192, onTune193 } };
+                                           { onTune190, onTune191, onTune192, onTune193 },
+                                           { onTune200, onTune201, onTune202, onTune203 } };
     for (int t = 0; t < kTuneN; t++)
       for (int k = 0; k < tuneCount(t); k++) {
         if (!tunes[t][k])
