@@ -49,7 +49,7 @@ Media/Radio > **CarPlay 고급 설정**에서 모든 기능을 켜고 끈다. �
 2) CarPlay가 활성화되어 있고 동작해야 한다.
 3) 차량 메뉴를 쓰려면 차량이 앱(A4A)용으로 코딩되어 있어야 한다.
 4) 처음 설치할 때는 아래 둘 중 하나가 필요하다.\
-   가) Android 태블릿·휴대폰 + ENET 케이블: [`G30_HUD_Installer_1.1.apk`](https://github.com/G30-ID6/NEXTHUD/releases/latest)\
+   가) Android 태블릿·휴대폰 + ENET 케이블: [`G30_HUD_Installer_1.1.apk`](https://github.com/G30-ID6/NEXTHUD/releases/download/v1.0-beta/G30_HUD_Installer_1.1.apk)\
    나) Mac 또는 Linux 컴퓨터 + ENET 케이블: `carplay-advanced.sh`
 
 ### 나. 처음 설치
