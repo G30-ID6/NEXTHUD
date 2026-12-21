@@ -192,7 +192,7 @@ boot.sh (from /bin/start_screen.sh): path-manager links for the layout, carplay.
   `applicationType="Custom"` with `insertStateID="20"` (the Media/Radio list `ST_Ent_Selection`) and `insertAfterFocusID="8195"`
   (right after "Now playing in Apple CarPlay"; without that row it sits after AM). Options are checkboxes (`raAction` +
   `raBoolModel`), submenus are buttons with an `hmiAction` to their own `hmiState`, and the sensitivity levels are radio buttons (the
-  plugin sets all three models), as are the HUD effect colours. Texts come from `src/texts.py`, English in every HMI language (100000 = the language name) but Chinese (1.5.0: `zh-CN` / `zh` simplified, `zh-TW` traditional; a missing text is English).
+  plugin sets all three models), as are the HUD effect colours. Texts come from `src/texts.py`, English in every HMI language (100000 = the language name) but Chinese (1.5.0: `zh-CN` / `zh` simplified, `zh-TW` traditional), Korean (`ko` / `ko-KR`) and Russian (`ru` / `ru-RU`); a missing text is English.
 
 | Menu row (state) | Action / model | Switch file | Applies |
 |---|---|---|---|

@@ -2,6 +2,8 @@
 
 ## G30-NEXTHUD v1.3 beta
 
+- The iDrive menu in Russian (`src/texts.py` RU, files `ru.txt` and `ru-RU.txt`). Native-speaker translation. A missing text is
+  still English.
 - No stray green or white line on the HUD after an install or a menu restart: NEXTHUD clears the HUD (the guidance cancelled, so
   the cluster, which stays on through a head unit restart, drops the picture) before restart.sh restarts the head unit (it waits
   up to 5 s for the answer; no restart within 60 s: NEXTHUD opens again).
