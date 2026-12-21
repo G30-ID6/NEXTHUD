@@ -33,6 +33,37 @@ note() {
 TITLE="USB 설치"; [ "$1" = back ] && TITLE="이전 버전으로"
 fail() { log "NOT DONE: $*"; note "$TITLE|실패: ${HUDWHY:-기록을 확인하세요}" 12; [ -n "$STAGE" ] && [ -d "$STAGE" ] && rm -rf "$STAGE"; rm -f $RUNNING; exit 1; }
 
+# v1.2-test1 (a forum post: an install failed after ~70 updates, the head unit's disk full of backups): the free space and the backups
+# freekb DIR: the free KB of DIR's partition in $fk (empty: unknown); df, else libcpprobe.so's CPM_DF (statvfs)
+freekb() {
+  fk=; t=/dev/shmem/carplaymenu-df.$$
+  df -k "$1" > $t 2>/dev/null
+  while read a b c d e; do case "$d" in ''|*[!0-9]*) ;; *) fk=$d ;; esac; done < $t
+  if [ -z "$fk" ] && [ -f "$P/libcpprobe.so" ]; then
+    CPM_DF="$1" LD_PRELOAD=$P/libcpprobe.so /bin/cat < /dev/null > $t 2>/dev/null
+    while IFS= read -r l; do case "$l" in *"avail "*" KB"*) l=${l#*avail }; fk=${l%% KB*} ;; esac; done < $t
+    case "$fk" in ''|*[!0-9]*) fk= ;; esac
+  fi
+  rm -f $t
+}
+# nbackups: the dated backup folders in $nb ("originals", the system files the first install kept, is never one of them)
+nbackups() { nb=0; for b in "$BACKUPS"/2*; do [ -d "$b" ] && nb=$((nb + 1)); done; }
+# prune_backups N [KEEPDIR]: only the newest N dated backups stay (the names start with the date: the last in name order is the
+# newest), never KEEPDIR (the one "back" is about to use), never one whose rollback failed (its files may be the only copy)
+prune_backups() {
+  list=; for b in "$BACKUPS"/2*; do [ -d "$b" ] && list="$b $list"; done
+  k=0; gone=0
+  for b in $list; do
+    k=$((k + 1))
+    [ $k -le $1 ] && continue
+    [ -n "$2" ] && [ "$b" = "$2" ] && continue
+    [ -f "$b/ROLLBACK_FAILED" ] && continue
+    rm -rf "$b" && gone=$((gone + 1))
+  done
+  [ $gone -gt 0 ] && log "old backups removed: $gone (the newest $1 kept)"
+  return 0
+}
+
 case "$1" in usb|back) ;; *) log "usage: update.sh usb|back"; exit 1 ;; esac
 ACTION=$1
 
@@ -127,6 +158,21 @@ else
   for f in "$SRC"/*; do [ -f "$f" ] && [ ! -L "$f" ] && FILES="$FILES ${f##*/}"; done
 fi
 
+# ---- room for it (v1.2-test1) -----------------------------------------------------------------------------------------------------
+# the new backup holds a copy of the plugin (~4 MB); the running folder is moved, not copied. Too little room: the oldest backups go
+# first (the newest one stays, and the one "back" uses), then, still too little, nothing changes and the HUD says so.
+NEED=8192
+KEEPDIR=; [ "$ACTION" = back ] && KEEPDIR=${SRC%/plugin}
+freekb "${BACKUPS%/*}"; nbackups
+log "space on ${BACKUPS%/*}: ${fk:-unknown} KB free; backups: $nb"
+if [ -n "$fk" ] && [ "$fk" -lt "$NEED" ]; then
+  prune_backups 1 "$KEEPDIR"
+  freekb "${BACKUPS%/*}"; nbackups
+  log "space after removing old backups: ${fk:-unknown} KB free; backups: $nb"
+  HUDWHY="저장 공간 부족 ($cur 유지)"
+  [ -n "$fk" ] && [ "$fk" -lt "$NEED" ] && fail "not enough space on ${BACKUPS%/*}: $fk KB free, $NEED KB needed"
+fi
+
 # ---- staged and compared in a new backup folder -----------------------------------------------------------------------------
 HUDWHY="복사 실패 ($cur 유지)"
 mkdir -p "$BACKUPS" || fail "cannot make $BACKUPS"
@@ -178,6 +224,7 @@ fi
 STAGE=
 echo 'File transaction completed.' > "$BACKUP/COMMITTED"
 ksh "$P/boot.sh" > /dev/null 2>&1 || log "boot.sh failed: the links are made again at the next boot"
+prune_backups 2  # v1.2-test1: the newest two backups stay (this one and the one before)
 log "DONE: $new in place (the earlier one in $BACKUP/plugin); restarting the head unit"
 note "$TITLE|완료: ${new#G30-NEXTHUD-} · 재시작합니다" 0
 rm -f "$D/boot_pending"   # a restart asked for, not a failed boot (boot.sh's bootloop guard)

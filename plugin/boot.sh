@@ -28,6 +28,24 @@ running() { case "$(pidin -p "$1" 2>/dev/null)" in *"$1"*) return 0 ;; esac; ret
 ifnames() { while IFS= read -r l; do case "$l" in [A-Za-z]*:*) echo "${l%%:*}" ;; esac; done; }
 on=; for f in fullscreen remap_knob remap_touchpad two_finger media_gestures hud_guidance; do [ -f $D/$f ] && on="$on $f"; done
 [ "$ONLY" = helper ] || log "start, switches in $D:${on:- none}"
+# v1.2-test1: the route log on the head unit's disk kept small when the disk is short of room (rghook.c moves it to rghook.log.1 past
+# 3 MB at a session's start; a long session grows past that). Less than 40 MB free: rghook.log.1 goes, and a rghook.log over 1 MB
+# is started again; otherwise a rghook.log over 6 MB is. Only at a boot (not "boot.sh usblog" / "helper").
+if [ -z "$ONLY" ]; then
+  for rl in /var/iap/rghook.log /fs/sda1/iap/rghook.log; do [ -f "$rl" ] && break; done
+  if [ -f "$rl" ]; then
+    fk=; t=/dev/shmem/carplaymenu-bootdf.$$
+    df -k "${rl%/*}" > $t 2>/dev/null
+    while read a b c d e; do case "$d" in ''|*[!0-9]*) ;; *) fk=$d ;; esac; done < $t
+    rm -f $t
+    fsize() { set -- $(ls -l "$1" 2>/dev/null); echo "$5"; }  # in a function: the script's own $1 stays
+    rsz=$(fsize "$rl")
+    case "$rsz" in ''|*[!0-9]*) rsz=0 ;; esac
+    cap=6291456
+    if [ -n "$fk" ] && [ "$fk" -lt 40960 ]; then cap=1048576; rm -f "$rl.1"; log "disk short of room (${fk} KB free): rghook.log.1 removed"; fi
+    if [ "$rsz" -gt "$cap" ]; then : > "$rl"; log "rghook.log was $rsz bytes (cap $cap): started again"; fi
+  fi
+fi
 
 # G30-3.4: the update helper. The menu's "Update from USB" and "Go back to the previous version" could not start update.sh from the
 # HMI process in the car (2026-12-15: "update.sh not started"), so the menu only leaves a request file and this loop, started here
