@@ -407,6 +407,8 @@ struct Slog {
 alignas(8) const char kNhState[] = "/dev/shmem/nexthud.state";
 alignas(8) const char kNhAlive[] = "/dev/shmem/nexthud.alive";
 alignas(8) const char kNhRelease[] = "/dev/shmem/nexthud.release";  // v3.6: NEXTHUD gave the HUD away on purpose
+alignas(8) const char kNhGiveUp[] = "/dev/shmem/nexthud.giveup";    // v1.2-test2: NEXTHUD stopped trying this boot (6 refusals)
+alignas(8) bool g_nhOnNow = true;  // v1.2-test2: nexthud_off absent (nhOn's last read; on until read)
 alignas(8) char g_nhWarn[96];
 alignas(8) u32 g_nhGen;  // v1.0: how often the CarPlay arrows stepped aside for NEXTHUD (each time after drawing something of ours)
 void nhWarnText(const char *t) {
@@ -434,6 +436,7 @@ __attribute__((noinline)) bool nhOn(u32 now, const char *cfg) {
     read = true;
     tRead = now;
   }
+  g_nhOnNow = on;
   return on;
 }
 __attribute__((noinline)) void nhWrite(u32 now, const char *cfg, bool got, bool have, const rg_view *v, bool bmw) {
@@ -624,8 +627,19 @@ __attribute__((noinline)) bool nhAlive(u32 now) {
   // v3.2: NEXTHUD closed: the arrows at once, not 10 s later (기존 경로 안내 at a route's start). v3.6: only when NEXTHUD marked it
   // as given away on purpose (kNhRelease); a refused open at the start (every boot) keeps the 10 s as before v3.2
   alignas(8) static char rb[8];
-  if (n < 0 && rg_file_read(kNhRelease, rb, sizeof rb) >= 0)
+  bool rel = n < 0 && rg_file_read(kNhRelease, rb, sizeof rb) >= 0;
+  if (rel)
     lastT = 0;
+  // v1.2-test2 (the driver's photo: a green line on the HUD right after the start, before NEXTHUD's first picture; again after its
+  // first open was refused, every boot): while NEXTHUD is on in the menu, has not given the HUD away on purpose and has not given up,
+  // the arrows keep out for 60 s from NEXTHUD's last sign of life, and from this worker's start before NEXTHUD's first one (it opens
+  // within ~10 s; its retries come 10 and 30 s apart). Off in the menu, given away or given up: the 10 s as before.
+  alignas(8) static u32 t0;
+  if (!t0)
+    t0 = now ? now : 1;
+  alignas(8) static char gb[8];
+  if (g_nhOnNow && !rel && rg_file_read(kNhGiveUp, gb, sizeof gb) < 0)
+    return (int)(now - (lastT ? lastT : t0)) < 60000;
   return lastT && (int)(now - lastT) < 10000;  // v1.0: 10 s (3 s was shorter than NEXTHUD's waits on the cluster)
 }
 
