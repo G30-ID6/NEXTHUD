@@ -1,5 +1,20 @@
 # Changelog
 
+## G30-NEXTHUD v1.3 beta
+
+- No stray green or white line on the HUD after an install or a menu restart: NEXTHUD clears the HUD (the guidance cancelled, so
+  the cluster, which stays on through a head unit restart, drops the picture) before restart.sh restarts the head unit (it waits
+  up to 5 s for the answer; no restart within 60 s: NEXTHUD opens again).
+- Old backups cleaned up: after an install (USB or G30 HUD Installer) only the newest 2 dated backups in
+  /var/opt/carplay-advanced-backups stay ("originals", the system files the first install kept, and a failed rollback's are never
+  removed). Before a USB install the free space is checked and logged: too little, the oldest backups go first, still too little,
+  "저장 공간 부족" on the HUD and nothing changes. At a boot with less than 40 MB free, rghook.log.1 goes and rghook.log over 1 MB is
+  started again (else over 6 MB).
+- Menu: HUD 테마 > M TrackView 게이지 위치: 위 (the info lines below, as before) or 아래 (the info lines at the top, the gauge at the
+  bottom ending above row ~140, the gear small under its right end, the turn signal at the top corners).
+- With the gear column at the side (기어 표시: 왼쪽), the car moves right beside it (12 px; the close-up 24 px), with its lamps, turn
+  signals, floor light, the turn to its rear and the rear view: the column no longer covers it.
+
 ## G30-NEXTHUD v1.2 beta
 
 - M TrackView: the info lines (song, artist, time, place ...) under the rev band (they were not shown in this theme); the top one

@@ -764,7 +764,7 @@ struct Info {
   bool learn;   // v2.1: where the car's warnings come, kept (nexthud_learned) and used with the cameras
   bool mtv, routeHide;  // v1.1 beta: the M TrackView theme; the route not shown (nexthud_route_style 9)
   u8 nearMode;  // v1.1 beta: the distance screen from the sensors: 0 automatic, 1 in R only, 2 off (R still shows the reverse view)
-  u8 mtvBottom;  // v1.2-test3: M TrackView's gauge at the bottom (nexthud_mtv_gauge 1)
+  u8 mtvBottom;  // v1.3 beta: M TrackView's gauge at the bottom (nexthud_mtv_gauge 1)
   u8 greetId;   // v2.9: the greeting phrase chosen in the menu (0 random, 1..8 a fixed phrase)
   bool songOnce;     // v3.14: the song only for 5 s after it changes (nexthud_song_once)
   u8 routeArrow;     // v3.37: 0 the carpet, 1 floating darts, 2 the cards' screen, 255 the theme's
@@ -1085,7 +1085,7 @@ ModeLook modeLook() {
 }
 void blend256(int x, int y, Rgb c, u32 a);  // below, with the layer
 // v3.13: a soft light on the floor under the car / the bumper (row cy, half width hw px, strength 0..256 at its middle)
-// v1.2-test3 (the driver: "with the gear column at the side the car is covered"): the car moved right beside the column (its black
+// v1.3 beta (the driver: "with the gear column at the side the car is covered"): the car moved right beside the column (its black
 // plate cut the close-up's left side): 0, or the shift in px while the column shows (screenIdle sets it; run() clears it each frame); the car's floor light moves with it
 alignas(8) int g_carDx = 0;
 void floorGlow(int cy, int hw, Rgb c, int strength) {
@@ -1095,7 +1095,7 @@ void floorGlow(int cy, int hw, Rgb c, int strength) {
     int dy = y - cy, fy = 16 - (dy < 0 ? -dy * 16 / 10 : dy * 16 / 3);
     if (fy <= 0)
       continue;
-    int cx = W / 2 + g_carDx;  // v1.2-test3: under the car where it is
+    int cx = W / 2 + g_carDx;  // v1.3 beta: under the car where it is
     for (int x = cx - hw; x < cx + hw; x++) {
       int dx = x - cx, f = hw2 - dx * dx;
       if (f > 0)
@@ -1636,7 +1636,7 @@ void neonHaloC(const Pic &pc, int x0, int y0, u32 now, Rgb ca, Rgb cb, u32 k256)
 }
 void screenIdle(const State &st, const Info &in, u32 now) {
   g_closeUp = 0;
-  // v1.2-test3: beside the gear column (x 18 .. 42 with its plate) the front car moves right: 12 px (its mirror clear of the column),
+  // v1.3 beta: beside the gear column (x 18 .. 42 with its plate) the front car moves right: 12 px (its mirror clear of the column),
   // the close-up 24 px (its left side no longer under the plate)
   g_carDx = in.gearLine == 3 && !in.side ? (g_closeOn ? 24 : 12) : 0;
   if (g_mtv) {  // v1.1 beta: M TrackView: the rev band and the gear
@@ -5562,7 +5562,7 @@ void playSideEntry(u32 &seq) {
 
 void run() {
   g_log = logLine;
-  logLine("nexthud: NEXTHUD loop start (G30-NEXTHUD v1.2-test3, gauge option)");
+  logLine("nexthud: NEXTHUD loop start (G30-NEXTHUD v1.3 beta)");
   if (!clockInit()) {
     logLine("nexthud: no clock_gettime: not started");
     return;
@@ -5630,7 +5630,7 @@ void run() {
       in.turnRear = !cfgHas("nexthud_no_turn_rear");  // v3.5: on by default
       in.wheels = in.side;  // v2.7: the side view always rolls its wheels
       in.gearLine = (u8)cfgNum("nexthud_gear_line", 0, 3);
-      in.mtvBottom = (u8)cfgNum("nexthud_mtv_gauge", 0, 1);  // v1.2-test3
+      in.mtvBottom = (u8)cfgNum("nexthud_mtv_gauge", 0, 1);  // v1.3 beta
       g_mtvBottom = in.mtvBottom != 0;
       in.nearMode = (u8)cfgNum("nexthud_near", 0, 2);  // v1.1 beta  // v2.9: the gear row on 0 off, 1 top, 2 bottom; v3.3: 3 a column left
       in.theme = (u8)cfgNum("nexthud_theme", 0, 8);  // v3.36: 7 the close-up (the basic theme with the car brought close)
@@ -5861,7 +5861,7 @@ void run() {
       } else if (!up)
         tGap = 0;
     }
-    // v1.2-test3 (the driver's photos: a green, then a white line on the HUD right after an install's restart, before NEXTHUD opened
+    // v1.3 beta (the driver's photos: a green, then a white line on the HUD right after an install's restart, before NEXTHUD opened
     // again; the cluster stays on through a head unit restart and kept what our guidance left): restart.sh asks us to close first
     // (/dev/shmem/nexthud.quit): the HUD closed as when switched off (the captured cancel: the cluster drops the picture), the
     // answer /dev/shmem/nexthud.closed, then no opening again (the head unit restarts within seconds)
@@ -6218,7 +6218,7 @@ void run() {
         else
           nearOn = best < 90 && (sp < 0 || sp < 120);
       }
-      g_carDx = info.gearLine == 3 && !info.side ? (g_closeOn ? 24 : 12) : 0;  // v1.2-test3: the turns and the reverse fades too
+      g_carDx = info.gearLine == 3 && !info.side ? (g_closeOn ? 24 : 12) : 0;  // v1.3 beta: the turns and the reverse fades too
       bool rev = !testing && (g_gear == 'R' || nearOn);
       if (rev != revOn) {
         // the plain screen's front car (not the side or the rear view, not the AR bumper, no route, no warning) turns round first
@@ -6291,7 +6291,7 @@ void run() {
         clear();
       }
     }
-    g_carDx = 0;  // v1.2-test3: only the idle screen moves the car (screenIdle)
+    g_carDx = 0;  // v1.3 beta: only the idle screen moves the car (screenIdle)
     if (testing)
       screenTest(testStep, now);
     else if (revOn)
@@ -6374,7 +6374,7 @@ void run() {
           drawBlinkBar(true, g_routeArrow == 1 ? 46 : 24);
       } else if (g_mtv && !low && !shown) {  // v1.2 beta: M TrackView: small, at the bottom corners (beside the bottom line, off the band)
         if (turn == 1 || turn == 3)
-          drawBlink(false, true, 0, info.mtvBottom ? 20 : 134);  // v1.2-test3: the gauge at the bottom: the top corners
+          drawBlink(false, true, 0, info.mtvBottom ? 20 : 134);  // v1.3 beta: the gauge at the bottom: the top corners
         if (turn == 2 || turn == 3)
           drawBlink(true, true, 0, info.mtvBottom ? 20 : 134);
       } else {

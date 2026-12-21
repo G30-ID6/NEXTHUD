@@ -41,7 +41,7 @@ if [ -n "$old" ] && [ "$old" != "$$" ] && kill -0 "$old" 2>/dev/null; then
 fi
 echo $$ > $RUNNING
 
-# v1.2-test3: NEXTHUD clears the HUD before the restart (the cluster stays on and kept its last picture: a stray line on the HUD
+# v1.3 beta: NEXTHUD clears the HUD before the restart (the cluster stays on and kept its last picture: a stray line on the HUD
 # until NEXTHUD opened again): asked by /dev/shmem/nexthud.quit, answered by /dev/shmem/nexthud.closed; at most 5 s (an older
 # NEXTHUD without this, or none running, does not answer: the restart goes on)
 rm -f /dev/shmem/nexthud.closed

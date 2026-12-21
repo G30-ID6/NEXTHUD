@@ -25,7 +25,7 @@ void mtvGear(int gy, const Font &f = kBig, int right = 258);
 
 // ---- idle: the rev band and the gear ---------------------------------------------------------------------------------------------
 alignas(8) int g_mtvRpm = 0;
-alignas(8) bool g_mtvBottom = false;  // v1.2-test3: the gauge at the bottom (the intro's band sweep ends where the idle screen has it)
+alignas(8) bool g_mtvBottom = false;  // v1.3 beta: the gauge at the bottom (the intro's band sweep ends where the idle screen has it)
 // the light's colour by the engine speed (the driver: "the gauge's colour changing with the rpm"): light blue, white, yellow, orange,
 // red; mode 1: the whole lit part by the engine speed, 2: each part by its own place on the band (zones)
 alignas(8) int g_mtvColMode = 2;  // v1.2 beta: the driver chose the zones (B)
@@ -107,7 +107,7 @@ void mtvIdle(const State &st, const Info &in, u32 now) {
     g_mtvRpm = target;
   if (g_mtvRpm != was)
     g_fastUntil = now + 200;  // 40 ms frames while the needle moves
-  if (in.mtvBottom) {  // v1.2-test3 (the driver): the gauge at the bottom (ending above row ~140, the HUD's sight there), the info
+  if (in.mtvBottom) {  // v1.3 beta (the driver): the gauge at the bottom (ending above row ~140, the HUD's sight there), the info
     // lines at the top (inside the turn signals' arrows, which come to the top corners), the gear small under the gauge's right end
     mtvBand(g_mtvRpm, 78, 256);
     u32 n = lineItems(st, in, 1, nullptr, nullptr);

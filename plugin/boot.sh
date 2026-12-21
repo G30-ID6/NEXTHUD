@@ -28,7 +28,7 @@ running() { case "$(pidin -p "$1" 2>/dev/null)" in *"$1"*) return 0 ;; esac; ret
 ifnames() { while IFS= read -r l; do case "$l" in [A-Za-z]*:*) echo "${l%%:*}" ;; esac; done; }
 on=; for f in fullscreen remap_knob remap_touchpad two_finger media_gestures hud_guidance; do [ -f $D/$f ] && on="$on $f"; done
 [ "$ONLY" = helper ] || log "start, switches in $D:${on:- none}"
-# v1.2-test1: the route log on the head unit's disk kept small when the disk is short of room (rghook.c moves it to rghook.log.1 past
+# v1.3 beta: the route log on the head unit's disk kept small when the disk is short of room (rghook.c moves it to rghook.log.1 past
 # 3 MB at a session's start; a long session grows past that). Less than 40 MB free: rghook.log.1 goes, and a rghook.log over 1 MB
 # is started again; otherwise a rghook.log over 6 MB is. Only at a boot (not "boot.sh usblog" / "helper").
 if [ -z "$ONLY" ]; then

@@ -33,7 +33,7 @@ note() {
 TITLE="USB 설치"; [ "$1" = back ] && TITLE="이전 버전으로"
 fail() { log "NOT DONE: $*"; note "$TITLE|실패: ${HUDWHY:-기록을 확인하세요}" 12; [ -n "$STAGE" ] && [ -d "$STAGE" ] && rm -rf "$STAGE"; rm -f $RUNNING; exit 1; }
 
-# v1.2-test1 (a forum post: an install failed after ~70 updates, the head unit's disk full of backups): the free space and the backups
+# v1.3 beta (a forum post: an install failed after ~70 updates, the head unit's disk full of backups): the free space and the backups
 # freekb DIR: the free KB of DIR's partition in $fk (empty: unknown); df, else libcpprobe.so's CPM_DF (statvfs)
 freekb() {
   fk=; t=/dev/shmem/carplaymenu-df.$$
@@ -158,7 +158,7 @@ else
   for f in "$SRC"/*; do [ -f "$f" ] && [ ! -L "$f" ] && FILES="$FILES ${f##*/}"; done
 fi
 
-# ---- room for it (v1.2-test1) -----------------------------------------------------------------------------------------------------
+# ---- room for it (v1.3 beta) -----------------------------------------------------------------------------------------------------
 # the new backup holds a copy of the plugin (~4 MB); the running folder is moved, not copied. Too little room: the oldest backups go
 # first (the newest one stays, and the one "back" uses), then, still too little, nothing changes and the HUD says so.
 NEED=8192
@@ -224,7 +224,7 @@ fi
 STAGE=
 echo 'File transaction completed.' > "$BACKUP/COMMITTED"
 ksh "$P/boot.sh" > /dev/null 2>&1 || log "boot.sh failed: the links are made again at the next boot"
-prune_backups 2  # v1.2-test1: the newest two backups stay (this one and the one before)
+prune_backups 2  # v1.3 beta: the newest two backups stay (this one and the one before)
 log "DONE: $new in place (the earlier one in $BACKUP/plugin); restarting the head unit"
 note "$TITLE|완료: ${new#G30-NEXTHUD-} · 재시작합니다" 0
 rm -f "$D/boot_pending"   # a restart asked for, not a failed boot (boot.sh's bootloop guard)
