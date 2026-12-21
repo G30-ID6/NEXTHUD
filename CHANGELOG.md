@@ -1,5 +1,13 @@
 # Changelog
 
+## G30-NEXTHUD v1.2 beta
+
+- M TrackView: the info lines (song, artist, time, place ...) under the rev band (they were not shown in this theme); the top one
+  to the right edge under the gear, the bottom one inside the turn signal's arrows; both fade out at their sides.
+- M TrackView: the band's light coloured by its place: light blue, white, yellow, orange, red towards the red zone.
+- M TrackView: the gear 24 px higher, under the band's 8 (D3 and the like met the top line).
+- M TrackView: the turn signal small at the bottom corners (it was over the band).
+
 ## G30-NEXTHUD v1.1 beta
 
 - The car's pictures redrawn (the driver's chosen drawings, tools/nexthud): the greeting from intro_sheet9.png (90 .. 15 degrees,

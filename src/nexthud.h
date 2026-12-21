@@ -315,7 +315,7 @@ alignas(8) const Rgb kNeonRed = { 236, 96, 112 }, kNeonRedDeep = { 196, 70, 88 }
 alignas(8) u32 g_arrivedUntil = 0;  // v3.43: the arrival shown after the route ended at its destination
 alignas(8) u8 g_routeArrow = 0;  // v3.37: the route's arrows (menu 길안내 방식): 0 the carpet, 1 floating darts, 2 the cards' screen
 alignas(8) bool g_mtv = false;  // v1.1 beta: the M TrackView theme (nexthud_theme 8; nexthudmtv.h), drawn over the basic theme's rules
-void mtvIdle(u32 now);
+void mtvIdle(const struct State &st, const struct Info &in, u32 now);
 alignas(8) u8 g_theme = 0;  // nexthud_theme: 0 carpet (the default), 1 neon, 4 cards, 6 drive mode (2 classic, 3 fighter jet, 5 colourful: gone)
 void clear() {
   memset(g_hud, 0, sizeof g_hud);
@@ -1632,7 +1632,7 @@ void neonHaloC(const Pic &pc, int x0, int y0, u32 now, Rgb ca, Rgb cb, u32 k256)
 void screenIdle(const State &st, const Info &in, u32 now) {
   g_closeUp = 0;
   if (g_mtv) {  // v1.1 beta: M TrackView: the rev band and the gear
-    mtvIdle(now);
+    mtvIdle(st, in, now);  // v1.2 beta: and the info lines under it
     return;
   }
   if (g_theme == 6)  // v3.11: the drive theme: the bumper (whatever the car picture setting), the lines under it as the carpet's
@@ -5554,7 +5554,7 @@ void playSideEntry(u32 &seq) {
 
 void run() {
   g_log = logLine;
-  logLine("nexthud: NEXTHUD loop start (G30-NEXTHUD v1.1 beta)");
+  logLine("nexthud: NEXTHUD loop start (G30-NEXTHUD v1.2 beta)");
   if (!clockInit()) {
     logLine("nexthud: no clock_gettime: not started");
     return;
@@ -6335,6 +6335,11 @@ void run() {
           drawBlinkBar(false, g_routeArrow == 1 ? 46 : 24);  // v1.1 beta: floating: under the distance's figures
         if (turn == 2 || turn == 3)
           drawBlinkBar(true, g_routeArrow == 1 ? 46 : 24);
+      } else if (g_mtv && !low && !shown) {  // v1.2 beta: M TrackView: small, at the bottom corners (beside the bottom line, off the band)
+        if (turn == 1 || turn == 3)
+          drawBlink(false, true, 0, 134);
+        if (turn == 2 || turn == 3)
+          drawBlink(true, true, 0, 134);
       } else {
         if (turn == 1 || turn == 3)
           drawBlink(false, low, low && info.gearLine == 3 ? 26 : 0);  // v3.22: in from the gear column

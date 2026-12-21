@@ -9,12 +9,52 @@
 
 alignas(8) const Rgb kMtvLight = { 110, 185, 255 };
 
+// v1.2 beta (the driver: "fade out at both sides, premium"): a line's box fading to black over fw px at its left and right ends (the
+// scrolling text comes in and goes out softly); call right after the line is drawn, before anything over it
+void fadeSides(int x, int w, int y, int h, int fw) {
+  for (int yy = y; yy < y + h && yy < H; yy++)
+    for (int i = 0; i < fw; i++) {
+      u32 k = (u32)hud::udiv((u32)(i * 2 + 1) * 128u, (u32)fw);  // 0 .. 256 across the fade (no __aeabi_uidiv on the head unit)
+      k = k * k >> 8;                              // eased: softer at the end
+      u8 *a = g_hud + (yy * W + x + i) * 4, *b = g_hud + (yy * W + x + w - 1 - i) * 4;
+      for (int c = 0; c < 3; c++)
+        a[c] = (u8)(a[c] * k >> 8), b[c] = (u8)(b[c] * k >> 8);
+    }
+}
+void mtvGear(int gy);
+
 // ---- idle: the rev band and the gear ---------------------------------------------------------------------------------------------
 alignas(8) int g_mtvRpm = 0;
+// the light's colour by the engine speed (the driver: "the gauge's colour changing with the rpm"): light blue, white, yellow, orange,
+// red; mode 1: the whole lit part by the engine speed, 2: each part by its own place on the band (zones)
+alignas(8) int g_mtvColMode = 2;  // v1.2 beta: the driver chose the zones (B)
+alignas(8) static const short kMtvColRpm[5] = { 0, 3000, 5000, 6000, 6800 };
+alignas(8) static const u8 kMtvCol[5][3] = { { 150, 200, 255 }, { 255, 255, 255 }, { 255, 222, 80 }, { 255, 140, 30 }, { 255, 45, 30 } };
+void mtvTint(int rpm, int *c) {
+  int k = 0;
+  while (k < 3 && rpm >= kMtvColRpm[k + 1])
+    k++;
+  int span = kMtvColRpm[k + 1] - kMtvColRpm[k];
+  int t = rpm - kMtvColRpm[k];
+  t = t < 0 ? 0 : t > span ? span : t;
+  int f = (int)hud::udiv((u32)t * 256u, (u32)span);  // 0 .. 256
+  for (int i = 0; i < 3; i++)
+    c[i] = kMtvCol[k][i] + ((kMtvCol[k + 1][i] - kMtvCol[k][i]) * f >> 8);
+}
 // the band lit to rpm (0 .. 9999), faded by a256 (0 .. 256), its top-left at (10, y0)
 void mtvBand(int rpm, int y0, u32 a256) {
   const MtvBand &b = kMtvBand;
   int r8 = rpm * 131 >> 12;  // rpm / 31.25: the map's scale (32 = 1000 rpm)
+  alignas(8) int tw[3] = { 256, 256, 256 };
+  if (g_mtvColMode == 1)
+    mtvTint(rpm, tw);
+  alignas(8) static int zone[256][3];  // mode 2: the colour of each map value (x 31.25 rpm)
+  alignas(8) static bool zoneOk = false;
+  if (g_mtvColMode == 2 && !zoneOk) {
+    for (int v = 0; v < 256; v++)
+      mtvTint(v * 125 >> 2, zone[v]);
+    zoneOk = true;
+  }
   for (int dy = 0; dy < (int)b.h; dy++) {
     int y = y0 + dy;
     if (y < 0 || y > 148)
@@ -27,8 +67,10 @@ void mtvBand(int rpm, int y0, u32 a256) {
       int al = (r8 - (int)rp[dx]) * 57 + 128;  // a soft edge 0.14 of 1000 rpm wide where the light ends
       al = al < 0 ? 0 : al > 256 ? 256 : al;
       u8 *q = g_hud + (y * W + x) * 4;
+      const int *tc = g_mtvColMode == 2 ? zone[rp[dx]] : tw;
       for (int c = 0; c < 3; c++) {
-        int v = bp[dx * 3 + c] + (((int)lp[dx * 3 + c] - (int)bp[dx * 3 + c]) * al >> 8);
+        int lit = g_mtvColMode ? (int)lp[dx * 3 + c] * (tc[c] > 255 ? 256 : tc[c] + 1) >> 8 : (int)lp[dx * 3 + c];
+        int v = bp[dx * 3 + c] + ((lit - (int)bp[dx * 3 + c]) * al >> 8);
         v = v * (int)a256 >> 8;
         u8 &o = q[2 - c];  // BGRA
         o = (u8)(v > o ? v : o);
@@ -37,7 +79,7 @@ void mtvBand(int rpm, int y0, u32 a256) {
   }
 }
 // the gear under the band's 8, right-aligned at x 258: D (or M, light blue, in manual) and the gear's number as large; P / N alone
-void mtvGear() {
+void mtvGear(int gy) {
   alignas(8) char l[2] = { 0, 0 }, g[2] = { 0, 0 };
   bool digit = g_gear >= '1' && g_gear <= '8';
   if (digit)
@@ -49,11 +91,13 @@ void mtvGear() {
   int w1 = textWidth(kBig, l), w2 = g[0] ? textWidth(kBig, g) : 0;
   int x = 258 - w1 - (g[0] ? 2 + w2 : 0);
   Rgb lc = l[0] == 'M' ? kMtvLight : Rgb{ 200, 204, 212 };
-  text(kBig, x, 62, l, lc);
+  text(kBig, x, gy, l, lc);
   if (g[0])
-    text(kBig, x + w1 + 2, 62, g, kWhite);
+    text(kBig, x + w1 + 2, gy, g, kWhite);
 }
-void mtvIdle(u32 now) {
+// v1.2 beta (the driver): the info lines under the band (they were not drawn in this theme): the top one to the right edge under the
+// gear (raised to row 38), the bottom one inside the turn signals' arrows; both fading out at their sides
+void mtvIdle(const State &st, const Info &in, u32 now) {
   extern int g_rpm;
   int target = g_rpm > 0 ? (g_rpm > 9999 ? 9999 : g_rpm) : 0;
   int was = g_mtvRpm;
@@ -63,7 +107,13 @@ void mtvIdle(u32 now) {
   if (g_mtvRpm != was)
     g_fastUntil = now + 200;  // 40 ms frames while the needle moves
   mtvBand(g_mtvRpm, 20, 256);
-  mtvGear();
+  u32 n = lineItems(st, in, 1, nullptr, nullptr);
+  drawItems(n, in.mode[0], 20, 242, kInfoY, 0, lineKey(st, in, 1), now);
+  fadeSides(20, 242, kInfoY, 30, 16);
+  n = lineItems(st, in, 2, nullptr, nullptr);
+  drawItems(n, in.mode[1], 50, 172, kSongY, 0, lineKey(st, in, 2), now);
+  fadeSides(50, 172, kSongY, 28, 16);
+  mtvGear(38);
 }
 
 // ---- intro -------------------------------------------------------------------------------------------------------------------------
@@ -140,7 +190,7 @@ void playMtvIntro(u32 &seq) {
     u32 a = f < 7 ? (u32)(f + 1) * 256 / 7 : 256;
     mtvBand(rpm, 20, a);
     if (f >= 3)
-      mtvGear();
+      mtvGear(38);  // v1.2 beta: where the idle screen has it
     post(40);
   }
   g_mtvRpm = end;

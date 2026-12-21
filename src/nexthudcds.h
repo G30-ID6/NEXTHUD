@@ -572,13 +572,13 @@ void drawBlinkBar(bool right, int y0 = 24) {
     }
   }
 }
-void drawBlink(bool right, bool low = false, int xoff = 0) {
+void drawBlink(bool right, bool low = false, int xoff = 0, int yAt = 0) {
   alignas(8) const Rgb green = { 255, 150, 24 }, pale = { 255, 214, 150 };  // v3.62 (the driver): amber, as the car's own
   // v3.7: low: during a route, clear of the text lines; v3.43: small at the top corners, off the road
   // v3.60 (the driver: "the left one is not seen during a route", "sequential"): three chevrons lit one after the other from the inside
   // out (90 ms apart, each on in 50 ms), then fading together; the tip 17 px in (was 11: the left one outside the HUD's sight), the
   // low row 4 px lower (clear of the distance's numbers)
-  const int yc = low ? 54 : 46, h = low ? 10 : 14;
+  const int yc = yAt ? yAt : low ? 54 : 46, h = low ? 10 : 14;
   int dir = right ? 1 : -1;
   int tip = right ? W - 17 - xoff : 17 + xoff;  // v3.22: xoff in from the edge (the gear column)
   u32 e = g_blinkE, t = g_blinkT;
