@@ -26,7 +26,7 @@ LC_ALL=C
 export LC_ALL
 umask 022
 
-VERSION=G30-NEXTHUD-v1.2-beta
+VERSION=G30-NEXTHUD-v1.2-test3
 REMOTE_NODE=/net/hu-omap
 STAGE=/fs/sda1/opt/carplay-advanced-upload            # upload folder on hu-omap (runs from a computer), removed afterwards
 SSH_HOST=root@169.254.199.99                          # the head unit over ENET (sshd on hu-jacinto)

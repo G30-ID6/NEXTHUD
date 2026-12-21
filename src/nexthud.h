@@ -5554,7 +5554,7 @@ void playSideEntry(u32 &seq) {
 
 void run() {
   g_log = logLine;
-  logLine("nexthud: NEXTHUD loop start (G30-NEXTHUD v1.2 beta)");
+  logLine("nexthud: NEXTHUD loop start (G30-NEXTHUD v1.2-test3)");
   if (!clockInit()) {
     logLine("nexthud: no clock_gettime: not started");
     return;
@@ -5851,7 +5851,32 @@ void run() {
       } else if (!up)
         tGap = 0;
     }
-    bool want = !off && (up ? liveOpen : live) && !st.bmw && !legacy && fails < 6;
+    // v1.2-test3 (the driver's photos: a green, then a white line on the HUD right after an install's restart, before NEXTHUD opened
+    // again; the cluster stays on through a head unit restart and kept what our guidance left): restart.sh asks us to close first
+    // (/dev/shmem/nexthud.quit): the HUD closed as when switched off (the captured cancel: the cluster drops the picture), the
+    // answer /dev/shmem/nexthud.closed, then no opening again (the head unit restarts within seconds)
+    alignas(8) static bool quitting = false;
+    alignas(8) static u32 tQuit = 0;
+    alignas(8) static char qb[4];
+    if (quitting && now - tQuit > 60000) {  // no restart came (it failed): the HUD ours again
+      quitting = false;
+      logLine("nexthud: no restart came within 60 s: opening again");
+    }
+    if (!quitting && readFile("/dev/shmem/nexthud.quit", qb, sizeof qb) >= 0) {
+      quitting = true;
+      tQuit = now ? now : 1;
+      unlink("/dev/shmem/nexthud.quit");
+      if (up) {
+        closeWhy("a restart of the head unit (restart.sh): the HUD cleared first", st);
+        closeAll(!st.bmw);
+        up = false;
+      } else
+        logLine("nexthud: a restart of the head unit (restart.sh): the HUD was not open");
+      int cfd = open("/dev/shmem/nexthud.closed", 0x101, 0666);  // O_WRONLY | O_CREAT
+      if (cfd >= 0)
+        write(cfd, "1\n", 2), close(cfd);
+    }
+    bool want = !off && (up ? liveOpen : live) && !st.bmw && !legacy && fails < 6 && !quitting;
     if (up && !want) {
       closeWhy(off ? "off (menu)" : st.bmw ? "a BMW route, no cancel" : legacy ? "a route with the KOMBI's own arrows (기존 경로 안내)" : "CarPlay gone (no state for 15 s)", st);
       closeAll(!st.bmw);

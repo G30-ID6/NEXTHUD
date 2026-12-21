@@ -41,6 +41,15 @@ if [ -n "$old" ] && [ "$old" != "$$" ] && kill -0 "$old" 2>/dev/null; then
 fi
 echo $$ > $RUNNING
 
+# v1.2-test3: NEXTHUD clears the HUD before the restart (the cluster stays on and kept its last picture: a stray line on the HUD
+# until NEXTHUD opened again): asked by /dev/shmem/nexthud.quit, answered by /dev/shmem/nexthud.closed; at most 5 s (an older
+# NEXTHUD without this, or none running, does not answer: the restart goes on)
+rm -f /dev/shmem/nexthud.closed
+echo 1 > /dev/shmem/nexthud.quit 2>/dev/null
+w=0
+while [ $w -lt 5 ] && [ ! -f /dev/shmem/nexthud.closed ]; do sleep 1; w=$((w + 1)); done
+if [ -f /dev/shmem/nexthud.closed ]; then log "NEXTHUD cleared the HUD"; else log "NEXTHUD did not answer in 5 s: restarting anyway"; fi
+rm -f /dev/shmem/nexthud.quit /dev/shmem/nexthud.closed
 log "flushing the files"
 if [ -f $P/libcpprobe.so ]; then
   CPM_SYNC=1 LD_PRELOAD=$P/libcpprobe.so /bin/cat < /dev/null >> $LOG 2>&1
