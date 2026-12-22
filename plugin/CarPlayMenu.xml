@@ -102,9 +102,6 @@
       <raAction id="804"/>
       <raAction id="805"/>
       <raAction id="806"/>
-      <hmiAction id="471" target="480"/>
-      <hmiAction id="473" target="490"/>
-      <hmiAction id="475" target="500"/>
       <hmiAction id="952" target="950"/>
       <hmiAction id="1000" target="1010"/>
       <raAction id="1001"/>
@@ -137,6 +134,7 @@
       <raAction id="1172"/>
       <raAction id="1173"/>
       <raAction id="1102"/>
+      <raAction id="1207"/>
       <raAction id="481"/>
       <raAction id="482"/>
       <raAction id="483"/>
@@ -441,7 +439,6 @@
       <raBoolModel id="808"/>
       <raBoolModel id="809"/>
       <raBoolModel id="810"/>
-      <textIdModel id="472" textId="114"><synonyms/></textIdModel>
       <textIdModel id="474" textId="115"><synonyms/></textIdModel>
       <textIdModel id="476" textId="116"><synonyms/></textIdModel>
       <raBoolModel id="485"/>
@@ -478,6 +475,7 @@
       <raBoolModel id="1176"/>
       <raBoolModel id="1177"/>
       <raBoolModel id="1103"/>
+      <raBoolModel id="1208"/>
       <raBoolModel id="488"/>
       <raBoolModel id="505"/>
       <raBoolModel id="506"/>
@@ -501,9 +499,7 @@
       <raBoolModel id="562"/>
       <raBoolModel id="563"/>
       <raBoolModel id="564"/>
-      <textIdModel id="489" textId="117"><synonyms/></textIdModel>
       <textIdModel id="491" textId="118"><synonyms/></textIdModel>
-      <textIdModel id="492" textId="119"><synonyms/></textIdModel>
       <textIdModel id="493" textId="155"><synonyms/></textIdModel>
       <textIdModel id="954" textId="150"><synonyms/></textIdModel>
       <textIdModel id="980" textId="175"><synonyms/></textIdModel>
@@ -519,22 +515,16 @@
       <textIdModel id="1033" textId="161"><synonyms/></textIdModel>
       <textIdModel id="1025" textId="162"><synonyms/></textIdModel>
       <textIdModel id="1051" textId="163"><synonyms/></textIdModel>
-      <textIdModel id="1052" textId="164"><synonyms/></textIdModel>
-      <textIdModel id="1086" textId="171"><synonyms/></textIdModel>
       <textIdModel id="1098" textId="163"><synonyms/></textIdModel>
       <textIdModel id="1099" textId="173"><synonyms/></textIdModel>
       <textIdModel id="1114" textId="178"><synonyms/></textIdModel>
       <textIdModel id="1115" textId="179"><synonyms/></textIdModel>
       <textIdModel id="1120" textId="175"><synonyms/></textIdModel>
-      <textIdModel id="1132" textId="182"><synonyms/></textIdModel>
       <textIdModel id="1124" textId="180"><synonyms/></textIdModel>
       <textIdModel id="1136" textId="184"><synonyms/></textIdModel>
       <textIdModel id="1137" textId="170"><synonyms/></textIdModel>
-      <textIdModel id="1134" textId="183"><synonyms/></textIdModel>
       <textIdModel id="1104" textId="174"><synonyms/></textIdModel>
       <textIdModel id="1054" textId="176"><synonyms/></textIdModel>
-      <textIdModel id="1056" textId="167"><synonyms/></textIdModel>
-      <textIdModel id="1085" textId="170"><synonyms/></textIdModel>
       <textIdModel id="1073" textId="168"><synonyms/></textIdModel>
       <textIdModel id="1055" textId="165"><synonyms/></textIdModel>
       <textIdModel id="1164" textId="186"><synonyms/></textIdModel>
@@ -548,6 +538,7 @@
       <textIdModel id="1179" textId="194"><synonyms/></textIdModel>
       <textIdModel id="1180" textId="195"><synonyms/></textIdModel>
       <textIdModel id="1181" textId="196"><synonyms/></textIdModel>
+      <textIdModel id="1209" textId="205"><synonyms/></textIdModel>
       <textIdModel id="509" textId="120"><synonyms/></textIdModel>
       <textIdModel id="510" textId="121"><synonyms/></textIdModel>
       <textIdModel id="525" textId="122"><synonyms/></textIdModel>
@@ -576,6 +567,7 @@
           <button action="400" id="410" model="401" text=""/>
           <button action="405" id="411" model="406" text=""/>
           <checkbox action="108" id="111" model="109" text="" textModel="110"/>
+          <checkbox action="1207" id="1210" model="1208" text="" textModel="1209"/>
         </components>
       </hmiState>
       <hmiState id="175" text="Lane row from" textModel="177">
@@ -678,7 +670,6 @@
       <hmiState id="1050" text="HUD theme" textModel="1055">
         <components>
           <radiobutton action="1041" id="1061" model="1045" text="" textModel="1051"/>
-          <radiobutton action="1042" id="1062" model="1046" text="" textModel="1052"/>
           <radiobutton action="1121" id="1123" model="1122" text="" textModel="1124"/>
           <radiobutton action="1044" id="1163" model="1048" text="" textModel="1164"/>
           <button action="1168" id="1182" model="1179" text=""/>
@@ -728,15 +719,6 @@
           <radiobutton action="804" id="931" model="808" text="" textModel="812"/>
           <radiobutton action="805" id="932" model="809" text="" textModel="813"/>
           <checkbox action="467" id="470" model="468" text="" textModel="469"/>
-        </components>
-      </hmiState>
-      <hmiState id="480" text="Car picture" textModel="472">
-        <components>
-          <radiobutton action="481" id="603" model="485" text="" textModel="489"/>
-          <radiobutton action="482" id="1131" model="486" text="" textModel="1132"/>
-          <radiobutton action="483" id="605" model="487" text="" textModel="492"/>
-          <radiobutton action="484" id="1074" model="488" text="" textModel="1056"/>
-          <radiobutton action="1129" id="1133" model="1130" text="" textModel="1134"/>
         </components>
       </hmiState>
       <hmiState id="950" text="Greeting phrase" textModel="980">

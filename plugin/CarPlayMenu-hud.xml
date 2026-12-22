@@ -61,9 +61,7 @@
     <raAction id="1004" />
     <hmiAction id="1040" target="1050" />
     <raAction id="1041" />
-    <raAction id="1042" />
     <raAction id="1044" />
-    <raAction id="1129" />
     <raAction id="1121" />
     <raAction id="1070" />
     <raAction id="1090" />
@@ -79,10 +77,7 @@
     <raAction id="1170" />
     <raAction id="1171" />
     <raAction id="1102" />
-    <raAction id="481" />
-    <raAction id="482" />
-    <raAction id="483" />
-    <raAction id="484" />
+    <raAction id="1207" />
     <raAction id="960" />
     <raAction id="961" />
     <raAction id="962" />
@@ -223,18 +218,12 @@
     <raBoolModel id="807" />
     <raBoolModel id="808" />
     <raBoolModel id="809" />
-    <textIdModel id="472" textId="114">
-      <synonyms />
-    </textIdModel>
     <textIdModel id="474" textId="115">
       <synonyms />
     </textIdModel>
     <textIdModel id="476" textId="116">
       <synonyms />
     </textIdModel>
-    <raBoolModel id="485" />
-    <raBoolModel id="486" />
-    <raBoolModel id="487" />
     <raBoolModel id="965" />
     <raBoolModel id="966" />
     <raBoolModel id="967" />
@@ -244,9 +233,7 @@
     <raBoolModel id="1007" />
     <raBoolModel id="1008" />
     <raBoolModel id="1045" />
-    <raBoolModel id="1046" />
     <raBoolModel id="1048" />
-    <raBoolModel id="1130" />
     <raBoolModel id="1122" />
     <raBoolModel id="1071" />
     <raBoolModel id="1094" />
@@ -260,7 +247,7 @@
     <raBoolModel id="1174" />
     <raBoolModel id="1175" />
     <raBoolModel id="1103" />
-    <raBoolModel id="488" />
+    <raBoolModel id="1208" />
     <raBoolModel id="505" />
     <raBoolModel id="506" />
     <raBoolModel id="518" />
@@ -277,12 +264,6 @@
     <raBoolModel id="562" />
     <raBoolModel id="563" />
     <raBoolModel id="564" />
-    <textIdModel id="489" textId="117">
-      <synonyms />
-    </textIdModel>
-    <textIdModel id="492" textId="119">
-      <synonyms />
-    </textIdModel>
     <textIdModel id="954" textId="150">
       <synonyms />
     </textIdModel>
@@ -322,9 +303,6 @@
     <textIdModel id="1051" textId="163">
       <synonyms />
     </textIdModel>
-    <textIdModel id="1052" textId="164">
-      <synonyms />
-    </textIdModel>
     <textIdModel id="1098" textId="163">
       <synonyms />
     </textIdModel>
@@ -337,9 +315,6 @@
     <textIdModel id="1115" textId="179">
       <synonyms />
     </textIdModel>
-    <textIdModel id="1132" textId="182">
-      <synonyms />
-    </textIdModel>
     <textIdModel id="1124" textId="180">
       <synonyms />
     </textIdModel>
@@ -349,16 +324,10 @@
     <textIdModel id="1137" textId="170">
       <synonyms />
     </textIdModel>
-    <textIdModel id="1134" textId="183">
-      <synonyms />
-    </textIdModel>
     <textIdModel id="1104" textId="174">
       <synonyms />
     </textIdModel>
     <textIdModel id="1054" textId="176">
-      <synonyms />
-    </textIdModel>
-    <textIdModel id="1056" textId="167">
       <synonyms />
     </textIdModel>
     <textIdModel id="1073" textId="168">
@@ -398,6 +367,9 @@
       <synonyms />
     </textIdModel>
     <textIdModel id="1181" textId="196">
+      <synonyms />
+    </textIdModel>
+    <textIdModel id="1209" textId="205">
       <synonyms />
     </textIdModel>
     <textIdModel id="509" textId="120">
@@ -440,6 +412,7 @@
         <button action="400" id="410" model="401" text="" />
         <button action="405" id="411" model="406" text="" />
         <checkbox action="108" id="111" model="109" text="" textModel="110" />
+        <checkbox action="1207" id="1210" model="1208" text="" textModel="1209" />
       </components>
     </hmiState>
     <hmiState id="402" text="Update from USB" textModel="401">
@@ -497,7 +470,6 @@
     <hmiState id="1050" text="HUD theme" textModel="1055">
       <components>
         <radiobutton action="1041" id="1061" model="1045" text="" textModel="1051" />
-        <radiobutton action="1042" id="1062" model="1046" text="" textModel="1052" />
         <radiobutton action="1121" id="1123" model="1122" text="" textModel="1124" />
         <radiobutton action="1044" id="1163" model="1048" text="" textModel="1164" />
         <button action="1168" id="1182" model="1179" text="" />
@@ -547,15 +519,6 @@
         <radiobutton action="804" id="931" model="808" text="" textModel="812" />
         <radiobutton action="805" id="932" model="809" text="" textModel="813" />
         <checkbox action="467" id="470" model="468" text="" textModel="469" />
-      </components>
-    </hmiState>
-    <hmiState id="480" text="Car picture" textModel="472">
-      <components>
-        <radiobutton action="481" id="603" model="485" text="" textModel="489" />
-        <radiobutton action="482" id="1131" model="486" text="" textModel="1132" />
-        <radiobutton action="483" id="605" model="487" text="" textModel="492" />
-        <radiobutton action="484" id="1074" model="488" text="" textModel="1056" />
-        <radiobutton action="1129" id="1133" model="1130" text="" textModel="1134" />
       </components>
     </hmiState>
     <hmiState id="950" text="Greeting phrase" textModel="980">

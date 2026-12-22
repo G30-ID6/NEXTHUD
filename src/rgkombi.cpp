@@ -408,6 +408,10 @@ alignas(8) const char kNhState[] = "/dev/shmem/nexthud.state";
 alignas(8) const char kNhAlive[] = "/dev/shmem/nexthud.alive";
 alignas(8) const char kNhRelease[] = "/dev/shmem/nexthud.release";  // v3.6: NEXTHUD gave the HUD away on purpose
 alignas(8) char g_nhWarn[96];
+// v1.5: how far the BMW navigation says its warning is (its own distance text, 0x0A info 0x1D000006 "500", unit byte 3 = m; it comes
+// just before the warning's text and then every 50 m), and when it came; -1 none
+alignas(8) int g_nhWarnD = -1;
+alignas(8) u32 g_nhWarnDT = 0;
 alignas(8) u32 g_nhGen;  // v1.0: how often the CarPlay arrows stepped aside for NEXTHUD (each time after drawing something of ours)
 void nhWarnText(const char *t) {
   u32 i = 0;
@@ -489,9 +493,9 @@ __attribute__((noinline)) void nhWrite(u32 now, const char *cfg, bool got, bool 
   rg_devname_get(who, sizeof who);  // v1.0: the iPhone's name, for the greeting
   if (n > 0 && (u32)n + 400 < sizeof buf)
     n += snprintf(buf + n, sizeof buf - (u32)n, "warn=%d\nwarn_s=%s\nsong=%s\nartist=%s\nplay=%u\ngen=%u\nspeed=%d\nlat=%d\nlon=%d\ncourse=%d\nwho=%s\n"
-                  "warn_n=%u\nlane_live=%u\nlane_own=%u\n",  // v3.5: the BMW navigation's rewrites under its warning; the lanes' kind
+                  "warn_n=%u\nlane_live=%u\nlane_own=%u\nwarn_d=%d\n",  // v3.5: the BMW navigation's rewrites under its warning; the lanes' kind
                   kombi::alert().on ? 1 : 0, kombi::alert().on ? g_nhWarn : "", title, artist, stat, g_nhGen, speed, lat, lon, crs, who,
-                  kombi::alert().bmwDesc, got ? v->lanes_live : 0u, got ? v->lanes_own : 0u);
+                  kombi::alert().bmwDesc, got ? v->lanes_live : 0u, got ? v->lanes_own : 0u, kombi::alert().on ? g_nhWarnD : -1);
   if (n <= 0 || (u32)n + 24 >= sizeof buf)
     return;
   bool same = true;  // no memcmp: nothing new imported into mm-ipod
@@ -759,6 +763,21 @@ struct Alert {
     kombi::alert().live = true;
     tLast = now;
   }
+  // v1.5: digits, a 0, the unit byte 3 (m) after the BOM; anything else (km, a section's average speed) is no distance
+  __attribute__((noinline)) static void warnDist(const u8 *b, u32 n, u32 now) {
+    for (u32 i = 16; i + 5 < n; i++) {
+      if (b[i] != 0xfe || b[i + 1] != 0xff)
+        continue;
+      int v = 0;
+      u32 k = i + 2, digits = 0;
+      for (; k + 2 < n && !b[k] && b[k + 1] >= '0' && b[k + 1] <= '9' && digits < 5; k += 2, digits++)
+        v = v * 10 + (b[k + 1] - '0');
+      bool ok = digits && k + 2 < n && !b[k] && !b[k + 1] && b[k + 2] == 3 && v >= 10 && v <= 3000;
+      g_nhWarnD = ok ? v : -1;
+      g_nhWarnDT = now;
+      return;
+    }
+  }
   __attribute__((noinline)) void packet(u32 now) {
     const u8 *b = pkt;
     u32 n = pn;
@@ -778,6 +797,8 @@ struct Alert {
       // warning showed, over NEXTHUD's picture): counted, so NEXTHUD puts its picture back after each (nexthud.state warn_n)
       if (sid == 0xb006 && mt == 0 && mid == 0x0a && be(m + 8, 2) == 0x0001 && kombi::alert().on)
         kombi::alert().bmwDesc++;
+      if (sid == 0xb006 && mt == 0 && mid == 0x0a && be(m + 8, 2) == 0x0001 && bn > 28 && be(m + 16 + 4, 4) == 0x1d000006)
+        warnDist(m + 16, bn, now);
       if (sid == 0xb006 && mt == 0 && mid == 0x0d) {
         alignas(8) static char t[96];
         int c = text(m + 16, bn, t, sizeof t);
@@ -789,6 +810,8 @@ struct Alert {
             if (bn >= 8 && m[16 + 4] == 0x25)
               a.warnId = be(m + 16 + 4, 4);  // G30-3.6: the warning model named (kombi.h warnLanes)
             nhWarnText(t);  // G30-3.9: NEXTHUD's state file
+            if (!a.on && now - g_nhWarnDT > 3000)
+              g_nhWarnD = -1;  // v1.5: an earlier warning's
             if (!a.on)
               snprintf(lb, sizeof lb, "kombi: car warning on: \"%.100s\"", t);
             else
@@ -797,6 +820,7 @@ struct Alert {
             stampLog(lb);
           } else if (a.on) {
             a.on = false;
+            g_nhWarnD = -1;
             a.endAt = now;
             a.ends++;
             stampLog("kombi: car warning ended");

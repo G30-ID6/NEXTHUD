@@ -769,18 +769,8 @@ def main():
     # v3.2: the turn signal on the front car (off / with the headlights lit); v1.1 beta: its lamps where the car has them
     front_signal_srcs()
     for name, src, lit in (('kCarSigL140', 'sig2_left.png', False), ('kCarSigR140', 'sig2_right.png', False),
-                           ('kCarHaz140', 'sig2_hazard.png', False), ('kCarSigLOn140', 'sig2_left.png', True),
-                           ('kCarSigROn140', 'sig2_right.png', True), ('kCarHazOn140', 'sig2_hazard.png', True)):
+                           ('kCarHaz140', 'sig2_hazard.png', False)):
         pic(name, *car_signal(src, lit, 140))
-    # v3.9: the front bumper close up (the colourful theme): the headlights, the grille, the intakes, 250 px wide, off / lit, with the
-    # turn signal
-    bumps = []
-    for nm, src, lit in (('kBumpOff', 'car_off.png', False), ('kBumpOn', 'car_off.png', True), ('kBumpL', 'sig2_left.png', False),
-                         ('kBumpR', 'sig2_right.png', False), ('kBumpH', 'sig2_hazard.png', False),
-                         ('kBumpLOn', 'sig2_left.png', True), ('kBumpROn', 'sig2_right.png', True),
-                         ('kBumpHOn', 'sig2_hazard.png', True)):
-        pic(nm, *car_signal(src, lit, 250, box=(0, 470, 1024, 729)))
-        bumps.append('&' + nm)
     # v3.25: the close-up theme's front car, 238 px wide (v3.26: 1.7 x kCarOff140, was 1.3): off / lit, with the turn signal
     for nm, src, lit in (('kCloseOff', 'car_off.png', False), ('kCloseL', 'sig2_left.png', False), ('kCloseR', 'sig2_right.png', False),
                          ('kCloseH', 'sig2_hazard.png', False), ('kCloseOn', 'car_off.png', True), ('kCloseLOn', 'sig2_left.png', True),
@@ -822,17 +812,6 @@ def main():
     lines.append('alignas(8) const PicZ kCloseZ[%d] = { %s };' % (len(cz), ', '.join('{ %d, %d, %sPal, %sRle, %d }' % (cw, ch, nm, nm, n) for nm, cw, ch, n, _ in cz)))
     print('close-up steps: %d bytes run-length coded (%d packed)' % (sum(c[3] for c in cz), sum(c[4] for c in cz)))
     lines.append('alignas(8) const Pic *const kClosePic[2][4] = { { &kCloseOff, &kCloseL, &kCloseR, &kCloseH }, { &kCloseOn, &kCloseLOn, &kCloseROn, &kCloseHOn } };')
-    # kBumpPic[headlights off / on][signal 0 none, 1 left, 2 right, 3 both]
-    lines.append('alignas(8) const Pic *const kBumpPic[2][4] = { { %s }, { %s } };' % (', '.join(bumps[0:1] + bumps[2:5]), ', '.join(bumps[1:2] + bumps[5:8])))
-    # v3.22: the same, 214 px wide, for the gear column at the left (the full width ran under it)
-    nb = []
-    for nm, src, lit in (('kBumpNOff', 'car_off.png', False), ('kBumpNOn', 'car_off.png', True), ('kBumpNL', 'sig2_left.png', False),
-                         ('kBumpNR', 'sig2_right.png', False), ('kBumpNH', 'sig2_hazard.png', False),
-                         ('kBumpNLOn', 'sig2_left.png', True), ('kBumpNROn', 'sig2_right.png', True),
-                         ('kBumpNHOn', 'sig2_hazard.png', True)):
-        pic(nm, *car_signal(src, lit, 214, box=(0, 470, 1024, 729)))
-        nb.append('&' + nm)
-    lines.append('alignas(8) const Pic *const kBumpPicN[2][4] = { { %s }, { %s } };' % (', '.join(nb[0:1] + nb[2:5]), ', '.join(nb[1:2] + nb[5:8])))
     # v3.2: the greeting's turn (intro_side.png, intro_sheet.png) with its wheels
     fr = intro_frames()
     lines.append('const int kIntroFrames = %d;' % len(fr))
@@ -849,7 +828,6 @@ def main():
         wy.append([r[1] for r in row] + [0] * (2 - len(row)))
         wp.append(['&kIntro%dW%dP%d' % (i, k, ph) if k < len(wl) else '0' for k in range(2) for ph in range(4)])
     lines.append('alignas(8) const Pic *const kIntroPic[%d] = { %s };' % (len(fr), ', '.join('&kIntro%d' % i for i in range(len(fr)))))
-    lines.append('alignas(8) const short kIntroYaw[%d] = { %s };' % (len(fr), ', '.join(str(f[0]) for f in fr)))
     lines.append('alignas(8) const short kIntroWheelN[%d] = { %s };' % (len(fr), ', '.join(str(v) for v in wn)))
     lines.append('alignas(8) const short kIntroWX[%d][2] = { %s };' % (len(fr), ', '.join('{ %d, %d }' % tuple(v) for v in wx)))
     lines.append('alignas(8) const short kIntroWY[%d][2] = { %s };' % (len(fr), ', '.join('{ %d, %d }' % tuple(v) for v in wy)))

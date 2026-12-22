@@ -2133,7 +2133,7 @@ const Tune kTunes[kTuneN] = {
   // G30-2.6: "Redraw after a warning": 1 = once 3 s after its end (default), 2 = 1.5 s and 6 s (rgkombi.cpp readTuning, each
   // route); two radio buttons on its page, the other two ids defined (actions 382, 383, models 386, 387) and never shown
   { "kombi_alert_redraw", 0, 380, 384, { 1, 2, 101, 102 }, 0, "Redraw after a warning" },
-  // v1.7: NEXTHUD (src/nexthud.h reads them every 2 s): the car picture (0 front, 1 side, 2 side with its wheels turning; three rows),
+  // v1.7: NEXTHUD (src/nexthud.h reads them every 2 s): the car picture (no page any more: it follows the theme; its place in the table kept),
   // the top / bottom info line with several items (0 in turn, 1 joined and scrolling; two rows); the fourth ids defined, never shown
   { "nexthud_car", 0, 481, 485, { 0, 4, 2, 3, 5 }, 0, "NEXTHUD: car picture", 1129, 1130 },  // v3.34: 4 front + close-up (its second radio, was 1 the plain side, never shown), 5 rear + close-up
   { "nexthud_top_mode", 0, 501, 505, { 0, 1, 2, 3 }, 0, "NEXTHUD: top line, several" },
@@ -2145,11 +2145,11 @@ const Tune kTunes[kTuneN] = {
   { "nexthud_speed_src", 0, 803, 807, { 0, 1, 2, 3 }, 0, "NEXTHUD: speed warning" },
   { "nexthud_greet", 0, 960, 965, { 0, 1, 5, 7 }, 0, "NEXTHUD: greeting phrase" },  // v2.9: 0 random (of 8), else a fixed phrase (1 행복한 하루, 5 풀악셀 안전, 7 GOOD VIBES)
   { "nexthud_gear_line", 0, 1001, 1005, { 0, 1, 2, 3 }, 0, "NEXTHUD: gear row" },   // v2.9: 0 off, 1 top line, 2 bottom line; v3.3: 3 a column left
-  // v1.1 beta: the cards theme (4, action 1043) gone from the menu (a kept 4 draws the basic theme); 1044 (was AR, 6) = 8 M TrackView
-  { "nexthud_theme", 0, 1041, 1045, { 0, 1, 4, 8, 7 }, 0, "NEXTHUD: HUD theme", 1121, 1122 },  // v3.38: 6 (AR) gone from the menu (its radio, 1044, not shown)  // v3.36: 7 the close-up (back as a theme: the car picture follows the theme)
-  // v3.14: a route: 0 as the theme draws it, 1 the KOMBI's own arrows (NEXTHUD closed during a route); two radios, the other ids unused
+  // 0 basic, 8 M TrackView (action 1044), 7 the close-up; the ids 1042, 1043 defined, never shown
+  { "nexthud_theme", 0, 1041, 1045, { 0, 0, 0, 8, 7 }, 0, "NEXTHUD: HUD theme", 1121, 1122 },
+  // v3.14: a route: 1 the KOMBI's own arrows (NEXTHUD closed during a route); two radios, the other ids unused
   // v1.1 beta: a fifth choice 9 = not shown (the usual screen stays during a route) (action 1143, model 1144)
-  { "nexthud_route_style", 0, 1090, 1094, { 5, 1, 6, 7, 9 }, 0, "NEXTHUD: route guidance", 1143, 1144 },  // v3.37: 5 basic (the carpet), 1 KOMBI, 6 floating, 7 cards; none / 0: the theme's (set with the theme)  // v3.11: 카펫, 네온, 카드형, 드라이브 모드 (컬러풀, 전투기 gone; 1080 / 1081 defined, unused)  // v3.9: AR 카펫, 네온, 전투기 HUD, 카드형, 컬러풀 (기본 gone)          // v3.4: the radios 기본 (2), AR 카펫 (0), 네온 (1)
+  { "nexthud_route_style", 0, 1090, 1094, { 5, 1, 6, 7, 9 }, 0, "NEXTHUD: route guidance", 1143, 1144 },  // v3.37: 5 basic (the carpet), 1 KOMBI, 6 floating, 7 cards; none / 0: basic
   // v1.1 beta: the distance screen from the parking sensors: 0 automatic, 1 in R only, 2 off (three radios; the fourth id unused)
   { "nexthud_near", 0, 1145, 1149, { 0, 1, 2, 3 }, 0, "NEXTHUD: distance screen" },
   // v1.3 beta: M TrackView's gauge: 0 at the top (the info lines below), 1 at the bottom (the info above, the gear small under the
@@ -2172,7 +2172,7 @@ struct Flip {  // on = no file (presentOn: on = the file, off by default; 1.6.5-
   const char *label;
   bool presentOn;
 };
-const int kFlipN = 24, kLaneFlipN = 5;  // v3.14: +nexthud_song_once  // v3.5: +nexthud_no_turn_rear  // the first kLaneFlipN: Lane row tuning (its "Recommended settings" resets these only)  // v2.9: +nexthud_legacy_route
+const int kFlipN = 25, kLaneFlipN = 5;  // v3.14: +nexthud_song_once  // v3.5: +nexthud_no_turn_rear  // the first kLaneFlipN: Lane row tuning (its "Recommended settings" resets these only)  // v2.9: +nexthud_legacy_route
 alignas(8) const Flip kFlips[kFlipN] = {
   { "kombi_lanes_single", 190, 192, "Shared lane arrows", false },
   { "kombi_no_dist_sync", 194, 196, "Sync lane position", false },
@@ -2200,6 +2200,7 @@ alignas(8) const Flip kFlips[kFlipN] = {
   { "nexthud_legacy_route", 1030, 1031, "NEXTHUD: legacy route guidance (KOMBI arrows)", true },
   { "nexthud_no_turn_rear", 1070, 1071, "NEXTHUD: turn signal: the car turns to its rear", false },
   { "nexthud_song_once", 1102, 1103, "NEXTHUD: the song only 5 s when it changes", true },  // v3.14  // v3.5: on (no file) = the front car turns  // v2.9: on = the flat maneuver arrow instead of the AR road
+  { "nexthud_no_cds", 1207, 1208, "Car data (gear, lamps, rpm; after a restart)", false },  // v1.5
 };
 const unsigned kActTuneReset = 202;
 const char *const kTuneOther[] = { "kombi_feed_ms", "kombi_feed_slow" };  // no menu row; "Recommended settings" removes it too
@@ -2232,18 +2233,14 @@ void cfgPath(const char *name, char *buf, unsigned cap) {
   snprintf(buf, cap, "%s/%s", kCfgDir, name);
 }
 // the radio button for the setting's file: none = the default; a value of no button (written by hand) = none lit
-const int kTuneTheme = 17, kTuneRoute = 18;
-// v3.37 (the driver: "the route arrows follow the theme, set apart too; a theme change changes them"): the theme's route style
-inline u32 themeRoute(u32 theme) { return theme == 1 || theme == 6 ? 6u : theme == 4 ? 7u : 5u; }
+const int kTuneTheme = 17, kTuneRoute = 18, kTuneMtvGauge = 20;
 int tuneLevel(int t);
 int routeLevel() {
   char p[128];
   cfgPath(kTunes[kTuneRoute].file, p, sizeof p);
   u32 v = flagGet(p) ? flagNum(p, 0, 0, 100000) : 0;
-  if (v != 1 && v != 9 && (v < 5 || v > 7)) {  // none yet (or the old 0, as the theme): the theme's (v1.1 beta: 9 not shown, its own)
-    int th = tuneLevel(kTuneTheme);
-    v = themeRoute(th >= 0 ? kTunes[kTuneTheme].val[th] : 0);
-  }
+  if (v != 1 && v != 9 && (v < 5 || v > 7))  // none yet (or the old 0): basic (v1.1 beta: 9 not shown, its own)
+    v = 5;
   for (int k = 0; k < tuneCount(kTuneRoute); k++)  // v1.1 beta: the fifth (표시 안 함) too (was 4: its tick never showed)
     if (kTunes[kTuneRoute].val[k] == v)
       return k;
@@ -2252,10 +2249,11 @@ int routeLevel() {
 int tuneLevel(int t) {
   if (t == kTuneRoute)
     return routeLevel();
-  if (t == kTuneTheme) {  // v3.38 (the driver: "delete the AR theme; floating stays as a route style"): a stored 6 shows as 기본
+  if (t == kTuneTheme) {  // the themes no longer there (1 .. 6) show as 기본
     char q[128];
     cfgPath(kTunes[t].file, q, sizeof q);
-    if (flagGet(q) && flagNum(q, 0, 0, 100000) == 6)
+    u32 kept = flagGet(q) ? flagNum(q, 0, 0, 100000) : 0;
+    if (kept != 7 && kept != 8)
       return 0;
   }
   char p[128];
@@ -2270,6 +2268,8 @@ int tuneLevel(int t) {
     return kTunes[t].def;
   }
   u32 v = flagNum(p, 0xffffffffu, 0, 100000);
+  if (t == kTuneMtvGauge && v == 2)  // a kept 2 (v1.5-test's second bottom one): the bottom one
+    v = 1;
   for (int k = 0; k < tuneCount(t); k++)
     if (kTunes[t].val[k] == v)
       return k;
@@ -2328,10 +2328,6 @@ bool setTune(int t, int k) {
     unlink(p);
   }
   tuneModels(t);
-  if (t == kTuneTheme) {  // v3.37: the route arrows go with the theme
-    writeNum(kTunes[kTuneRoute].file, themeRoute(kTunes[t].val[k]));
-    tuneModels(kTuneRoute);
-  }
   pokeNexthud();
   char b[160];
   snprintf(b, sizeof b, "CarPlayMenu: %s -> %s%u (%s)", kTunes[t].label, kTunes[t].val[k] || t >= kLaneTuneN ? "" : "off, ",
@@ -2491,10 +2487,10 @@ TUNE_STUB(20, 0)  // v1.3 beta: M TrackView's gauge
 TUNE_STUB(20, 1)
 TUNE_STUB(20, 2)
 TUNE_STUB(20, 3)
-TUNE_STUB(17, 0)  // v3.3: NEXTHUD HUD theme (AR carpet / neon)
+TUNE_STUB(17, 0)  // v3.3: NEXTHUD HUD theme
 TUNE_STUB(17, 1)
-TUNE_STUB(17, 2)  // v3.4: the classic look
-TUNE_STUB(17, 3)  // v3.7: fighter jet
+TUNE_STUB(17, 2)
+TUNE_STUB(17, 3)  // M TrackView
 TUNE_STUB(17, 4)  // v3.36: close-up
 #undef TUNE_STUB
 #define LINE_STUB(i)                                 \
@@ -2598,6 +2594,9 @@ bool onFlip22(void *, const bmw::Parcel &) {  // v3.5: NEXTHUD: the front car tu
 bool onFlip23(void *, const bmw::Parcel &) {  // v3.14: NEXTHUD: the song only 5 s when it changes
   return setFlip(23);
 }
+bool onFlip24(void *, const bmw::Parcel &) {  // v1.5: the car data on / off (after a restart)
+  return setFlip(24);
+}
 bool onFlip7(void *, const bmw::Parcel &) {  // G30-2.7: Lane position as before
   return setFlip(7);
 }
@@ -2696,7 +2695,7 @@ void *coreThread(void *) {
 // are looked up at run time (dlsym): a firmware without them only logs it, and the plugin still loads (a missing symbol would make
 // the HMI refuse the whole plugin). The values go to /dev/shmem/nexthud.car, which NEXTHUD (in mm-ipod) reads. File
 // nexthud_no_cds in the settings folder turns it off.
-alignas(8) const char *const kCdsProps[37] = { "controls.turnSignal", "controls.headlights", "controls.lights", "driving.gear",
+alignas(8) const char *const kCdsProps[17] = { "controls.turnSignal", "controls.headlights", "controls.lights", "driving.gear",
                                             "driving.brakeContact", "driving.mode",
                                             // v3.18: the parking sensors (the reverse view): each side's six zones, and their status
                                             "sensors.PDCRangeFront", "sensors.PDCRangeRear", "sensors.PDCStatus",
@@ -2709,18 +2708,10 @@ alignas(8) const char *const kCdsProps[37] = { "controls.turnSignal", "controls.
                                             "driving.shiftIndicator",
                                             // v3.43: S / M not in the gear nor the shift indicator (the M drive of 2026-12-18)
                                             "driving.drivingStyle",
-                                            // v3.50 (the driver: "a gear test button, for when I can"): candidates for the lever's D / S / M,
-                                            // logged only (never in the car file): their changes with the time, the test's every change
-                                            "controls.startStopStatus", "controls.startStopLEDs", "controls.cruiseControl", "driving.DSCActive",
-                                            "driving.keyPosition", "driving.parkingBrake", "driving.clutchPedal", "driving.FDRControl",
-                                            "driving.ecoTip", "driving.ecoRange", "driving.ecoRangeWon", "driving.electricalPowerDistribution",
-                                            "engine.info", "engine.status", "engine.electricVehicleMode", "vehicle.statePWF", "vehicle.fasStatus",
-                                            "driving.acceleratorPedal", "driving.speedActual", "driving.acceleration",
-                                            // v3.66 (the driver: "the floating arrows turning with the car"): the steering wheel's
-                                            // angle, logged only (once a second): does it come, how often, its units
-                                            "driving.steeringWheel" };  // v3.11: the drive mode (the drive theme)  // v3.5: the brake (the rear car's brake lights)
-enum { kCdsTurn, kCdsHead, kCdsLights, kCdsGear, kCdsBrake, kCdsMode, kCdsPdcF, kCdsPdcR, kCdsPdcS, kCdsRpm, kCdsTorque, kCdsMode35, kCdsPdcF2, kCdsPdcR2, kCdsShift, kCdsStyle, kCdsCand0,
-       kCdsFast0 = kCdsCand0 + 17, kCdsN = kCdsCand0 + 21, kCdsSpeed = kCdsCand0 + 18 };  // v3.82: driving.speedActual (km/h)  // v3.66: + the steering wheel (fast)  // v3.50: the lever candidates; the last three come many times a second
+                                            // v1.5: the 20 candidates of v3.50 / v3.66 (logged only: the lever, the pedal, the steering wheel ...)
+                                            // are gone: about half of all the values that came, none of them on the HUD
+                                            "driving.speedActual" };  // v3.82: the car's own speed, km/h
+enum { kCdsTurn, kCdsHead, kCdsLights, kCdsGear, kCdsBrake, kCdsMode, kCdsPdcF, kCdsPdcR, kCdsPdcS, kCdsRpm, kCdsTorque, kCdsMode35, kCdsPdcF2, kCdsPdcR2, kCdsShift, kCdsStyle, kCdsSpeed, kCdsN, kCdsCand0 = kCdsN, kCdsFast0 = kCdsN };  // v1.5: no candidates
 // v3.50: the gear lever test (menu Update and tools): its start (CLOCK_MONOTONIC ms, 0 none), in the car file for NEXTHUD's steps;
 // 5 s to get ready, seven steps of 15 s, 5 s "done" (nexthud.h kGtTotal; v3.72: S and M only)
 const u32 kGtTotal = 115000;
@@ -2903,21 +2894,46 @@ void cdsWrite() {
   close(fd);
 }
 
-// the CDS callback (plugin thread): the value's UTF-16 JSON as ASCII into its slot, logged (the first 40 of each, then every 200th)
+// v1.5: every plugin's callbacks run on the HMI's few shared "Looper" threads (libCoreFramework's dispatcher, above the HMI's main
+// thread). Only the one at the head of its idle list takes due work; when that one misses its wake-up it sleeps on (60 s) while the
+// others go round with a wait of 0 and starve the whole HMI: the watchdog then restarts the head unit (another car, 2026-12-21 / 22:
+// two Loopers at 40 % each, two asleep; the same analysis in NBT-AAD's PR #370). So: the callback below only puts the value into a
+// ring (no file, no log), our own thread (carThread) does the rest, and it kicks the Loopers every 2 s.
+struct CarEv {
+  u32 seq, i, ms, n;  // seq: the ticket + 1 once whole
+  char v[160];
+};
+const u32 kRing = 128;
+alignas(8) CarEv g_ring[kRing];
+alignas(8) volatile u32 g_ringHead = 0;
+alignas(8) volatile bool g_carThread = false;  // our thread runs
+alignas(8) bool g_carDirty = false;
+bool carTake(u32 i, u32 now, const char *nv, u32 n);
+// the CDS callback (a Looper thread; two may run at once): the value's UTF-16 JSON as ASCII into the ring
 bool cdsChanged(void *obj, const void *val) {
   u32 i = (u32)(unsigned long)obj;
-  if (i >= kCdsN)
+  if (i >= kCdsN || !g_carThread)
     return true;
   const u16 *p = val ? *(const u16 *const *)val : 0;  // BasicString's first member: its characters
-  char *d = g_cdsVal[i];
-  alignas(8) char nv[160];
+  u32 t = __sync_fetch_and_add(&g_ringHead, 1u);
+  CarEv &e = g_ring[t & (kRing - 1)];
+  e.seq = 0;
+  __sync_synchronize();
   u32 n = 0;
-  while (p && p[n] && n + 1 < sizeof nv) {
+  while (p && p[n] && n + 1 < sizeof e.v) {
     u16 c = p[n];
-    nv[n] = (c >= 0x20 && c < 0x7f) ? (char)c : '?';
+    e.v[n] = (c >= 0x20 && c < 0x7f) ? (char)c : '?';
     n++;
   }
-  nv[n] = 0;
+  e.v[n] = 0;
+  e.i = i, e.ms = hud::nowMs(), e.n = n;
+  __sync_synchronize();
+  e.seq = t + 1;
+  return true;
+}
+// a value taken from the ring (carThread): into its slot, logged (the first 40 of each, then every 200th)
+bool carTake(u32 i, u32 now, const char *nv, u32 n) {
+  char *d = g_cdsVal[i];
   bool same = true;  // v3.50: the candidates logged only when they change
   for (u32 k = 0; k <= n; k++) {
     if (d[k] != nv[k])
@@ -2925,16 +2941,40 @@ bool cdsChanged(void *obj, const void *val) {
     d[k] = nv[k];
   }
   u32 c = ++g_cdsCount[i];
-  u32 now = hud::nowMs();
   if (i == kCdsTurn)
     hazardSeen(cdsNum(nv, "turnSignal"), now);  // v3.68
   bool inTest = g_gtStart && now - g_gtStart < kGtTotal + 5000;  // v3.50: during the gear test every change, with the time
   bool want;
-  if (i >= kCdsCand0)
-    want = (c == 1 || !same) && (i < kCdsFast0 || now - g_cdsLogMs[i] >= 1000) && (inTest || c <= 600);
+  if (i == kCdsSpeed)
+    want = (c == 1 || !same) && now - g_cdsLogMs[i] >= 1000 && c <= 600;
   else
     want = c <= (i == kCdsGear ? 400u : i == kCdsBrake ? 100u : ((i >= kCdsPdcF && i <= kCdsPdcS) || i >= kCdsPdcF2) ? 300u : 40u) || c % 200 == 0 ||
            (inTest && !same && i != kCdsRpm && i != kCdsTorque);  // v3.18: the parking sensors 300 (their units, their no-object values)  // v3.5: the brake 100 (its form)  // v3.1: the gear 400 (every shift of a drive: the D gear numbers)
+  // v1.5 (another car's restarts, the HMI's threads busy: are our values the cause?): how many of each came, once a minute
+  alignas(8) static u32 tSum = 0, sumWas[kCdsN];
+  if (!tSum)
+    tSum = now ? now : 1;
+  else if (now - tSum >= 60000) {
+    alignas(8) char sb[240];
+    int sn = snprintf(sb, sizeof sb, "CarPlayMenu: t=%u CDS in %u s:", now / 1000, (now - tSum) / 1000);
+    u32 all = 0;
+    for (u32 k = 0; k < (u32)kCdsN; k++) {
+      u32 dc = g_cdsCount[k] - sumWas[k];
+      sumWas[k] = g_cdsCount[k];
+      all += dc;
+      if (dc && sn > 0 && sn < (int)sizeof sb - 48) {
+        const char *nm = kCdsProps[k];
+        for (const char *q = nm; *q; q++)
+          if (*q == '.')
+            nm = q + 1;
+        sn += snprintf(sb + sn, sizeof sb - (u32)sn, " %s %u", nm, dc);
+      }
+    }
+    if (sn > 0 && sn < (int)sizeof sb - 16)
+      snprintf(sb + sn, sizeof sb - (u32)sn, ", all %u", all);
+    logLine(sb);
+    tSum = now;
+  }
   if (want) {
     g_cdsLogMs[i] = now;
     alignas(8) char b[240];
@@ -2963,7 +3003,7 @@ bool cdsChanged(void *obj, const void *val) {
     return true;  // v3.50: the candidates are not in the car file (and the fast ones would rewrite it many times a second)
   if (i == kCdsSpeed) {  // v3.82: the car's own speed in the car file (NEXTHUD: M at a standstill; the GPS's is 0 in a car park),
     static u32 lastSpeed = 0, speedWas = 0xffffffffu;  // at most every 200 ms, at once from or to 0
-    u32 t = hud::nowMs();
+    u32 t = now;
     u32 v = (u32)cdsNum(g_cdsVal[kCdsSpeed], "speedActual");
     bool edge = (v == 0) != (speedWas == 0);
     speedWas = v;
@@ -2975,13 +3015,240 @@ bool cdsChanged(void *obj, const void *val) {
   // 1 kB write and a close on the HMI's thread)
   if (i == kCdsRpm || i == kCdsTorque) {
     static u32 lastEngine = 0;
-    u32 t = hud::nowMs();
+    u32 t = now;
     if (t - lastEngine < 100)
       return true;
     lastEngine = t;
   }
-  cdsWrite();
+  g_carDirty = true;  // v1.5: written by carThread, once a pass
   return true;
+}
+
+// ---- v1.5: the Loopers' kick and watch (carThread) ------------------------------------------------------------------------------
+typedef int (*NameFn)(int, char *, int);
+typedef int (*PrioFn)(int, int);
+typedef int (*CpuFn)(int, int *);
+NameFn g_nameOf;    // pthread_getname_np
+PrioFn g_setPrio;   // pthread_setschedprio
+CpuFn g_cpuClock;   // pthread_getcpuclockid
+alignas(8) int g_loopTid[8];
+alignas(8) u32 g_loopN = 0;
+alignas(8) void *g_kickVtbl[5];
+alignas(8) RunObj g_kick;
+alignas(8) volatile u32 g_kickRan = 0;
+void kickRun(void *) { __sync_fetch_and_add(&g_kickRan, 1u); }  // on a Looper thread: only counts
+// the HMI's Looper threads by their name (once, some seconds after the start)
+void loopFind() {
+  g_loopN = 0;
+  if (!g_nameOf)
+    return;
+  for (int t = 1; t <= 64 && g_loopN < 8; t++) {
+    alignas(8) char nm[104];
+    for (u32 k = 0; k < sizeof nm; k++)
+      nm[k] = 0;
+    if (g_nameOf(t, nm, (int)sizeof nm - 1) != 0)
+      continue;
+    static const char want[] = "bmw::Looper";
+    u32 k = 0;
+    while (want[k] && nm[k] == want[k])
+      k++;
+    if (!want[k])
+      g_loopTid[g_loopN++] = t;
+  }
+}
+// each Looper's CPU time in 10 ms steps, into v; false: not known here
+bool loopCpu(u32 *v) {
+  if (!g_cpuClock || !g_loopN)
+    return false;
+  for (u32 k = 0; k < g_loopN; k++) {
+    alignas(8) int clk = 0;
+    alignas(8) hud_timespec ts;
+    v[k] = 0;
+    if (g_cpuClock(g_loopTid[k], &clk) != 0 || clock_gettime(clk, &ts) != 0)
+      return false;
+    v[k] = (u32)ts.sec * 100u + (u32)ts.nsec / 10000000u;
+  }
+  return true;
+}
+// a line kept through a restart: <settings>/nexthud_looper.log (at most 20 a start; begun again past 8 KB)
+void loopNote(const char *s) {
+  logLine(s);
+  alignas(8) static u32 n = 0;
+  if (++n > 20)
+    return;
+  alignas(8) char p[128];
+  cfgPath("nexthud_looper.log", p, sizeof p);
+  int fd = open(p, O_WRONLY | O_CREAT | O_APPEND, 0666);
+  if (fd < 0)
+    return;
+  if (lseek(fd, 0, 2) > 8192) {
+    close(fd);
+    fd = open(p, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+    if (fd < 0)
+      return;
+  }
+  u32 l = 0;
+  while (s[l])
+    l++;
+  long w = write(fd, s, l);
+  w = write(fd, "\n", 1);
+  (void)w;
+  close(fd);
+}
+void loopPrio(int prio) {
+  u32 ok = 0;
+  for (u32 k = 0; g_setPrio && k < g_loopN; k++)
+    ok += g_setPrio(g_loopTid[k], prio) == 0;
+  alignas(8) char b[120];
+  snprintf(b, sizeof b, "CarPlayMenu: Looper threads: priority %d set on %u of %u", prio, ok, g_loopN);
+  loopNote(b);
+}
+// what came last before a stall, for the note
+void loopWhat(char *b, u32 cap, u32 now) {
+  int n = snprintf(b, cap, "CarPlayMenu: before it:");
+  for (u32 q = 0; q < 6 && n > 0 && n < (int)cap - 40; q++) {
+    u32 h = g_ringHead;
+    if (h <= q)
+      break;
+    const CarEv &e = g_ring[(h - 1 - q) & (kRing - 1)];
+    if (e.i < kCdsN)
+      n += snprintf(b + n, cap - (u32)n, " %s %u ms ago;", kCdsProps[e.i], now - e.ms);
+  }
+}
+void *carThread(void *) {
+  u32 tail = 0, ranAt = 0, tKick = 0, tWait = 0, retries = 0, tLow = 0, worst = 0, slow = 0, t0 = hud::nowMs(), tMin = t0;
+  alignas(8) static u32 cpuWas[8], cpuNow[8];
+  bool have = false, noted = false, sent = false, told = false;
+  u32 tPass = t0, evLast = 0;
+  for (;;) {
+    usleep(50000);
+    u32 now = hud::nowMs();
+    // this thread itself stood still (the head unit's standby, or held up): the waits start again, no false "stuck"
+    if (now - tPass > 2000) {
+      alignas(8) char b[120];
+      snprintf(b, sizeof b, "CarPlayMenu: t=%u our thread stood still %u ms (standby?): the Looper watch starts again", now / 1000, now - tPass);
+      logLine(b);
+      tKick = tWait = now;
+      if (tLow)
+        tLow = now ? now : 1;
+    }
+    tPass = now;
+    // the values that came
+    alignas(8) static CarEv ev;
+    for (u32 g = 0; g < kRing; g++) {
+      u32 h = g_ringHead;
+      if (h == tail)
+        break;
+      if (h - tail > kRing - 8)  // we were held up: the oldest ones are overwritten
+        tail = h - (kRing - 8);
+      const CarEv &e = g_ring[tail & (kRing - 1)];
+      if (e.seq != tail + 1) {
+        if ((int)(e.seq - (tail + 1)) > 0) {
+          tail++;
+          continue;
+        }
+        break;  // being written: at the next pass
+      }
+      __sync_synchronize();
+      memcpy(&ev, &e, sizeof ev);
+      __sync_synchronize();
+      if (e.seq == tail + 1 && ev.i < kCdsN && ev.n < sizeof ev.v) {
+        if (evLast && (int)(ev.ms - evLast) < 0)  // two came at once, their times the other way round
+          ev.ms = evLast;
+        evLast = ev.ms;
+        carTake(ev.i, ev.ms, ev.v, ev.n);
+      }
+      tail++;
+    }
+    if (g_carDirty) {
+      g_carDirty = false;
+      cdsWrite();
+    }
+    // the kick: an empty job every 2 s. A Looper that missed its wake-up gets a new one with it; not run within 300 ms: again
+    if (now - t0 < 10000)
+      continue;
+    if (!g_loopN && !noted) {
+      noted = true;
+      loopFind();
+      alignas(8) char b[160];
+      snprintf(b, sizeof b, "CarPlayMenu: Looper watch: %u threads (first %d), name %s, priority %s, cpu %s", g_loopN, g_loopN ? g_loopTid[0] : 0,
+               g_nameOf ? "yes" : "no", g_setPrio ? "yes" : "no", g_cpuClock ? "yes" : "no");
+      logLine(b);
+    }
+    u32 ran = g_kickRan;
+    if (sent && ran != ranAt) {  // it ran: the Loopers are awake
+      u32 took = now - tWait;
+      if (took > worst)
+        worst = took;
+      if (retries) {
+        slow++;
+        alignas(8) char b[160];
+        snprintf(b, sizeof b, "CarPlayMenu: t=%u Looper: the empty job ran after %u ms and %u more kicks", now / 1000, took, retries);
+        if (took >= 1000)
+          loopNote(b);  // kept on the disk only when it was held up over 1 s (20 lines a start: short delays would fill them)
+        else
+          logLine(b);
+      }
+      sent = false;
+      retries = 0;
+      tKick = now;
+    }
+    if (!sent) {
+      if (now - tKick >= 2000) {
+        tKick = tWait = now;
+        sent = true;
+        told = false;
+        ranAt = ran;
+        g_post(g_app, &g_kick, 1);
+      }
+    } else if (now - tKick >= (retries < 40 ? 300u : 5000u)) {
+      tKick = now;
+      retries++;
+      if (retries == 1) {
+        alignas(8) char b[120];
+        snprintf(b, sizeof b, "CarPlayMenu: t=%u Looper: an empty job waits %u ms: kicked again", now / 1000, now - tWait);
+        logLine(b);
+      }
+      if (!told && now - tWait >= 1000) {
+        told = true;
+        alignas(8) char b[320];
+        alignas(8) hud_timespec wall;
+        u32 u = clock_gettime(0, &wall) == 0 ? (u32)wall.sec + 9 * 3600 : 0;
+        snprintf(b, sizeof b, "CarPlayMenu: t=%u (%02u:%02u:%02u KST) Looper STUCK? an empty job waits %u ms, %u kicks", now / 1000, u / 3600 % 24,
+                 u / 60 % 60, u % 60, now - tWait, retries);
+        loopNote(b);
+        loopWhat(b, sizeof b, now);
+        loopNote(b);
+      }
+      g_post(g_app, &g_kick, 1);
+    }
+    // still stuck after 3 s: the Loopers below everything else, so that they cannot starve the HMI; back 10 s after they are well
+    if (sent && now - tWait >= 3000 && !tLow) {
+      tLow = now ? now : 1;
+      loopPrio(9);
+    } else if (tLow && sent && now - tWait >= 3000)
+      tLow = now ? now : 1;
+    else if (tLow && now - tLow >= 10000) {
+      tLow = 0;
+      loopPrio(11);
+    }
+    // once a minute: one line (the Loopers' CPU time, the slowest kick)
+    if (now - tMin >= 60000) {
+      alignas(8) char b[240];
+      int n = snprintf(b, sizeof b, "CarPlayMenu: t=%u Looper: kick at most %u ms, late %u;", now / 1000, worst, slow);
+      if (loopCpu(cpuNow)) {
+        for (u32 k = 0; k < g_loopN && n > 0 && n < (int)sizeof b - 24; k++) {
+          u32 dc = have ? cpuNow[k] - cpuWas[k] : cpuNow[k];
+          n += snprintf(b + n, sizeof b - (u32)n, " %d %u.%02u s", g_loopTid[k], dc / 100, dc % 100);
+          cpuWas[k] = cpuNow[k];
+        }
+        have = true;
+      }
+      logLine(b);
+      tMin = now, worst = 0, slow = 0;
+    }
+  }
+  return 0;
 }
 
 void cdsRegister() {
@@ -2992,7 +3259,7 @@ void cdsRegister() {
     dl.stub = &cdsChanged;
     g_cdsAdd(g_app, nm, 0, dl);
   }
-  logLine("CarPlayMenu: CDS: turnSignal, headlights, lights, gear, brakeContact, mode, PDCRangeFront / Rear (and 2), PDCStatus, the engine, 20 lever candidates, the steering wheel registered");
+  logLine("CarPlayMenu: CDS: turnSignal, headlights, lights, gear, brakeContact, mode, PDCRangeFront / Rear (and 2), PDCStatus, the engine, the speed registered");
 }
 void runNoop(void *) {}
 void runRun(void *) {  // the plugin thread, 1.5 s after onInit (as the open plugins do: the connector is up by then)
@@ -3036,6 +3303,19 @@ void cdsStart(bmw::PluginApp *self) {
   g_runVtbl[3] = (void *)&runNoop;
   g_runVtbl[4] = (void *)&runRun;
   g_run.vptr = g_runVtbl + 2;
+  memcpy(g_kickVtbl, g_runVtbl, sizeof g_kickVtbl);
+  g_kickVtbl[4] = (void *)&kickRun;
+  g_kick.vptr = g_kickVtbl + 2;
+  g_nameOf = (NameFn)cdsSym("pthread_getname_np");
+  g_setPrio = (PrioFn)cdsSym("pthread_setschedprio");
+  g_cpuClock = (CpuFn)cdsSym("pthread_getcpuclockid");
+  int ct;
+  g_carThread = true;
+  if (pthread_create(&ct, 0, carThread, 0) != 0) {
+    g_carThread = false;
+    logLine("CarPlayMenu: CDS: our thread could not be started: off");
+    return;
+  }
   g_post(self, &g_run, 1500);
 }
 
@@ -3107,7 +3387,7 @@ bool appOnInit(bmw::PluginApp *self) {
         d.stub = tunes[t][k];
         self->addHandler(tuneAction(t, k), d);
       }
-    static const Stub flips[kFlipN] = { onFlip0, onFlip1, onFlip2, onFlip3, onFlip4, onFlip5, onFlip6, onFlip7, onFlip8, onFlip9, onFlip10, onFlip11, onFlip12, onFlip13, onFlip14, onFlip15, onFlip16, onFlip17, onFlip18, onFlip19, onFlip20, onFlip21, onFlip22, onFlip23 };
+    static const Stub flips[kFlipN] = { onFlip0, onFlip1, onFlip2, onFlip3, onFlip4, onFlip5, onFlip6, onFlip7, onFlip8, onFlip9, onFlip10, onFlip11, onFlip12, onFlip13, onFlip14, onFlip15, onFlip16, onFlip17, onFlip18, onFlip19, onFlip20, onFlip21, onFlip22, onFlip23, onFlip24 };
     for (int f = 0; f < kFlipN; f++) {
       bmw::ActionDelegate d;
       d.object = self;

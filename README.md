@@ -6,15 +6,17 @@ BMW G30(NBT EVO, iDrive 6)의 순정 HUD에 iPhone CarPlay 길안내를 그림�
 
 > **주의.** 이 프로젝트는 개인 학습·취미용이다. 본인 소유 차량에서만, 본인 책임으로 사용해야 한다. 헤드유닛, 차량, 보증에 생기는 일과 각 지역 법규를 지키는 책임은 모두 사용자에게 있다. 운전 중에는 절대 조작하지 않는다. 어떤 보증도 하지 않는다([LICENSE](LICENSE) 참고).
 
-현재 버전: **G30-NEXTHUD v1.4 beta**
+현재 버전: **G30-NEXTHUD v1.5 beta**
+
+> **⚠️ v1.5 beta: 재부팅 방지.** 주행 중 헤드유닛이 저절로 재부팅되던 문제의 유력한 원인(화면의 공용 스레드가 멈추는 순정 결함)을 찾아 막는 장치를 넣었다. **이전 버전을 쓰고 있으면 업데이트를 권한다.** 실차 주차 시험은 마쳤고, 재부팅을 겪은 차의 장시간 주행은 아직 확인 중이다. 자세한 내용은 [CHANGELOG.md](CHANGELOG.md)에 있다.
 
 ## 1. 무엇을 하는가
 
 ### 가. HUD 그림 표시
 
-1) **경로 안내**: TMAP 등 CarPlay 내비가 보내는 회전 정보를 HUD 테마에 맞는 화살표로 그린다. 300 m 안에서만 좌우 회전 화살표를, 그보다 멀면 직진을 보여 주어 안내가 겹치지 않게 했다. 도로 이름과 차로 표시를 함께 띄우고, 목적지까지 남은 거리는 아래쪽 막대로 보여 준다.
-2) **HUD 테마**: 기본·네온·클로즈업·**M TrackView**. M TrackView는 평소에 회전계 막대와 기어를, 시작할 때 삼색 줄 인트로를 보여 주고(게이지 위치는 **M TrackView 게이지 위치**에서 위·아래로 고른다), 길안내는 고른 길안내 방식을 따른다. 길안내 모양은 **길안내 방식**에서 따로 고르며, **표시 안 함**을 고르면 길안내 중에도 평소 화면이 그대로 나온다.
-3) **차 그림**: 정면, 옆모습 + 바퀴 돌기, 뒷모습, 클로즈업 등. CarPlay 연결 때 시작 인사와 함께 차가 들어오는 장면, 도착 때 목적지 핀으로 다가가는 장면을 보여 준다. 깜빡이를 켜면 뒷모습으로 바꿔 표시할 수 있다.
+1) **경로 안내**: TMAP 등 CarPlay 내비가 보내는 회전 정보를 고른 길안내 방식의 화살표로 그린다. 300 m 안에서만 좌우 회전 화살표를, 그보다 멀면 직진을 보여 주어 안내가 겹치지 않게 했다. 도로 이름과 차로 표시를 함께 띄우고, 목적지까지 남은 거리는 아래쪽 막대로 보여 준다.
+2) **HUD 테마**: 기본·클로즈업·**M TrackView**. M TrackView는 평소에 회전계 막대와 기어를, 시작할 때 삼색 줄 인트로를 보여 주고(게이지 위치는 **M TrackView 게이지 위치**에서 위·아래로 고른다), 길안내는 고른 길안내 방식을 따른다. 길안내 모양은 **길안내 방식**에서 따로 고르며, **표시 안 함**을 고르면 길안내 중에도 평소 화면이 그대로 나온다.
+3) **차 그림**: 테마에 따라 정면 또는 클로즈업. CarPlay 연결 때 시작 인사와 함께 차가 들어오는 장면, 도착 때 목적지 핀으로 다가가는 장면을 보여 준다. 깜빡이를 켜면 뒷모습으로 바꿔 표시할 수 있다.
 4) **과속 경고**: 순정 내비 경고, 경찰청 단속카메라 데이터, 또는 둘 다(순정 우선) 중에서 고른다. 문구는 제한속도를 앞에 둔 한 가지 꼴("80km/h 구간", "80km/h · 250m", "30km/h 보호구역")이며, 줄이 좁으면 짧게 줄인다. 구간단속은 끝 카메라를 지나거나 다른 길로 빠지면 끝난다.
 5) **거리 경고**: 주차 센서로 가까운 물체를 보여 주는 화면. 자동(경로 안내가 없고 앞쪽 가운데 센서가 가까울 때), R 기어에서만, 끄기 중에서 고른다.
 6) **평상시 정보**: 경로가 없을 때 시간, 날짜, 노래·가수, 지역(시군구), 주행시간, 주행거리 중 원하는 항목을 윗줄·아랫줄에 따로 골라 번갈아 또는 이어서 보여 준다.
@@ -25,7 +27,7 @@ BMW G30(NBT EVO, iDrive 6)의 순정 HUD에 iPhone CarPlay 길안내를 그림�
 Media/Radio > **CarPlay 고급 설정**에서 모든 기능을 켜고 끈다. 설정 파일을 직접 만들 필요가 없다.
 
 1) **NEXTHUD**: HUD 테마, 길안내 방식, 화면 정보, 시작 인사(인트로 보여주기), 기어 표시, 과속 경고, 거리 경고
-2) **업데이트 · 관리**: USB로 새 버전 설치, 이전 버전으로 되돌리기, HUD 디버그 로그
+2) **업데이트 · 관리**: USB로 새 버전 설치, 이전 버전으로 되돌리기, HUD 디버그 로그, 차량 데이터 받기
 3) 메뉴에서 현재 버전을 확인할 수 있다.
 
 ### 다. USB 업데이트와 로그
@@ -54,7 +56,7 @@ Media/Radio > **CarPlay 고급 설정**에서 모든 기능을 켜고 끈다. �
 
 ### 나. 처음 설치
 
-1) [Releases](https://github.com/G30-ID6/NEXTHUD/releases/latest)에서 `G30_NEXTHUD_v1.4beta_install.zip`을 받는다.
+1) [Releases](https://github.com/G30-ID6/NEXTHUD/releases/latest)에서 `G30_NEXTHUD_v1.5beta_install.zip`을 받는다.
 2) G30 HUD Installer 앱에서 이 zip을 골라 설치하거나, 컴퓨터에서 zip을 풀고 그 폴더에서 아래를 실행한다.
 
 ```bash
@@ -96,7 +98,7 @@ python3 -m unittest discover -s tests         # 테스트 (macOS / Linux, clang 
 ## 5. 출처와 감사
 
 1) **[nbtevo-carplay-advanced](https://github.com/st1ng/nbtevo-carplay-advanced)**: 이 프로젝트의 바탕. HMI 플러그인, CarPlay 길안내 해석, 설치 프로그램, 메뉴 구조를 그대로 이어받았다. 원본 기여자들에게 감사한다.
-2) **[NBT-AAD](https://github.com/Sq00ky/Supra-iDrive6-Android-Auto)** (nanaisu): HMI 플러그인 인터페이스, MOST/DSI, Ethernet KOMBI 길안내 구조(`src/kombi.h`, `src/kombitemplate.h`)
+2) **[NBT-AAD](https://github.com/Sq00ky/Supra-iDrive6-Android-Auto)** (nanaisu): HMI 플러그인 인터페이스, MOST/DSI, Ethernet KOMBI 길안내 구조(`src/kombi.h`, `src/kombitemplate.h`), 재부팅 원인 분석(PR #370)
 3) **[NBT-AAD USB Tools](https://github.com/Yalozo/nbt-aad-usb-tools)** (Yalozo): 설치 전 점검 방식
 4) **[Mapbox Navigation SDK for iOS](https://github.com/mapbox/mapbox-navigation-ios)** v0.40.0: 회전·차로 그림(ISC)
 5) **경찰청 전국무인교통단속카메라표준데이터** (공공데이터포털 15028200): 과속 경고

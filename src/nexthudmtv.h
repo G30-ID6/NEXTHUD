@@ -51,6 +51,8 @@ alignas(8) u32 g_mtvOverT = 0;    // the last pass
 bool mtvSpeeding(int speed10) {  // speed10: km/h x10, -1 not known
   if (!g_w.on)
     return false;
+  if (g_w.over)  // v1.5: the car says so itself
+    return true;
   int lim = g_w.lim > 0 ? g_w.lim : g_own.on ? g_own.lim : 0;
   return lim > 0 && speed10 >= 0 && speed10 > lim * 10;
 }
@@ -141,21 +143,35 @@ void mtvIdle(const State &st, const Info &in, u32 now) {
   if (in.mtvBottom) {  // v1.3 beta (the driver): the gauge at the bottom (ending above row ~140, the HUD's sight there), the info
     // lines at the top (inside the turn signals' arrows, which come to the top corners), the gear small under the gauge's right end
     mtvBand(g_mtvRpm, 78, 256);
-    u32 n = lineItems(st, in, 1, nullptr, nullptr);
-    drawItems(n, in.mode[0], 44, 178, 2, 0, lineKey(st, in, 1), now);
-    fadeSides(44, 178, 2, 30, 16);
+    u32 n;
+    if (!warnLine(44, 178, 2)) {
+      n = lineItems(st, in, 1, nullptr, nullptr);
+      g_noEnds = true;
+      drawItems(n, in.mode[0], 44, 178, 2, 0, lineKey(st, in, 1), now);
+      g_noEnds = false;
+      fadeSides(44, 178, 2, 30, 16);
+    }
     n = lineItems(st, in, 2, nullptr, nullptr);
+    g_noEnds = true;
     drawItems(n, in.mode[1], 44, 178, 31, 0, lineKey(st, in, 2), now);
+    g_noEnds = false;
     fadeSides(44, 178, 31, 28, 16);
     mtvGear(102, kMid);
     return;
   }
   mtvBand(g_mtvRpm, 20, 256);
-  u32 n = lineItems(st, in, 1, nullptr, nullptr);
-  drawItems(n, in.mode[0], 20, 242, kInfoY, 0, lineKey(st, in, 1), now);
-  fadeSides(20, 242, kInfoY, 30, 16);
+  u32 n;
+  if (!warnLine(20, 237, kInfoY)) {  // v1.5: the warning in the top line's place
+    n = lineItems(st, in, 1, nullptr, nullptr);
+    g_noEnds = true;
+    drawItems(n, in.mode[0], 20, 242, kInfoY, 0, lineKey(st, in, 1), now);
+    g_noEnds = false;
+    fadeSides(20, 242, kInfoY, 30, 16);
+  }
   n = lineItems(st, in, 2, nullptr, nullptr);
+  g_noEnds = true;
   drawItems(n, in.mode[1], 50, 172, kSongY, 0, lineKey(st, in, 2), now);
+  g_noEnds = false;
   fadeSides(50, 172, kSongY, 28, 16);
   mtvGear(38);
 }

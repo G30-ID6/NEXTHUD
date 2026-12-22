@@ -223,6 +223,13 @@ boot.sh (from /bin/start_screen.sh): path-manager links for the layout, carplay.
   installer's scan in the plugin folder (`build.tab`, `loadBuildTab`) when its `hmi` line is exactly the running version line; else
   **menu only**: nothing is written into the HMI. Log: `/dev/shmem/carplaymenu.log` (`HMI build scanned (build.tab)`).
 
+- **The HMI's shared Loopers (NEXTHUD v1.5)**: every plugin's callbacks run on 4 `bmw::Looper` threads (libCoreFramework, priority 11,
+  above the HMI's main thread at 10). Only the one at the head of the idle list takes due work; when it misses its wake-up, the others
+  go round with a wait of 0 and starve the HMI until the watchdog restarts the unit (NBT-AAD PR #370; a 2103-520 car's HmiMain3D dump
+  shows it). So: a callback only stores its value (`cdsChanged` -> `g_ring`), `carThread` does the files and logs, kicks the Loopers
+  every 2 s, and lowers them to 9 when held up for 3 s. Never write a file, log or wait in a callback. Log: `nexthud_looper.log`.
+  In the car so far: parked only (17 minutes, no stall); that it stops the restarts is not proven yet.
+
 ## HMI code patches and hooks
 
 - **Writing code** (`patchWords`): HmiMain3D's text cannot be made writable, so each page is replaced by a private anonymous copy

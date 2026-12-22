@@ -127,7 +127,32 @@ LGEN=${CPM_LGEN:-/dev/shmem/carplaymenu-usblog.gen}
 # v1.9: the beat: a number the logger writes anew at every look (waiting for a stick or writing to it, at most 60 s apart), read
 # by rgkombi.cpp usbLogKeep: unchanged for 5 minutes = no logger, one is started again (boot.sh usblog)
 LBEAT=${CPM_LBEAT:-/dev/shmem/carplaymenu-usblog.beat}
+# v1.5 (another car: up to four loggers at once, each copying everything again): started again by NEXTHUD while the last logger still
+# lives (only slow, its beat late): that one goes on, no second. Four times in a row (12 minutes without a beat): it hangs, it is
+# ended and a new one starts. Any other run ends the old one first.
+LSTALL=${CPM_LSTALL:-/dev/shmem/carplaymenu-usblog.stall}
+SKIPLOG=
 if [ -z "$CPM_DIR" ] || [ -n "$CPM_USBLOG" ]; then
+  op=$(cat $LPID 2>/dev/null)
+  case "$op" in ''|*[!0-9]*) op= ;; esac
+  if [ -n "$op" ] && kill -0 "$op" 2>/dev/null && isksh "$op"; then
+    if [ "$ONLY" = usblog ]; then
+      sb=; sn=0; [ -f $LSTALL ] && read sb sn < $LSTALL
+      cb=$(cat $LBEAT 2>/dev/null); cb=${cb##* }
+      case "$sn" in ''|*[!0-9]*) sn=0 ;; esac
+      [ "$sb" = "$cb" ] || sn=0
+      sn=$((sn + 1)); echo "$cb $sn" > $LSTALL
+      if [ $sn -lt 4 ]; then
+        SKIPLOG=1; log "USB log: the logger (pid $op) is still there, only slow: no second one ($sn)"
+      else
+        kill -9 "$op" 2>/dev/null; rm -f $LSTALL; log "USB log: the logger (pid $op) hung 12 minutes: ended, a new one"
+      fi
+    else
+      kill -9 "$op" 2>/dev/null
+    fi
+  fi
+fi
+if [ -z "$SKIPLOG" ] && { [ -z "$CPM_DIR" ] || [ -n "$CPM_USBLOG" ]; }; then
   TOK="$$.$(date +%H%M%S 2>/dev/null)"
   echo "$TOK" > $LGEN
   rm -f /dev/shmem/nexthud.test  # v1.3: a signal test cut short (its logger gone) leaves nothing on the HUD
@@ -330,7 +355,7 @@ if [ -z "$CPM_DIR" ] || [ -n "$CPM_USBLOG" ]; then
           # logs a minute old): the small logs first, put in place at once; then rghook.log, and rghook.log.1 only when it changed
           for f in /dev/shmem/carplaymenu.log /dev/shmem/nexthud.log /dev/shmem/carplaymenu-routeguidance /dev/shmem/nexthud.state \
                    /dev/shmem/nexthud.car /dev/shmem/kombi_alert.err /dev/shmem/kombi_cap.pcap.err /dev/shmem/kombi_cap.pcap.err.old \
-                   "$ULOG" "$ULOG.old" "$D/boot_pending" "$D/cluster"; do
+                   "$ULOG" "$ULOG.old" "$D/boot_pending" "$D/cluster" "$D/nexthud_fail.log" "$D/nexthud_looper.log"; do
             [ -f "$f" ] && cp -f "$f" "$S/${f##*/}.new" 2>/dev/null
             beat  # v3.77: alive while copying (the keeper started a second logger after 90 s without a beat: 2026-12-19 14:40 .. 14:47)
           done
@@ -349,6 +374,8 @@ if [ -z "$CPM_DIR" ] || [ -n "$CPM_USBLOG" ]; then
           flush
         }
         R1WAS=
+        fkey() { set -- "${1##*/}" $(ls -l "$1" 2>/dev/null); FS=$6; FK="$1 $6 $7 $8 $9"; case "$FS" in ''|*[!0-9]*) FS=0 ;; esac; }  # v1.5
+        DSEEN='|'; [ -f "$U/dumps_seen.txt" ] && while IFS= read -r l; do DSEEN="$DSEEN$l|"; done < "$U/dumps_seen.txt"
         copyall
         echo "$S" > /dev/shmem/nexthud.logdir  # v3.71: NEXTHUD knows a logger is there (the gear test's copy)
         t=0; s0=$SECONDS
@@ -377,25 +404,32 @@ if [ -z "$CPM_DIR" ] || [ -n "$CPM_USBLOG" ]; then
           [ $t = 3 ] && hastest && sigtest  # v1.3; v1.9: TEST in any case, in NEXTHUD_LOG or at the stick's top
           # v2.7: detached with a 25 s hard kill, so a blocking read can never stall the logger (v2.6 hung here at 1 min)
           [ $t = 1 ] && { probe 1 & pp=$!; ( sleep 25; kill -9 $pp 2>/dev/null ) & }
-          [ $t = 5 ] && { probe 5 & pp=$!; ( sleep 25; kill -9 $pp 2>/dev/null ) & }
           # v2.2: with TEST the interfaces' sample after the signal test (at 2 minutes it took 3 .. 5 minutes, and the test "in
           # 1 minute" came 4 .. 6 minutes late)
-          [ $t = 2 ] && ! hastest && sample 1
+          # v1.5: without TEST no samples of the interfaces any more (minutes of tcpdump, for the turn signal's source: known since v3.0)
           [ $t = 6 ] && hastest && sample 1
-          [ $t = 10 ] && sample 2
+          # v1.5: no more sloginfo, process list and KOMBI copies every 5 minutes, no per-thread times by pidin (the menu plugin writes one
+          # line a minute itself): the memory of the processes we live in, every 5 minutes
           if [ $((t % 5)) = 0 ]; then
-            sloginfo > "$S/sloginfo.txt.new" 2>&1  # v3.28: put in place by copyall
-            { echo "== $t min $(date 2>/dev/null)"; pidin -F '%a %b %N %p %J %B' 2>/dev/null | lim 60; } >> "$S/hogs.txt" 2>&1  # G30-3.9: hogs has no -i here
-            for f in /dev/shmem/kombi_cap.pcap /dev/shmem/kombi_cap.pcap.old; do [ -f $f ] && cp -f $f "$S/${f##*/}.new" 2>/dev/null; done
+            { echo "== $t min $(date 2>/dev/null)"; pidin info 2>/dev/null | lim 4
+              for p in mm-ipod HmiMain3D cat; do pidin -P $p mem 2>/dev/null | lim 12; done; } >> "$S/mem.txt" 2>&1
           fi
-          # v1.1 beta (a user's head unit reset three times, cause unknown): the memory of the processes we live in, every minute
-          # (a slow leak shows as a growing line), and every crash dump or watchdog report the unit wrote, copied once by its name
-          { echo "== $t min $(date 2>/dev/null)"; pidin info 2>/dev/null | lim 4
-            for p in mm-ipod HmiMain3D Connectivity cat; do pidin -P $p mem 2>/dev/null | lim 12; done; } >> "$S/mem.txt" 2>&1
+          # the head unit's crash dumps and watchdog reports, each once: v1.5: also over the folders (dumps_seen.txt beside them: name,
+          # size, date), and none over 3 MB (scp.core, 47 MB, was copied into every folder again: 738 of 825 MB)
           for f in /var/dump/* /var/dumps/* /fs/sda1/dump/*; do
             [ -f "$f" ] || continue
+            [ -f "$S/dumps/${f##*/}" ] && continue
+            fkey "$f"
+            case "$DSEEN" in *"|$FK|"*) continue ;; esac
+            DSEEN="$DSEEN$FK|"
             mkdir -p "$S/dumps" 2>/dev/null
-            [ -f "$S/dumps/${f##*/}" ] || cp -f "$f" "$S/dumps/${f##*/}" 2>/dev/null
+            if [ "$FS" -gt 3145728 ]; then
+              echo "${f##*/}: $FS bytes: not copied (over 3 MB)" >> "$S/dumps/not_copied.txt"
+            else
+              cp -f "$f" "$S/dumps/${f##*/}" 2>/dev/null || { rm -f "$S/dumps/${f##*/}"; continue; }
+            fi
+            echo "$FK" >> "$U/dumps_seen.txt"
+            beat
           done
           copyall  # v3.28: every log, safely (copied as .new, flushed, then put in place)
           s0=$SECONDS  # v1.9: from here (a sample or the signal test takes minutes of its own)
