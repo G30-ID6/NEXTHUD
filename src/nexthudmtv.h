@@ -42,6 +42,31 @@ void mtvTint(int rpm, int *c) {
   for (int i = 0; i < 3; i++)
     c[i] = kMtvCol[k][i] + ((kMtvCol[k + 1][i] - kMtvCol[k][i]) * f >> 8);
 }
+// v1.4 (the driver: "the gauge red while speeding"; of the two he saw, the lit part alone): over the limit of a warning (the car's
+// or a camera's, as the menu says; a warning with no limit, or no speed known: its own colours), the lit part turns red in 0.2 s, its brightness
+// breathing every 0.6 s; back to its own colours in 0.25 s. The unlit part, the gear and the lines stay as they are
+alignas(8) int g_mtvOver = 0;     // how far red: 0 .. 256
+alignas(8) int g_mtvOverLv = 256;  // the red's brightness now: 184 .. 256
+alignas(8) u32 g_mtvOverT = 0;    // the last pass
+bool mtvSpeeding(int speed10) {  // speed10: km/h x10, -1 not known
+  if (!g_w.on)
+    return false;
+  int lim = g_w.lim > 0 ? g_w.lim : g_own.on ? g_own.lim : 0;
+  return lim > 0 && speed10 >= 0 && speed10 > lim * 10;
+}
+void mtvOverStep(bool over, u32 now) {
+  u32 dt = now - g_mtvOverT;
+  if (!g_mtvOverT || dt > 1000)  // another screen was on meanwhile (a route, reverse): at once
+    g_mtvOver = over ? 256 : 0;
+  else
+    g_mtvOver += over ? (int)(dt * 256 / 200) : -(int)(dt * 256 / 250);
+  g_mtvOver = g_mtvOver < 0 ? 0 : g_mtvOver > 256 ? 256 : g_mtvOver;
+  g_mtvOverT = now ? now : 1;
+  if (g_mtvOver) {
+    g_mtvOverLv = 220 + (hud::isin((int)(now % 600u) * 3 / 5) * 36 >> 10);
+    g_fastUntil = now + 200;
+  }
+}
 // the band lit to rpm (0 .. 9999), faded by a256 (0 .. 256), its top-left at (10, y0)
 void mtvBand(int rpm, int y0, u32 a256) {
   const MtvBand &b = kMtvBand;
@@ -71,6 +96,11 @@ void mtvBand(int rpm, int y0, u32 a256) {
       const int *tc = g_mtvColMode == 2 ? zone[rp[dx]] : tw;
       for (int c = 0; c < 3; c++) {
         int lit = g_mtvColMode ? (int)lp[dx * 3 + c] * (tc[c] > 255 ? 256 : tc[c] + 1) >> 8 : (int)lp[dx * 3 + c];
+        if (g_mtvOver) {  // v1.4: speeding: the lit picture's own light in red
+          alignas(8) static const int kOver[3] = { 256, 26, 18 };
+          int lm = lp[dx * 3] > lp[dx * 3 + 1] ? lp[dx * 3] : lp[dx * 3 + 1];
+          lit += (((lm * kOver[c] >> 8) * g_mtvOverLv >> 8) - lit) * g_mtvOver >> 8;
+        }
         int v = bp[dx * 3 + c] + ((lit - (int)bp[dx * 3 + c]) * al >> 8);
         v = v * (int)a256 >> 8;
         u8 &o = q[2 - c];  // BGRA
@@ -107,6 +137,7 @@ void mtvIdle(const State &st, const Info &in, u32 now) {
     g_mtvRpm = target;
   if (g_mtvRpm != was)
     g_fastUntil = now + 200;  // 40 ms frames while the needle moves
+  mtvOverStep(mtvSpeeding(st.speed), now);  // v1.4: red while speeding
   if (in.mtvBottom) {  // v1.3 beta (the driver): the gauge at the bottom (ending above row ~140, the HUD's sight there), the info
     // lines at the top (inside the turn signals' arrows, which come to the top corners), the gear small under the gauge's right end
     mtvBand(g_mtvRpm, 78, 256);

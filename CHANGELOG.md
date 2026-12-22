@@ -1,5 +1,15 @@
 # Changelog
 
+## G30-NEXTHUD v1.4 beta
+
+- The HUD no longer goes off and comes back (about 0.9 s) while CarPlay runs: a state written between NEXTHUD's clock and its read
+  had a time a few ms ahead, the unsigned age went round to 4 billion and read as "CarPlay gone (no state for 15 s)". A time ahead
+  of ours is fresh now; the state's age is logged at every close.
+- M TrackView: over the limit of a warning the lit part of the rev band turns red, its brightness breathing; back under the limit
+  its own colours again.
+- A warning with no limit in it ("과속주의"), or with the car's speed not known: no red any more (the headlights of the car
+  pictures and the M TrackView band stay as they are). With a limit as before: the headlights green under it, red over it.
+
 ## G30-NEXTHUD v1.3 beta
 
 - No stray green or white line on the HUD after an install or a menu restart: NEXTHUD clears the HUD (the guidance cancelled, so

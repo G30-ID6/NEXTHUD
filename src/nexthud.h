@@ -5562,7 +5562,7 @@ void playSideEntry(u32 &seq) {
 
 void run() {
   g_log = logLine;
-  logLine("nexthud: NEXTHUD loop start (G30-NEXTHUD v1.3 beta)");
+  logLine("nexthud: NEXTHUD loop start (G30-NEXTHUD v1.4 beta)");
   if (!clockInit()) {
     logLine("nexthud: no clock_gettime: not started");
     return;
@@ -5795,7 +5795,11 @@ void run() {
         g_songKey = key;
       g_songVisible = !info.songOnce || (g_songUntil && (int)(g_songUntil - now) > 0);
     }
-    bool live = st.t && now - st.t < 5000;  // the KOMBI worker writes at least once a second while CarPlay runs
+    // v1.4 (the driver: the HUD went off and came back three times, 2026-12-22 08:18:45 .. 08:19:14): a state written between our
+    // clock (now, above) and our read has a time a few ms ahead of now: now - st.t went round to 4 billion = "CarPlay gone", closed and
+    // opened again 0.9 s later. Signed: a time ahead of ours is fresh (as rgkombi.cpp nhAlive since v1.1)
+    int stAge = (int)(now - st.t);
+    bool live = st.t && stAge < 5000;  // the KOMBI worker writes at least once a second while CarPlay runs
     {  // v3.43 (the driver: "arrived, but no arrival screen: it ended"): a route that ends within 60 m of its end: "도착" 3 s
       alignas(8) static bool hadRoute = false;
       alignas(8) static int lastRem = -1;
@@ -5844,7 +5848,7 @@ void run() {
     // v3.72 (the driver: "at 14:21 the screen went off and came back": the state stopped 5 s, NEXTHUD closed and opened again 1 s
     // later): an open HUD stays through a gap of up to 15 s (no route or warning shown meanwhile: they would be stale); opening
     // still needs a live state
-    bool liveOpen = st.t && now - st.t < 15000;
+    bool liveOpen = st.t && stAge < 15000;
     {
       alignas(8) static u32 tGap = 0;
       if (up && !live && liveOpen) {
@@ -5888,6 +5892,11 @@ void run() {
     }
     bool want = !off && (up ? liveOpen : live) && !st.bmw && !legacy && fails < 6 && !quitting;
     if (up && !want) {
+      {  // v1.4: how old the state was, for the log
+        alignas(8) char m[96];
+        snprintf(m, sizeof m, "nexthud: closing: the state's time %u, ours %u: %d ms old", st.t, now, stAge);
+        logLine(m);
+      }
       closeWhy(off ? "off (menu)" : st.bmw ? "a BMW route, no cancel" : legacy ? "a route with the KOMBI's own arrows (기존 경로 안내)" : "CarPlay gone (no state for 15 s)", st);
       closeAll(!st.bmw);
       if (legacy && !off && !st.bmw)
@@ -6160,10 +6169,9 @@ void run() {
     g_turnNow = turn;
     lampEnvelopes(turn, now);  // v3.56: g_blinkLit (lit or fading), g_blinkE, g_blinkSweep, g_headE, g_brakeE
     {  // v3.60: the lamps at a warning (the car's or a camera's); v3.61 (the driver: "blinking, green under the limit, red over"):
-       // blinking 0.6 s (0.35 s lit), green under the limit, red over it (or no limit known)
+       // blinking 0.6 s (0.35 s lit), green under the limit, red over it; v1.4 beta (the driver: "not when the limit is not known"):
+       // with no limit in the warning ("과속주의"), or no speed known, the headlights stay as they are
       u32 tt = now % 600u;
-      g_lampWarn = g_w.on;
-      g_lampRed = g_w.on ? (tt < 350 ? 256u : 0u) : 0u;
       int lim = g_w.lim > 0 ? g_w.lim : 0;
       if (!lim) {  // the number in the car's text ("60 km/h구간")
         const char *q = g_w.text;
@@ -6175,7 +6183,9 @@ void run() {
       }
       if (!lim && g_own.on)
         lim = g_own.lim;
-      g_lampGreen = lim > 0 && st.speed >= 0 && st.speed <= lim * 10;
+      g_lampWarn = g_w.on && lim > 0 && st.speed >= 0;
+      g_lampRed = g_lampWarn && tt < 350 ? 256u : 0u;
+      g_lampGreen = g_lampWarn && st.speed <= lim * 10;
       if (g_w.on)
         g_fastUntil = now + 100;
     }
@@ -6269,8 +6279,8 @@ void run() {
       static u32 tRearAt = 0;
       bool held = tTurnStart && tTurnLast && tTurnLast - tTurnStart >= 4000;
       // v3.68 (the driver: "at a speed warning no turn signal: show it on the front, not the rear"): under a warning the front
-      bool want = plain && info.turnRear && held && now - tTurnLast < 300 && !g_lampWarn;
-      if (plain && g_rotRear && !want && !g_lampWarn && tRearAt && now - tRearAt < 1500)
+      bool want = plain && info.turnRear && held && now - tTurnLast < 300 && !g_w.on;
+      if (plain && g_rotRear && !want && !g_w.on && tRearAt && now - tRearAt < 1500)
         want = true;
       if (!plain)
         g_rotRear = false;  // a route or a warning: at once, no turn
