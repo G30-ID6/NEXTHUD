@@ -2036,7 +2036,7 @@ bool onSensHigh(void *, const bmw::Parcel &) {
 // and restarts the HMI and the CarPlay drivers through the system starter (starterPackageCtrl), which does not start them again by
 // itself. Without restart.sh the HMI is stopped directly.
 // v1.8: spawnl()'s path, arguments and the update's word 8-byte aligned too
-alignas(8) const char kKshPath[] = "/bin/ksh", kKshArg0[] = "ksh", kWhatUsb[] = "usb", kWhatBack[] = "back";
+alignas(8) const char kKshPath[] = "/bin/ksh", kKshArg0[] = "ksh", kWhatUsb[] = "usb", kWhatBack[] = "back", kWhatRemove[] = "remove";
 alignas(8) const char kRestartSh[] = "/var/opt/hmi/data/rw/Plugins/CarPlayMenu/restart.sh";  // v1.8: 8-byte aligned (spawnl)
 bool onRestart(void *, const bmw::Parcel &) {
   logLine("CarPlayMenu: Restart to apply -> restart.sh");
@@ -2063,7 +2063,7 @@ alignas(8) const char kUpdateSh[] = "/var/opt/hmi/data/rw/Plugins/CarPlayMenu/up
 // old way is still tried and its failure logged.
 const char *const kUpdateReq = "/dev/shmem/carplaymenu-update.req";
 const char *const kUpdatePid = "/dev/shmem/carplaymenu-update.pid";
-const unsigned kActUsb = 404, kActBack = 409;  // v1.1 beta: the gear lever test (1140, v3.50) gone
+const unsigned kActUsb = 404, kActBack = 409, kActRemove = 1211;  // v1.1 beta: the gear lever test (1140, v3.50) gone
 bool runUpdate(const char *what) {
   if (!flagGet(kUpdateSh)) {
     logLine("CarPlayMenu: update.sh missing: nothing done");
@@ -2098,6 +2098,10 @@ bool onUsbUpdate(void *, const bmw::Parcel &) {
 bool onGoBack(void *, const bmw::Parcel &) {
   logLine("CarPlayMenu: Go back to the previous version -> update.sh back");
   return runUpdate(kWhatBack);
+}
+bool onRemove(void *, const bmw::Parcel &) {  // v1.5.1 beta: the second of two pages asked first
+  logLine("CarPlayMenu: Remove the patch -> update.sh remove");
+  return runUpdate(kWhatRemove);
 }
 
 // ---- 1.6.5-lanes7: "Lane row tuning" (main menu, both menus): the Ethernet KOMBI's lane row (kombi.h), files in kCfgDir that
@@ -3432,6 +3436,10 @@ bool appOnInit(bmw::PluginApp *self) {
     g.object = self;
     g.stub = onGoBack;
     self->addHandler(kActBack, g);
+    bmw::ActionDelegate x;  // v1.5.1 beta
+    x.object = self;
+    x.stub = onRemove;
+    self->addHandler(kActRemove, x);
   }
   bool ok = self->onInit();  // non-virtual call = the base implementation
   cdsStart(self);  // v3.0: the car data for NEXTHUD (CDS), 1.5 s later on the plugin thread

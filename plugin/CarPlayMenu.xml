@@ -17,6 +17,10 @@
       <raAction id="404"/>
       <hmiAction id="405" target="407"/>
       <raAction id="409"/>
+      <raAction id="1211"/>
+      <hmiAction id="1212" target="1213"/>
+      <hmiAction id="1214" target="1215"/>
+      <hmiAction id="1216" target="1111"/>
       <combinedAction id="2">
         <actions>
           <raAction id="3"/>
@@ -215,6 +219,11 @@
       <textIdModel id="403" textId="97"><synonyms/></textIdModel>
       <textIdModel id="406" textId="98"><synonyms/></textIdModel>
       <textIdModel id="408" textId="99"><synonyms/></textIdModel>
+      <textIdModel id="1217" textId="206"><synonyms/></textIdModel>
+      <textIdModel id="1218" textId="207"><synonyms/></textIdModel>
+      <textIdModel id="1219" textId="208"><synonyms/></textIdModel>
+      <textIdModel id="1220" textId="209"><synonyms/></textIdModel>
+      <textIdModel id="1221" textId="210"><synonyms/></textIdModel>
       <textIdModel id="10" textId="1"><synonyms/></textIdModel>
       <textIdModel id="11" textId="2"><synonyms/></textIdModel>
       <raBoolModel id="12"/>
@@ -568,6 +577,7 @@
           <button action="405" id="411" model="406" text=""/>
           <checkbox action="108" id="111" model="109" text="" textModel="110"/>
           <checkbox action="1207" id="1210" model="1208" text="" textModel="1209"/>
+          <button action="1212" id="1222" model="1217" text=""/>
         </components>
       </hmiState>
       <hmiState id="175" text="Lane row from" textModel="177">
@@ -623,6 +633,17 @@
       <hmiState id="407" text="Previous version" textModel="406">
         <components>
           <button action="409" id="413" model="408" text=""/>
+        </components>
+      </hmiState>
+      <hmiState id="1213" text="Remove the patch" textModel="1217">
+        <components>
+          <button action="1214" id="1223" model="1218" text=""/>
+        </components>
+      </hmiState>
+      <hmiState id="1215" text="Really remove?" textModel="1219">
+        <components>
+          <button action="1216" id="1224" model="1220" text=""/>
+          <button action="1211" id="1225" model="1221" text=""/>
         </components>
       </hmiState>
       <hmiState id="418" text="NEXTHUD" textModel="415">

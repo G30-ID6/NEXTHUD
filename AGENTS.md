@@ -223,6 +223,10 @@ boot.sh (from /bin/start_screen.sh): path-manager links for the layout, carplay.
   installer's scan in the plugin folder (`build.tab`, `loadBuildTab`) when its `hmi` line is exactly the running version line; else
   **menu only**: nothing is written into the HMI. Log: `/dev/shmem/carplaymenu.log` (`HMI build scanned (build.tab)`).
 
+- **Removal (NEXTHUD v1.5.1)**: menu 1211 (pages 1213, 1215) or a folder `NEXTHUD_REMOVE` on a stick (boot.sh `rmcheck`, 30 s) -> request
+  `remove` -> `update.sh remove` (`remove_all`): the hook line out of `/bin/start_screen.sh`, plugin / settings / links / logs / backups gone,
+  all put back on a failure before the links go; then a copy of `restart.sh` in `/dev/shmem` (`CPM_KIT`, `CPM_REMOVED`). The copy of
+  `update.sh` inside `carplay-advanced.sh` must stay the same text. Tests: `tests/test_update_remove.py`.
 - **The HMI's shared Loopers (NEXTHUD v1.5)**: every plugin's callbacks run on 4 `bmw::Looper` threads (libCoreFramework, priority 11,
   above the HMI's main thread at 10). Only the one at the head of the idle list takes due work; when it misses its wake-up, the others
   go round with a wait of 0 and starve the HMI until the watchdog restarts the unit (NBT-AAD PR #370; a 2103-520 car's HmiMain3D dump

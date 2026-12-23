@@ -16,7 +16,10 @@
 # the volume knob does nothing on the MINI; /opt/sys/bin/sysshutdown only unmounts; OnOffDSICommander is on hu-jacinto only there.
 # Without the system launcher (/dev/starter): the HMI is stopped, with the flag /dev/shmem/carplaymenu-restart for whatever starts
 # it again.
-P=/var/opt/hmi/data/rw/Plugins/CarPlayMenu
+P=/var/opt/hmi/data/rw/Plugins/CarPlayMenu/
+# v1.5.1 beta: "update.sh remove" runs a copy of this script from outside the plugin folder (gone by then): CPM_KIT its files' prefix,
+# CPM_REMOVED the folders removed (once more just before the restart: a running process may have made one again)
+[ -n "$CPM_KIT" ] && P=$CPM_KIT
 LOG=/dev/shmem/carplaymenu.log
 RUNNING=/dev/shmem/carplaymenu-restarting
 APPRESET_WAIT=5
@@ -50,9 +53,10 @@ w=0
 while [ $w -lt 5 ] && [ ! -f /dev/shmem/nexthud.closed ]; do sleep 1; w=$((w + 1)); done
 if [ -f /dev/shmem/nexthud.closed ]; then log "NEXTHUD cleared the HUD"; else log "NEXTHUD did not answer in 5 s: restarting anyway"; fi
 rm -f /dev/shmem/nexthud.quit /dev/shmem/nexthud.closed
+for d in $CPM_REMOVED; do case "$d" in */CarPlayMenu|*/carplaymenu) rm -rf "$d" ;; esac; done
 log "flushing the files"
-if [ -f $P/libcpprobe.so ]; then
-  CPM_SYNC=1 LD_PRELOAD=$P/libcpprobe.so /bin/cat < /dev/null >> $LOG 2>&1
+if [ -f ${P}libcpprobe.so ]; then
+  CPM_SYNC=1 LD_PRELOAD=${P}libcpprobe.so /bin/cat < /dev/null >> $LOG 2>&1
 fi
 
 ONOFF=
@@ -81,9 +85,9 @@ else
   log "no OnOffDSICommander on this unit"
 fi
 
-if [ -f $P/libcpreboot.so ]; then
+if [ -f ${P}libcpreboot.so ]; then
   log "restarting the head unit: ECU reset over HSFZ, else sysmgr_reboot (the links are made again by boot.sh at boot)"
-  CPREBOOT_HSFZ=1 LD_PRELOAD=$P/libcpreboot.so /bin/cat < /dev/null 2>> $LOG
+  CPREBOOT_HSFZ=1 LD_PRELOAD=${P}libcpreboot.so /bin/cat < /dev/null 2>> $LOG
   log "reboot failed (libcpreboot.so returned)"
 else
   log "libcpreboot.so missing: not rebooted; restart the head unit to apply"

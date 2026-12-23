@@ -1841,7 +1841,9 @@ const char *warnText(int cw) {
 // windscreen) and shallow: 66 rows for 130 px of half-width (it was 98 rows for 92). The road's middle moves away from the turn's
 // side (g_roadX) so that the arrow's head stays in the picture
 const int kRoadHalf = 240, kHorizon = 40;
-const int kFloatRoadTop = 84;  // v1.1 beta: the floating style's road starts here (the darts above it)
+const int kFloatRoadTop = 95;  // v1.5.1 (the driver: "not so far up: clear of the darts at their largest"): 95 (was 84), under the darts' light
+const int kFloatDartEnd = 91;  // v1.5.1: the darts' limit as it was (84 + 7)
+// v1.1 beta: the floating style's road starts here (the darts above it)
 // v1.5: the road's half-width at its bottom row: 240 (wider than the picture), 170 with the lane marks (every lane on the road)
 alignas(8) int g_roadHalf = kRoadHalf;
 // v1.3: the road's bottom row: 148, or 118 while the song has its line under the route ("song on its own line")
@@ -2400,14 +2402,16 @@ const char *unitName(int u) {
 // where pieces meet) and a head, designed in a lane 40 units wide (x right, y up the road), placed at the lane's bottom and taken
 // towards the vanishing point as it goes up the road (narrower and leaning, as paint seen from the seat). The way to take from the
 // lane cyan, its other ways white; good / preferred lanes bright, the rest dim.
+alignas(8) int g_markTall = 9;  // the lane marks' height, 9 = as drawn; v1.5.1 (the driver: "too tall"): 6 in the floating style
 struct MarkMap {
-  int bx, by, vx, d, s, invD;  // 1/8 px: the lane's bottom centre, the vanishing x; d = rows to the horizon (px); s = px per unit x256
+  int bx, by, vx, d, s, invD, ox;  // ox: v1.5.1: the design moved across, quarter units (0: its stem in the lane's middle)
+  // 1/8 px: the lane's bottom centre, the vanishing x; d = rows to the horizon (px); s = px per unit x256
   P8 at(int x4, int y4) const {  // a point of the design, in units x4 (quarter units)
     // up the road y units: y * s / 256 px up; across: towards the vanishing point by the height's share of the way to the horizon
     // v3.73: x 0.56 (was 0.375: the redrawn marks' branch and heads ran together; v3.43 had found 0.75 too tall)
-    int up8 = y4 * s * 9 >> 11;                    // 1/8 px (x4 units * s/256 px * 8 / 4), laid on the road
+    int up8 = y4 * s * g_markTall >> 11;                    // 1/8 px (x4 units * s/256 px * 8 / 4), laid on the road
     int k = (d * 8 - up8) * invD >> 8;              // the remaining share x256 (invD = 65536 / (d*8))
-    int x8 = bx + (x4 * s >> 7) - vx;              // across, 1/8 px from the vanishing x at the bottom
+    int x8 = bx + ((x4 + ox) * s >> 7) - vx;              // across, 1/8 px from the vanishing x at the bottom
     P8 p;
     p.x = vx + (x8 * k >> 8);
     p.y = by - up8;
@@ -2586,6 +2590,26 @@ void drawLaneMarks(const State &st, int n, int zm, u32 skipMask = 0) {  // v3.43
     // v3.79 (the driver's photo: "these ugly floor arrows: the floor arrows matter!"): at the bottom (nearest) they grew to 21 px
     // with 2-unit paint and blurred into blobs on the HUD: one size, 22 px tall (s 420), the paint 1.5 units (finer, crisper heads)
     m.s = m.s < 420 ? 420 : m.s > 420 ? 420 : m.s;  // one size in every lane count (22 px tall)
+    m.ox = 0;
+    if (g_markTall == 6) {  // v1.5.1 (the driver: "lean them with the lanes, not over the lines"): the floating style's slim road: each
+      // mark along its own lane (to the vanishing point), its whole width (not its stem) in the lane's middle, smaller if it must be
+      m.vx = g_roadX * 8;
+      int lo = -4, hi = 4;
+      u32 cnt = hlOnly ? 1u : ln.na > 4 ? 4u : ln.na;
+      for (u32 k = 0; k < cnt; k++) {
+        int a = hlOnly ? ln.hl : ln.ang[k], am = a < 0 ? -a : a;
+        bool rt = am >= 150 ? a > 0 && a < 180 : a > 0;
+        int e = am < 20 ? 22 : am >= 150 ? 58 : 48;
+        if (am < 20 || rt)
+          hi = e > hi ? e : hi;
+        if (am < 20 || !rt)
+          lo = -e < lo ? -e : lo;
+      }
+      m.ox = -(lo + hi) / 2;
+      int need = ((hi - lo) / 2 * 420 >> 7) + 12, room = halfPx8 * 3 >> 2;  // 1/8 px; 3/4: the lane at the mark's top, off the lines
+      if (need > room)
+        m.s = (int)hud::udiv(420u * (u32)room, (u32)need);
+    }
     int hw = m.s * 12 >> 8;  // the paint's half-width: 1.5 units (1/8 px)
     hw = hw < 9 ? 9 : hw;
     g_mkNp = g_mkNc = 0;
@@ -2600,7 +2624,7 @@ void drawLaneMarks(const State &st, int n, int zm, u32 skipMask = 0) {  // v3.43
       markWay(m, way, hlOnly || (ln.hl != 1000 && ln.hl == ln.ang[k]), hasStraight && way != 0 && way != 2 && way != -2);
     }
     if (ln.status >= 2)
-      mkDraw(hw * 3, 2);  // v3.79: a soft glow round the lanes to take
+      mkDraw(g_markTall == 6 ? hw * 2 : hw * 3, 2);  // v3.79: a soft glow round the lanes to take
     mkDraw(hw, ln.status >= 2 ? 16 : ln.status >= 1 ? 12 : 6);  // v1.5: as paint on the road; v3.35: the lanes to take bright, the rest dim
   }
 }
@@ -3748,6 +3772,7 @@ void screenRoute(const State &st, const Info &in, u32 now) {
   // v1.9: with the lane marks too (until v1.8 the bottom line waited while they were there: the song went at every junction)
   g_roadBottom = kSafeBottom;
   g_roadHalf = kRoadHalf;
+  g_markTall = 9;
   // v3.5: only the lanes the iPhone shows now for the turn's own junction (not a held set, not another junction's on the way: the
   // driver found the lanes on the HUD often not the road's)
   int nlShow = st.laneOwn != 2 ? st.nl : 0;  // v3.43 (the driver: "the lanes sooner"): held ones of this junction too
@@ -3811,6 +3836,14 @@ void screenRoute(const State &st, const Info &in, u32 now) {
     arriveSide(st, nearEnd ? remM : dm, now);
     return;
   }
+  // v1.5.1 (the driver: "why so wide, as if to fill the screen?"): the floating style's road slim, in the middle: ~45 px a lane at its
+  // bottom row (it was 300 .. 480 px across for the whole road), the sides free for the turn signal
+  if (known && !uturn && g_routeArrow == 1) {
+    alignas(8) static const u8 kHalf[9] = { 40, 40, 48, 67, 84, 96, 102, 108, 112 };
+    g_roadHalf = kHalf[laneInfo ? n : 0];
+    g_roadX = 138;
+    g_markTall = 6;
+  }
   // v3.68 (the driver: "the floating arrows and the route picture overlap: keep the floating ones; the lanes by colour only, not
   // painted"): in the floating style no road and no junction under the darts
   if (!(known && !uturn && g_routeArrow == 1))
@@ -3839,7 +3872,7 @@ void screenRoute(const State &st, const Info &in, u32 now) {
   // v3.37 (the driver's photo: "the basic theme's arrow was that"): the basic and the close-up theme the carpet on the road again
   // (below); the floating darts for the floating style
   if (!uturn && g_routeArrow == 1) {  // v3.37: by the route style  // v3.12: straight on too, as upright chevrons up the road (v3.23: every theme, not AR alone)
-    g_markTop8 = (kFloatRoadTop + 7) * 8;  // v3.74: the darts kept above the marks; v1.1 beta: and above the road (3 px clear)
+    g_markTop8 = kFloatDartEnd * 8;  // v3.74: the darts kept above the marks; v1.1 beta: and above the road (3 px clear)
     zm = 278;            // the marks at their nearest place, at the bottom (they rose with the distance into the darts' row)
     g_straightU = 0;
     g_laneHalfU = 0;
@@ -3855,7 +3888,7 @@ void screenRoute(const State &st, const Info &in, u32 now) {
           if (tk[i])
             first = first < 0 ? i : first, last = i;
         g_straightU = -256 + ((first + last + 1) * 256 * kInvN[n] >> 12);  // their middle
-        g_laneHalfU = (last - first + 1) * 256 * kInvN[n] >> 12;  // v3.50
+        // v1.5.1: no lane limit for the darts here: they stand upright over the slim road, the other lanes not drawn at their rows
       }
       drawLaneMarks(st, n, zm);
       // v3.43 (the driver: "several lanes to take: the guidance in each"): straight on, a stream up every lane to take
@@ -3864,11 +3897,10 @@ void screenRoute(const State &st, const Info &in, u32 now) {
         for (int i = 0; i < n; i++)
           cnt += tk[i] ? 1 : 0;
         if (cnt > 1) {
-          int sc = cnt >= 3 ? 130 : 180;  // narrower: each inside its lane (v3.44: B's size)
+          int sc = cnt >= 3 ? 120 : 150;  // narrower: each inside its lane (v1.5.1: the slim road)
           for (int i = 0; i < n; i++)
             if (tk[i]) {
               g_straightU = -256 + ((2 * i + 1) * 256 * kInvN[n] >> 12);
-              g_laneHalfU = 256 * kInvN[n] >> 12;  // v3.50: each in its own lane
               straightChevrons(now, sc);
             }
           return;
@@ -5946,12 +5978,17 @@ void run() {
       bool low = st.have && st.known;  // v3.7: during a route low at the sides (at row 46 they ran over the distance and the top line)
       // v3.57 (the driver: "nothing overlapping"): on the cards' route screen the left arrow beside the way's picture (at the edge it
       // ran over the street and the turn's name)
-      bool cardsRoute = low && (g_routeArrow == 2 || g_routeArrow == 1);  // v1.1 beta: the floating ones too (the left arrow met them)
-      if (cardsRoute) {  // v3.57: edge bars there (the arrows met the way's picture)
+      bool cardsRoute = low && (g_routeArrow == 2 || g_routeArrow == 1);
+      if (cardsRoute && g_routeArrow == 1) {  // v1.5.1 (the driver): the sequential <<< >>> again, beside the slim road, under the darts
         if (turn == 1 || turn == 3)
-          drawBlinkBar(false, g_routeArrow == 1 ? 46 : 24);  // v1.1 beta: floating: under the distance's figures
+          drawBlink(false, true, info.gearLine == 3 ? 26 : 0, 99);
         if (turn == 2 || turn == 3)
-          drawBlinkBar(true, g_routeArrow == 1 ? 46 : 24);
+          drawBlink(true, true, 0, 99);
+      } else if (cardsRoute) {  // v3.57: edge bars there (the arrows met the way's picture)
+        if (turn == 1 || turn == 3)
+          drawBlinkBar(false);
+        if (turn == 2 || turn == 3)
+          drawBlinkBar(true);
       } else if (g_mtv && !low && !shown) {  // v1.2 beta: M TrackView: small, at the bottom corners (beside the bottom line, off the band)
         if (turn == 1 || turn == 3)
           drawBlink(false, true, 0, info.mtvBottom ? 20 : 134);  // v1.3 beta: the gauge at the bottom: the top corners

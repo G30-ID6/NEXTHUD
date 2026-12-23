@@ -5,6 +5,8 @@
 #                    nbtevo-carplay-advanced/plugin, at the top of the stick or one folder down)
 #   update.sh back   the plugin folder the last install, update or go-back replaced (the newest backup in
 #                    /var/opt/carplay-advanced-backups); pressed again it goes forward to the one just left
+#   update.sh remove v1.5.1 beta: the whole patch taken off the head unit (menu "Remove the patch", or a folder NEXTHUD_REMOVE on a
+#                    USB stick: boot.sh); see remove_all below
 # As the installer (carplay-advanced.sh): every file is staged in a new backup folder and compared before anything changes; the
 # running folder is moved to that backup (the running HMI and mm-ipod keep their open files), the staged one put in its place, the
 # links made again with its boot.sh, then the head unit restarts (restart.sh). Nothing outside the plugin folder is changed: the
@@ -30,7 +32,7 @@ note() {
   [ "${2:-8}" = 0 ] && return 0
   ( sleep ${2:-8}; [ "$(cat /dev/shmem/nexthud.note 2>/dev/null)" = "$1" ] && rm -f /dev/shmem/nexthud.note ) > /dev/null 2>&1 &
 }
-TITLE="USB 설치"; [ "$1" = back ] && TITLE="이전 버전으로"
+TITLE="USB 설치"; [ "$1" = back ] && TITLE="이전 버전으로"; [ "$1" = remove ] && TITLE="패치 삭제"
 fail() { log "NOT DONE: $*"; note "$TITLE|실패: ${HUDWHY:-기록을 확인하세요}" 12; [ -n "$STAGE" ] && [ -d "$STAGE" ] && rm -rf "$STAGE"; rm -f $RUNNING; exit 1; }
 
 # v1.3 beta (a forum post: an install failed after ~70 updates, the head unit's disk full of backups): the free space and the backups
@@ -64,7 +66,7 @@ prune_backups() {
   return 0
 }
 
-case "$1" in usb|back) ;; *) log "usage: update.sh usb|back"; exit 1 ;; esac
+case "$1" in usb|back|remove) ;; *) log "usage: update.sh usb|back|remove"; exit 1 ;; esac
 ACTION=$1
 
 # one at a time (a second press while one runs does nothing; a pid that has ended leaves a stale file: ignored)
@@ -79,6 +81,103 @@ STAGE=
 [ -d "$P" ] && [ -f "$P/CarPlayMenu.manifest" ] || fail "no plugin folder at $P"
 cur=$(cat "$P/version" 2>/dev/null); [ -n "$cur" ] || cur='before G30-3.0'
 log "$ACTION: running version $cur"
+
+# ---- v1.5.1 beta: the whole patch off (as "carplay-advanced.sh uninstall", and the backups and logs too) ------------------------------------
+# No system file was ever replaced but one line added to /bin/start_screen.sh, so: that file without our line is written beside it and
+# checked, the plugin and settings folders are moved aside, the file is switched by one rename; anything failing puts all of it back.
+# Then the path-manager links go, each system file is compared with the original the first install kept (the same: the backups are
+# deleted; not: the originals stay, and the HUD says so), and the head unit restarts from a copy of restart.sh outside the plugin.
+# No grep, sed or head here (this head unit has none for a ksh of the HMI): ksh's own read and print -r.
+SS=/bin/start_screen.sh
+SSNEW=/bin/.start_screen.sh.carplay-advanced
+MARK='CarPlayMenu boot hook'
+ORIG=$BACKUPS/originals
+W=${BACKUPS%/*}/carplay-advanced-removing
+KIT=/dev/shmem/carplaymenu-remove
+bytes() { set -- $(ls -l "$1" 2>/dev/null); echo "${5:-0}"; }
+moved=; hadD=; [ -d "$D" ] && hadD=1
+putback() {
+  [ -d "$W/plugin" ] && [ ! -d "$P" ] && mv "$W/plugin" "$P"
+  [ -d "$W/settings" ] && [ ! -d "$D" ] && mv "$W/settings" "$D"
+  if [ -n "$moved" ] && [ -f "$W/start_screen.sh" ] && ! diff "$W/start_screen.sh" "$SS" > /dev/null 2>&1; then
+    cp "$W/start_screen.sh" "$SSNEW" && diff "$W/start_screen.sh" "$SSNEW" > /dev/null 2>&1 && chmod 755 "$SSNEW" && mv -f "$SSNEW" "$SS"
+  fi
+  rm -f "$SSNEW"
+  if [ -d "$P" ] && { [ -d "$D" ] || [ -z "$hadD" ]; }; then rm -rf "$W"; log "nothing removed: everything put back"
+  else log "NOT ALL PUT BACK: look in $W"; fi
+}
+remove_fail() { putback; fail "$@"; }
+remove_all() {
+  HUDWHY="다른 설치가 진행 중입니다"
+  [ ! -d "${BACKUPS%/*}/carplay-advanced.lock" ] || fail "an installer run (or its stale lock) is there"
+  HUDWHY="부팅 파일을 확인할 수 없음 (그대로 유지)"
+  [ -f "$SS" ] && [ ! -L "$SS" ] || fail "$SS is not a plain file"
+  [ ! -d "$W" ] || rm -rf "$W"
+  mkdir -p "$W" || fail "cannot make $W"
+  note "$TITLE|삭제 준비 중" 0
+  cp "$SS" "$W/start_screen.sh" && diff "$SS" "$W/start_screen.sh" > /dev/null 2>&1 || remove_fail "cannot copy $SS"
+  : > "$W/new"; : > "$W/hook"
+  hooks=0
+  while IFS= read -r l; do
+    case "$l" in *"$MARK"*) hooks=$((hooks + 1)); print -r -- "$l" >> "$W/hook" ;; *) print -r -- "$l" >> "$W/new" ;; esac
+  done < "$W/start_screen.sh"
+  a=$(bytes "$W/start_screen.sh"); b=$(bytes "$W/new"); c=$(bytes "$W/hook")
+  log "$SS: $a bytes, $hooks hook line(s) of $c bytes, $b bytes without"
+  if [ $hooks -gt 0 ]; then
+    [ $hooks -eq 1 ] && [ "$b" -gt 0 ] && [ $((b + c)) -eq "$a" ] || remove_fail "taking the hook line out would change more than that line"
+    ksh -n "$W/new" > /dev/null 2>&1 || remove_fail "$SS without the hook line does not parse"
+    if ! cp "$W/new" "$SSNEW" 2>/dev/null; then
+      mount -o remount rw /fs/sda0 > /dev/null 2>&1   # as the installer (its FS_ROOT)
+      cp "$W/new" "$SSNEW" 2>/dev/null || remove_fail "cannot write beside $SS (read-only)"
+    fi
+    diff "$W/new" "$SSNEW" > /dev/null 2>&1 || remove_fail "the copy of the new $SS differs"
+    chmod 755 "$SSNEW" || remove_fail "cannot chmod $SSNEW"
+  fi
+  # the restart from outside the plugin folder: its script and libraries in /dev/shmem, tried once
+  HUDWHY="재시작 준비 실패 (그대로 유지)"
+  rm -rf "$KIT"; mkdir "$KIT" 2>/dev/null
+  if [ ! -d "$KIT" ]; then KIT=/dev/shmem; fi        # /dev/shmem has no folders on QNX: the files right in it
+  for f in restart.sh libcpprobe.so libcpreboot.so; do
+    cp "$P/$f" "$KIT/cpmrm-$f" 2>/dev/null && diff "$P/$f" "$KIT/cpmrm-$f" > /dev/null 2>&1 || remove_fail "cannot copy $f for the restart"
+  done
+  chmod 755 "$KIT"/cpmrm-*
+  # ---- the switch
+  HUDWHY="삭제하지 못함 (그대로 유지)"
+  mv "$P" "$W/plugin" || remove_fail "cannot move $P"
+  if [ -d "$D" ]; then mv "$D" "$W/settings" || remove_fail "cannot move $D"; fi
+  if [ $hooks -eq 1 ]; then
+    moved=1
+    mv -f "$SSNEW" "$SS" && diff "$W/new" "$SS" > /dev/null 2>&1 || remove_fail "cannot put the new $SS in place"
+  fi
+  log "off: the plugin, the settings, the boot line"
+  for f in /opt/hmi/data/ro/mini/id5/widget/generated/Spec_State_Merged.pbw /opt/hmi/ID5/data/ro/mini/id5/widget/generated/Spec_State_Merged.pbw \
+           /opt/hmi/data/ro/common/widget/generated/Spec_State_Merged.pbw /opt/hmi/ID5/data/ro/common/widget/generated/Spec_State_Merged.pbw \
+           /opt/conn/data/carplay/carplay.ini /var/opt/conn/carplay/carplay.ini /opt/conn/bin/carplay/mm-ipod /opt/conn/bin/Connectivity; do
+    if [ -L "$f" ]; then rm -f "$f" && log "link gone: $f"; fi   # only a link, never a file
+  done
+  keep=
+  for q in "$ORIG"/*.path; do
+    [ -f "$q" ] || continue
+    f=; read -r f < "$q"
+    if [ -f "$f" ] && [ ! -L "$f" ] && diff "$f" "${q%.path}" > /dev/null 2>&1; then log "as the original: $f"
+    else keep=1; log "NOT as the original kept at the first install: $f"; fi
+  done
+  if [ -n "$keep" ]; then
+    for b in "$BACKUPS"/*; do [ "$b" = "$ORIG" ] || rm -rf "$b"; done
+    note "$TITLE|완료: 순정 원본 백업은 남김 · 재시작합니다" 0
+    log "DONE: the originals stay in $ORIG"
+  else
+    rm -rf "$BACKUPS"
+    note "$TITLE|완료 · 재시작합니다" 0
+    log "DONE: backups deleted too"
+  fi
+  rm -rf "$W" "${BACKUPS%/*}/carplay-advanced-upload" /opt/carplay-advanced-upload
+  rm -f /var/iap/rghook.log /var/iap/rghook.log.1 /fs/sda1/iap/rghook.log /fs/sda1/iap/rghook.log.1
+  sleep 3   # the message can be read
+  rm -f $RUNNING
+  CPM_REMOVED="$P $D" CPM_KIT="$KIT/cpmrm-" exec ksh "$KIT/cpmrm-restart.sh"
+}
+[ "$ACTION" = remove ] && remove_all
 
 # ---- the folder to put in place -----------------------------------------------------------------------------------------------
 SRC=

@@ -74,11 +74,13 @@ helper_up() {
       if [ -f $REQ ]; then
         a=$(cat $REQ 2>/dev/null); rm -f $REQ
         case "$a" in
-          usb|back)
+          usb|back|remove)
             U=${CPM_UPDATE_SH:-/var/opt/hmi/data/rw/Plugins/CarPlayMenu/update.sh}
             [ -f $U ] || U=/fs/sda1/opt/hmi/data/ID5/Plugins/CarPlayMenu/update.sh
             ulog "update helper (pid $$): request '$a' -> $U"
-            [ "$a" = usb ] && hudmsg "USB 설치|요청 받음: 패치를 찾는 중" 4 || hudmsg "이전 버전으로|요청 받음" 4
+            if [ "$a" = usb ]; then hudmsg "USB 설치|요청 받음: 패치를 찾는 중" 4
+            elif [ "$a" = remove ]; then hudmsg "패치 삭제|요청 받음" 4
+            else hudmsg "이전 버전으로|요청 받음" 4; fi
             # v3.28: a watchdog: an update.sh still running after 4 minutes (a stick gone stale after standby hangs every read of it) is
             # ended, so the helper takes the next press; not once it handed over to restart.sh (it removed its running file then)
             ksh $U $a &
@@ -184,12 +186,31 @@ if [ -z "$SKIPLOG" ] && { [ -z "$CPM_DIR" ] || [ -n "$CPM_USBLOG" ]; }; then
         done
         return 1
       }
+      # v1.5.1 beta: a folder NEXTHUD_REMOVE at the top of a stick takes the patch off, for a car whose menu does not show: 30 s on the HUD
+      # first (the stick pulled out: cancelled), then the request the menu leaves too; once a boot
+      RMASKED=
+      rmstick() {
+        for m in /mnt/* /fs/* /media/*; do
+          case "$m" in /fs/sda*|/fs/mmc*|/fs/etfs*) continue ;; esac
+          [ -d "$m/NEXTHUD_REMOVE" ] && return 0
+        done
+        return 1
+      }
+      rmcheck() {
+        [ -z "$RMASKED" ] && rmstick || return 0
+        echo "CarPlayMenu: boot.sh: NEXTHUD_REMOVE on a stick: the patch goes in 30 s" >> $LOG
+        hudmsg "패치 삭제|30초 뒤 삭제 (취소: USB 빼기)" 30
+        sleep 30
+        if rmstick; then RMASKED=1; echo remove > $REQ; sleep 20
+        else echo "CarPlayMenu: boot.sh: the stick went: not removed" >> $LOG; hudmsg "패치 삭제|취소됨" 6; fi
+      }
       # v1.0: the whole drive, and again when the stick comes back (a new folder each time)
       while :; do
         n=0; U=; CP=
         while :; do
           mine || exit 0
           beat
+          rmcheck
           U=$(stick) && break
           n=$((n + 1)); if [ $n -lt 60 ]; then sleep 10; else sleep 60; fi
         done
@@ -387,6 +408,7 @@ if [ -z "$SKIPLOG" ] && { [ -z "$CPM_DIR" ] || [ -n "$CPM_USBLOG" ]; }; then
             sleep 5; w=$((w + 1)); logreq
           done
           t=$((t + 1)); beat
+          rmcheck; [ -n "$RMASKED" ] && s0=$SECONDS
           [ -d "$S" ] || break
           # v1.9: a wake from standby (the minute took more than 5): this drive in a folder of its own (and its signal test)
           if [ $((SECONDS - s0)) -gt 300 ]; then
