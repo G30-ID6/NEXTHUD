@@ -342,11 +342,14 @@ struct rgs_man {
   u32 angle_src; /* exit_angle: 0 the iPhone's (field 11), 1 the description's clock direction, 2 the exit number on the junction */
   s16 ang[8];
   char road[128], desc[128], exit[16];
+  u32 tm; /* v1.5.2: when its data came (rg_ms) */
 };
 struct rgs_lanes {
   u32 used, idx, n;
   u32 dm;  /* info13: the metres in the set's description (TMAP: "582m", "1.2km"), 0 = none */
   u32 tm;  /* info13: when it arrived (rg_ms) */
+  u32 ocur, otm, onew, ever; /* v1.5.2: the maneuver it was last judged with, since when, still to be judged with it; shown once */
+  u32 left, gone, left_on, lcur, ldist; /* v1.5.2: metres left to its junction, the maneuver and its distance when that was counted */
   u32 own; /* info13: 0 not judged yet, 1 the turn's own junction, 2 another junction on the way, 3 no distance to judge by */
   struct {
     u32 pos, status, na;
@@ -360,6 +363,7 @@ static struct {
   struct rgs_man man[RG_MANS];
   /* lane guidance: RouteGuidanceUpdate 16 LaneGuidanceIndex, 18 LaneGuidanceShowing; LaneGuidanceInformation (0x5204) sets, by index */
   u32 lane_idx, has_lane_idx, lane_show, has_lane_show;
+  u32 back_tm; /* v1.5.2: when the current index went back (a new route numbers its maneuvers from the start), 0 never */
   struct rgs_lanes lanes[RG_LANESETS];
   /* HUD info (now playing): NowPlayingUpdate (0x5001) group 0 MediaItemAttributes, 1 title, 0x0C artist; group 1
      PlaybackAttributes, 0 PlaybackStatus (0 stopped, 1 playing, 2 paused, 3 / 4 seeking; kept + 1 in np_stat: 0 = none received yet, as the zeroed state);
@@ -627,12 +631,57 @@ __attribute__((noinline)) static u32 lanes_judge(struct rgs_lanes *S, u32 cur, u
   return S->own;
 }
 /* the lanes to show with maneuver cur (as cur_view gives it) at dist metres: the iPhone's, else the held ones, else none */
+/* v1.5.2: how far a set's junction is: the distance TMAP named it by (dm), less what is driven since (the maneuver's distance counting
+   down; a new maneuver's distance starts the count again). gone: metres past it */
+static void lanes_count(struct rgs_lanes *W, u32 cur, u32 dist) {
+  if (!W->left_on)
+    W->left_on = 1, W->left = W->dm;
+  else if (W->lcur == cur && dist < W->ldist) {
+    u32 d = W->ldist - dist;
+    if (W->left >= d)
+      W->left -= d;
+    else {
+      W->gone += d - W->left;
+      W->left = 0;
+    }
+  }
+  W->lcur = cur;
+  W->ldist = dist;
+}
+/* v1.5.2: TMAP may send the next turn's set while the maneuver is still the one before (judged "another junction", for good): with a new
+   maneuver judged again, by what is left to the set's junction (2 s: the maneuver's own distance may come a moment later). 1: it is
+   this maneuver's own from now on */
+static int lanes_rejudge(struct rgs_lanes *W, u32 cur, u32 dist) {
+  u32 now = rg_ms();
+  lanes_count(W, cur, dist);
+  if (!W->otm)
+    W->ocur = cur, W->otm = now ? now : 1;
+  else if (W->ocur != cur)
+    W->ocur = cur, W->otm = now ? now : 1, W->onew = 1;
+  if (!W->onew)
+    return 0;
+  u32 d = dist > W->left ? dist - W->left : W->left - dist;
+  if (W->left >= 20 && dist && d <= 15 + W->left / 10) {
+    W->onew = 0;
+    W->own = 1;
+    if (hold.seen && hold.lane == W->idx && hold.idx != cur)
+      hold.seen = hold.on = hold.passed = 0;
+    return 1;
+  }
+  if (now - W->otm >= LANE_OWN_WAIT)
+    W->onew = 0;
+  return 0;
+}
 static const struct rgs_lanes *lanes_shown(u32 cur, u32 dist) {
   const struct rgs_lanes *S = 0;
   if (st.has_lane_idx && (!st.has_lane_show || st.lane_show)) {
     S = lanes_get(st.lane_idx);
     if (S && !S->n)
       S = 0;
+    if (S && st.has_cur && S->dm && !lanes_any_junction()) {
+      ((struct rgs_lanes *)S)->ever = 1;
+      lanes_rejudge((struct rgs_lanes *)S, cur, dist);
+    }
     if (S && st.has_cur && lanes_judge((struct rgs_lanes *)S, cur, dist) != 1 && S->own != 3)
       S = 0; /* info13: another junction's (or not judged yet): as if the iPhone showed none */
   }
@@ -640,7 +689,17 @@ static const struct rgs_lanes *lanes_shown(u32 cur, u32 dist) {
     hold.on = 0;
     return S;
   }
+  if (!S && st.has_lane_idx && !lanes_any_junction()) { /* shown only for a moment, while the maneuver was the one before: held for its own */
+    struct rgs_lanes *W = (struct rgs_lanes *)lanes_get(st.lane_idx);
+    if (W && W->n && W->dm && W->ever && lanes_rejudge(W, cur, dist))
+      S = W;
+  }
   const struct rgs_man *M = man_get(cur);
+  struct rgs_lanes *C = lanes_any_junction() && hold.seen && hold.set.dm ? (struct rgs_lanes *)lanes_get(hold.lane) : 0;
+  if (C && C->n && C->dm)
+    lanes_count(C, cur, dist); /* v1.5.2: its own distance alone says how long it is held */
+  else
+    C = 0;
   if (hold.seen) {
     if (st.cur_idx < hold.at) /* the maneuvers start again: a new route */
       hold.seen = hold.on = hold.passed = 0;
@@ -655,6 +714,22 @@ static const struct rgs_lanes *lanes_shown(u32 cur, u32 dist) {
     }
   }
   int again = S && hold.seen && S->idx == hold.lane && same_set(S, &hold.set); /* the set seen before (1.6.4) */
+  if (again && lanes_any_junction()) { /* v1.5.2 (the driver: "do not judge, use what TMAP gives"): shown by the iPhone now = shown */
+    hold.on = 1;
+    hold.passed = hold.logged = 0;
+    if (cur != hold.idx) {
+      hold.idx = cur;
+      hold.type = M->type;
+      hold.known = M->used != 0;
+      hold.least = dist;
+      hold.dset = dist;
+      hold.stale = 0;
+    }
+    lanes_stale(dist);
+    if (dist < hold.least)
+      hold.least = dist;
+    return S;
+  }
   if (again && cur == hold.idx) { /* with the maneuver it came with: as the iPhone shows it */
     hold.on = 1;
     hold.passed = hold.logged = 0;
@@ -670,10 +745,20 @@ static const struct rgs_lanes *lanes_shown(u32 cur, u32 dist) {
     lanes_stale(dist);
     if (st.route_state == 2)
       why = "arrived";
+    else if (C)
+      why = C->gone > LANE_PASSED_M ? "junction passed" : 0;
     else if (M->used && hold.known && M->type != hold.type)
       why = "another maneuver";
     else if (dist > hold.least + LANE_HOLD_BACK)
       why = "driving away";
+    else if (!lanes_any_junction() && hold.set.dm) { /* v1.5.2: a junction close before the turn taken for the turn's: gone once passed */
+      struct rgs_lanes *W = (struct rgs_lanes *)lanes_get(hold.lane);
+      if (W && W->n && W->dm) {
+        lanes_count(W, cur, dist);
+        if (W->gone > LANE_PASSED_M)
+          why = "junction passed";
+      }
+    }
     else if (lanes_any_junction() && hold.dm && hold.dset > dist && hold.dset - dist > hold.dm + LANE_PASSED_M)
       why = "junction passed";
     if (why) {
@@ -826,14 +911,17 @@ static void publish(void) {
 /* LaneGuidanceInformation (0x5204): 1 LaneGuidanceIndex, 2 LaneInformation (one per lane, repeated), 3 description. Inside a
    LaneInformation: 0 position (u16, a new lane), 1 status (u8), 2 angles (s16 each, the TLV repeated or a list), 3 highlight angle (s16,
    1000 = none). Layout: libesoiap2's parseLaneInformation, as read by the community MIB2 implementation (rgd_tlv.c). Kept sorted by
-   position, at most 8 lanes and 4 angles each. */
+   position, at most 8 lanes (of 16 read) and 4 angles each. */
 static void on_lanes(u32 idx, const u8 *p, u32 n) {
   u32 i = 0, cur = 0xffffffff;
   char b[200];
   int k, slot = key_slot(st.lanes, RG_LANESETS, sizeof st.lanes[0], idx, st.has_lane_idx, st.lane_idx, 0, 0);
   static struct rgs_lanes spare; /* one not kept: decoded for the log only */
   struct rgs_lanes *S = slot >= 0 ? &st.lanes[slot] : &spare;
+  static __typeof__(st.lanes[0].l[0]) L[16]; /* test5: up to 16 lanes read, the 8 shown chosen below (from the ninth on they were lost, the way to take among them) */
+  u32 nl = 0;
   memset(S, 0, sizeof *S);
+  memset(L, 0, sizeof L);
   S->used = slot >= 0;
   S->idx = idx;
   while (i + 4 <= n) {
@@ -853,19 +941,19 @@ static void on_lanes(u32 idx, const u8 *p, u32 n) {
         const u8 *d = g + j + 4;
         u32 dn = sl - 4;
         if (sid == 0 || cur == 0xffffffff) {
-          if (S->n >= 8)
+          if (nl >= 16)
             break;
-          cur = S->n++;
-          S->l[cur].hl = 1000;
-          S->l[cur].pos = sid == 0 && dn ? uint_be(d, dn) : cur;
+          cur = nl++;
+          L[cur].hl = 1000;
+          L[cur].pos = sid == 0 && dn ? uint_be(d, dn) : cur;
         }
         if (sid == 1 && dn)
-          S->l[cur].status = d[0];
+          L[cur].status = d[0];
         else if (sid == 2)
-          for (u32 q = 0; q + 2 <= dn && S->l[cur].na < 4; q += 2)
-            S->l[cur].ang[S->l[cur].na++] = (s16)be16(d + q);
+          for (u32 q = 0; q + 2 <= dn && L[cur].na < 4; q += 2)
+            L[cur].ang[L[cur].na++] = (s16)be16(d + q);
         else if (sid == 3 && dn >= 2)
-          S->l[cur].hl = (s16)be16(d);
+          L[cur].hl = (s16)be16(d);
         j += sl;
       }
     }
@@ -873,12 +961,25 @@ static void on_lanes(u32 idx, const u8 *p, u32 n) {
   }
   S->tm = rg_ms();
   S->own = S->dm ? 0 : 3;
-  for (u32 a = 1; a < S->n; a++)
-    for (u32 c = a; c && S->l[c - 1].pos > S->l[c].pos; c--) { /* left to right */
-      __typeof__(st.lanes[0].l[0]) t = S->l[c];
-      S->l[c] = S->l[c - 1];
-      S->l[c - 1] = t;
+  for (u32 a = 1; a < nl; a++)
+    for (u32 c = a; c && L[c - 1].pos > L[c].pos; c--) { /* left to right */
+      __typeof__(st.lanes[0].l[0]) t = L[c];
+      L[c] = L[c - 1];
+      L[c - 1] = t;
     }
+  u32 from = 0;
+  if (nl > 8) { /* the eight with the lanes to take: from the left, moved right as far as the last of them needs */
+    u32 best = 0, last = 0;
+    for (u32 a = 0; a < nl; a++)
+      best = L[a].status > best ? L[a].status : best;
+    for (u32 a = 0; a < nl; a++)
+      if (best && L[a].status == best)
+        last = a;
+    from = last > 7 ? last - 7 : 0;
+  }
+  S->n = nl > 8 ? 8 : nl;
+  for (u32 a = 0; a < S->n; a++)
+    S->l[a] = L[from + a];
   k = snprintf(b, sizeof b, slot >= 0 ? "lanes %u:" : "lanes %u (not kept):", idx);
   for (u32 q = 0; q < S->n && k < 160; q++) {
     k += snprintf(b + k, sizeof b - k, " %u/%d/", S->l[q].status, (int)S->l[q].hl);
@@ -1099,6 +1200,8 @@ static void on_rg_locked(u32 mid, const u8 *p, u32 n) {
           break;
         case 13: /* ManeuverCurrentList: the maneuvers the iPhone shows now, u16 each; the first is the current one */
           if (dn >= 2) {
+            if (st.has_cur && be16(d) < st.cur_idx)
+              st.back_tm = rg_ms();
             st.cur_idx = be16(d);
             st.has_cur = 1;
             st.has_next = dn >= 4;
@@ -1153,6 +1256,7 @@ static void on_rg_locked(u32 mid, const u8 *p, u32 n) {
       memset(M, 0, sizeof *M);
     M->used = slot >= 0;
     M->idx = idx;
+    M->tm = rg_ms();
     if (merge && rg_debug_log()) {
       char mb[64];
       snprintf(mb, sizeof mb, "RG maneuver %u updated without its type: the rest kept\n", idx);
@@ -1899,6 +2003,10 @@ int rg_view_get(struct rg_view *v) {
     copy_z(v->rem_s, sizeof v->rem_s, st.rem_s);
     v->side = M->side;
     v->angle = M->exit_angle;
+    v->angle_txt = M->angle_src == 1;
+    /* v1.5.2: the maneuvers numbered back (a new route) while this one's data is the old route's: its own waited for, 1.5 s at most */
+    if (M->used && st.back_tm && rg_ms() - st.back_tm < 1500 && st.back_tm - M->tm > 3000 && st.back_tm > M->tm)
+      v->known = 0;
     if (M->exit[0])
       copy_z(v->exitno, sizeof v->exitno, M->exit);
     else
@@ -1920,6 +2028,15 @@ int rg_view_get(struct rg_view *v) {
         }
         v->lanes_live = S && S == I;
         v->lanes_own = S ? S->own : 0;
+        /* v1.5.2: how far the lanes' own junction is: the set's distance as TMAP named it (dm), less what is driven since (the
+           maneuver's distance counting down). Told when it is another junction than the maneuver's: one before it, or one after it */
+        struct rgs_lanes *W = (struct rgs_lanes *)lanes_get(st.lane_idx);
+        if (W && W->n && W->dm) { /* counted while it is hidden too (Loading) */
+          lanes_count(W, cur, dist);
+          u32 left = W->left, tol = W->dm >= 1000 ? 110 : 35;
+          if (S && S->idx == W->idx && left >= 5 && (dist > left + tol || left > dist + tol)) /* before the turn, or after it */
+            v->lanes_m = left < 1000 ? (left + 5) / 10 * 10 : (left + 50) / 100 * 100;
+        }
       }
       if (S)
         for (u32 q = 0; q < S->n && q < 8; q++) {

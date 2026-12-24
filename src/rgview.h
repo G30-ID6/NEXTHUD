@@ -29,6 +29,8 @@ struct rg_view {
   char rem_s[32];                /* its text as the iPhone shows it (8, "12.3") */
   unsigned lanes_live;           /* v3.5 (NEXTHUD): 1 = the lanes are the set the iPhone shows now (0: held, 1.5.5 / 1.6.4) */
   unsigned lanes_own;            /* v3.5: that set's junction: 0 not judged, 1 the turn's own, 2 another on the way, 3 no distance */
+  unsigned angle_txt;            /* v1.5.2: 1 = the angle is the description's clock direction ("1시 방향"), not the iPhone's exit angle */
+  unsigned lanes_m;              /* v1.5.2: metres to the lanes' own junction when it is not the maneuver's (before or after it), else 0 */
 };
 
 int rg_view_get(struct rg_view *v);                        /* rghook.c: 1 = guidance state filled in, 0 = none yet */

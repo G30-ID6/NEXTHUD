@@ -53,6 +53,8 @@ bool mtvSpeeding(int speed10) {  // speed10: km/h x10, -1 not known
     return false;
   if (g_w.over)  // v1.5: the car says so itself
     return true;
+  if (g_w.avg)  // test12: a section's average, under the limit
+    return false;
   int lim = g_w.lim > 0 ? g_w.lim : g_own.on ? g_own.lim : 0;
   return lim > 0 && speed10 >= 0 && speed10 > lim * 10;
 }

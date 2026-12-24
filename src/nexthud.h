@@ -34,6 +34,7 @@
 #include "pipscreen.h"
 #include "nexthudart.h"
 #include "nexthudgeo.h"
+#include "nexthudsec.h"  // test9: the section checks, start and end paired (tools/nexthud_sections.py)
 #include "nexthudcams.h"  // v2.1: the police's speed cameras (tools/nexthud_cams.py)
 
 namespace nexthud {
@@ -164,6 +165,7 @@ struct Lane {
 struct State {
   u32 t;
   int bmw, have, rs, known, type, angle, side, dist, units, rem, remU, nl, warn, play, gen, speed;  // speed km/h x10, -1 unknown
+  int angTxt, laneM;  // v1.5.2: the angle read from the maneuver's words ("1시 방향"); metres to the lanes' own junction when it is not the turn's (0: the turn's)
   u32 warnN, laneLive, laneOwn;  // v3.5: the BMW navigation's rewrites under its warning; the lanes: the iPhone's own now, their junction
   int lat, lon;  // v1.0: where the car is, 1e-5 degree (0 0 unknown)
   int warnD;     // v1.5: how far the car's warning is, m (-1 not told)
@@ -268,6 +270,10 @@ bool readState(State &st) {
         st.warnD = toInt(v);
       else if (NH_KEY("lane_live"))
         st.laneLive = (u32)toInt(v);
+      else if (NH_KEY("ang_txt"))
+        st.angTxt = toInt(v);
+      else if (NH_KEY("lane_m"))
+        st.laneM = toInt(v);
       else if (NH_KEY("lane_own"))
         st.laneOwn = (u32)toInt(v);
       else if (NH_KEY("who"))
@@ -1135,7 +1141,7 @@ void fxDraw(const FxMask &m, int cx, int cy, int dw, int dh, Rgb c, u32 a256, in
     }
   }
 }
-void headFlash(int cx, int lx, int ly, int s, u32 e, int yMax) {
+void headFlash(int cx, int lx, int ly, int s, u32 e, int yMax, bool floor = true) {
   if (!e)
     return;
   alignas(8) const Rgb haze = { 90, 150, 255 }, led = { 205, 232, 255 }, white = { 255, 255, 255 };
@@ -1153,6 +1159,8 @@ void headFlash(int cx, int lx, int ly, int s, u32 e, int yMax) {
   int fw = s * 100 >> 8;
   for (int sd = -1; sd <= 1; sd += 2)
     fxDraw(kFxFlare, cx + sd * lx, ly, fw, fw, flare, e * 210 >> 8);
+  if (!floor)  // test8 (the driver): the close-up has no floor in sight: the light carpet read as white lines behind the text
+    return;
   int cyc = ly + (s * 73 >> 8) - 2;
   cyc = cyc > 84 ? 84 : cyc;  // above the line of text under the car (row 92), also in the close-up
   int cw = s * 392 >> 8;
@@ -1333,7 +1341,7 @@ void drawClose(int k, u32 now) {
   if (ft < 1600) {  // the headlights' flash: the lamps at 0.345 of the width out from the middle, 0.483 of the height up (kCloseOn)
     int dh = (int)hud::udiv(pc.h * (u32)dw, pc.w);
     int ly = bottom - (dh * 124 >> 8), lx = dw * 88 >> 8;
-    headFlash(W / 2 + g_carDx, lx, ly, 256, fe, 91 - g_closeUp);  // v3.55
+    headFlash(W / 2 + g_carDx, lx, ly, 256, fe, 91 - g_closeUp, false);  // v3.55
     g_fastUntil = g_smoothUntil = now + 200;
   }
 }
@@ -1357,11 +1365,17 @@ void closeCar(u32 now) {
 void sportPanel(u32 now);               // v3.21: below
 bool warnOn();                          // v1.5: below
 bool warnLine(int x, int w, int y);
+// test7: how far right the front car stands: only while the gear column is beside it (not in the greeting, nor over the sport panel)
+int carShift(const Info &in) {
+  bool col = in.gearLine == 3 && !in.side && !in.greet && (modeKind(g_driveMode) != 1 || warnOn());
+  return col ? (g_closeOn ? 24 : 12) : 0;
+}
 void screenIdle(const State &st, const Info &in, u32 now) {
   g_closeUp = 0;
   // v1.3 beta: beside the gear column (x 18 .. 42 with its plate) the front car moves right: 12 px (its mirror clear of the column),
   // the close-up 24 px (its left side no longer under the plate)
-  g_carDx = in.gearLine == 3 && !in.side ? (g_closeOn ? 24 : 12) : 0;
+  g_carDx = carShift(in);  // test7: no column during the greeting: car and words in the middle
+  const int lx = kLeft + (g_carDx ? g_carDx * 2 + 13 : 0), lw = 2 * (W / 2 + g_carDx - lx);  // test7 (the driver): the lines in the middle under the moved car
   if (g_mtv) {  // v1.1 beta: M TrackView: the rev band and the gear
     mtvIdle(st, in, now);  // v1.2 beta: and the info lines under it
     return;
@@ -1423,18 +1437,18 @@ void screenIdle(const State &st, const Info &in, u32 now) {
   // v2.9: the gear row (P R N D) owns the top or bottom line when the menu puts it there (nexthud_gear_line)
   if (in.gearLine == 3)
     drawGearCol(in.side ? 2 : 22, 6, 21);  // v3.3: left of the front car (x 68 ..), over the side view's tail
-  if (warnLine(in.gearLine == 3 ? 44 : 20, in.gearLine == 3 ? 189 : 237, kInfoY - g_closeUp)) {  // v1.5: the warning in the top line's place
+  if (warnLine(g_carDx ? lx : in.gearLine == 3 ? 44 : 20, g_carDx ? lw : in.gearLine == 3 ? 189 : 237, kInfoY - g_closeUp)) {  // v1.5: the warning in the top line's place
   } else if (in.gearLine == 1)
     drawGearRow(kLeft, kRight - kLeft, kInfoY - g_closeUp);  // v3.26: the close-up's lines rise with the car
   else {
     u32 n = lineItems(st, in, 1, nullptr, nullptr);
-    drawItems(n, in.mode[0], kLeft, kRight - kLeft, kInfoY - g_closeUp, 0, lineKey(st, in, 1), now);
+    drawItems(n, in.mode[0], g_carDx ? lx : kLeft, g_carDx ? lw : kRight - kLeft, kInfoY - g_closeUp, 0, lineKey(st, in, 1), now);
   }
   if (in.gearLine == 2)
     drawGearRow(kSongL, kSongR - kSongL, kSongY - g_closeUp);
   else {
     u32 n = lineItems(st, in, 2, nullptr, nullptr);
-    drawItems(n, in.mode[1], kSongL, kSongR - kSongL, kSongY - g_closeUp, 0, lineKey(st, in, 2), now);
+    drawItems(n, in.mode[1], g_carDx ? lx : kSongL, g_carDx ? lw : kSongR - kSongL, kSongY - g_closeUp, 0, lineKey(st, in, 2), now);
   }
 }
 
@@ -1468,6 +1482,7 @@ int geoFind(int lat5, int lon5) {
 struct Warn {
   bool on, red;
   bool over;  // v1.5: the car itself says "speeding" ("과속주의", no number: see warnPick)
+  bool avg;  // test9: the average speed in a section check
   int lim;   // a camera's limit (0: the car's warning, its number read from its text)
   char text[96];
   char shortT[48];  // v1.1 beta: the same in fewer letters ("80km/h 단속", "30km/h 보호"), where the line is narrow
@@ -1748,12 +1763,118 @@ void warnForms(int lim, int kind, int dist) {  // kind 0 a camera, 1 a section, 
     snprintf(g_w.text, sizeof g_w.text, "%dkm/h 단속", lim);
   snprintf(g_w.shortT, sizeof g_w.shortT, kind == 2 ? "%dkm/h 보호" : "%dkm/h 단속", lim);
 }
+// test9 (the driver: "the average speed in a section check"): from a section's start camera passed (its pair in kSec, the car's course
+// towards its end) the way and the time by the car's own speed, until its end camera is passed; the average = way / time. It ends too
+// when the end is farther than what is left of its length (another road), or past its length (an end not seen, as in a tunnel).
+struct Sec {
+  int i, cand, candF;  // the section now (-1 none); a start ahead, and how far it was (m)
+  int dMin, atMin;     // test12: the least distance to its end so far (m), and how far the car had come then
+  u32 tStill;          // standing since (0: moving)
+  u32 t0, ms, mm;      // the last step; the time (ms) and the way (mm, u32: to 4000 km)
+};
+alignas(8) Sec g_sec = { -1, -1, 0, 0, 0, 0, 0, 0, 0 };
+int rootOf(u32 v) {  // the square root, whole (no libm, no division)
+  u32 r = 0;
+  for (u32 b = 1u << 15; b; b >>= 1)
+    if ((r | b) * (r | b) <= v)
+      r |= b;
+  return (int)r;
+}
+int secAvg() {  // km/h, rounded; -1 none
+  const Sec &s = g_sec;
+  if (s.i < 0 || s.ms < 1000)
+    return -1;
+  return (int)hud::udiv(s.mm / 10 * 36 + s.ms / 20 * 10, s.ms / 10 * 10);
+}
+void secStep(const State &st, u32 now) {
+  extern int g_carSpeed;
+  Sec &s = g_sec;
+  u32 dt = s.t0 ? now - s.t0 : 0;
+  s.t0 = now ? now : 1;
+  int v10 = g_carSpeed >= 0 ? g_carSpeed * 10 : st.speed;  // km/h x10
+  bool fix = (st.lat || st.lon) && st.course >= 0;
+  if (s.i >= 0) {
+    const int *k = kSec[s.i];
+    if (v10 < 0 || dt > 10000 || s.ms > 3600000u) {
+      s.i = -1;
+      logLine("nexthud: section check: average dropped (no speed, or over an hour)");
+      return;
+    }
+    s.ms += dt;
+    s.mm += (u32)v10 * dt / 36;  // km/h x10 x ms / 36 = mm
+    int gone = (int)(s.mm / 1000), f = 0, sd = 0;
+    bool done = gone > k[5] + k[5] / 7 + 300;
+    if (v10 >= 30)
+      s.tStill = 0;
+    else if (!s.tStill)
+      s.tStill = now ? now : 1;
+    done = done || g_gear == 'P' || (s.tStill && now - s.tStill > 120000u);  // test12: parked, or 2 minutes standing
+    if (fix && (st.lat || st.lon)) {
+      aheadOf(st.lat, st.lon, st.course, k[2], k[3], f, sd);
+      // test12: the true distance (max + 3/8 min was up to 7 % off by the car's heading: 700 m at 10 km, as if it had gone back)
+      int a = f < 0 ? -f : f, b = sd < 0 ? -sd : sd;
+      a = a > 46000 ? 46000 : a, b = b > 46000 ? 46000 : b;
+      int d = rootOf((u32)a * (u32)a + (u32)b * (u32)b);
+      int left = k[5] - gone;
+      if (d < s.dMin)
+        s.dMin = d, s.atMin = gone;
+      done = done || (k[7] && gone - s.atMin > k[7]);  // test12: its end no nearer over that way: the car left the road
+      done = done || (gone > k[5] / 3 && f <= 0 && d < 400) || d > (left > 0 ? left : 0) * 11 / 10 + k[5] / 10 + 600;
+    }
+    if (done) {
+      alignas(8) char m[120];
+      snprintf(m, sizeof m, "nexthud: section check ended: %d km/h over %d m of %d m in %u s", secAvg(), gone, k[5], s.ms / 1000);
+      logLine(m);
+      s.i = -1;
+    }
+  }
+  if (!fix)
+    return;
+  int best = -1, bf = 0;
+  for (u32 i = 0; i < kSecN; i++) {
+    const int *k = kSec[i];
+    int dl = k[0] - st.lat, dn = k[1] - st.lon;
+    if (dl < -500 || dl > 500 || dn < -650 || dn > 650 || crsDiff(k[6], st.course) > 80)
+      continue;
+    int f, sd;
+    aheadOf(st.lat, st.lon, st.course, k[0], k[1], f, sd);
+    sd = sd < 0 ? -sd : sd;
+    if ((int)i == s.cand && f <= 0) {  // it was ahead: passed now
+      if (f > -150 && sd <= 45 && ((int)i != s.i || s.mm > 300000u)) {
+        s.i = (int)i, s.ms = 0, s.dMin = 1 << 30, s.atMin = 0, s.tStill = 0;
+        s.mm = (u32)-f * 1000;
+        s.ms = v10 > 50 ? hud::udiv((u32)-f * 36000u, (u32)v10) : 0;  // the way since the camera, at the speed now
+        alignas(8) char m[96];
+        snprintf(m, sizeof m, "nexthud: section check started: %d km/h, %d m", k[4], k[5]);
+        logLine(m);
+      }
+      s.cand = -1;
+      continue;
+    }
+    if (f > 0 && f <= 400 && sd <= 25 + f / 4 && (best < 0 || f < bf))
+      best = (int)i, bf = f;
+  }
+  if (best >= 0)
+    s.cand = best, s.candF = bf;
+}
 void warnPick(const State &st, const Info &in) {
-  g_w.on = g_w.red = g_w.over = false;
+  g_w.on = g_w.red = g_w.over = g_w.avg = false;
   g_w.lim = 0;
   g_w.text[0] = 0;
   g_w.shortT[0] = 0;
   bool car = st.warn && in.speedSrc != 1;
+  int av = secAvg();
+  if (av >= 0) {  // test9: in a section check its average; another limit warned of by the car or a camera meanwhile goes first
+    int lim = kSec[g_sec.i][4], other = car ? warnLimOf(st.warnS) : in.speedSrc && g_own.on && g_own.cam >= 0 ? g_own.lim : 0;
+    if (!other || other == lim) {
+      g_w.on = g_w.avg = true;
+      g_w.lim = lim;
+      g_w.red = g_w.over = av > lim;  // test12 (the driver: "red though the average is under 80"): by the average alone, not the speed now
+      snprintf(g_w.text, sizeof g_w.text, "평균 %dkm/h", av);
+      snprintf(g_w.shortT, sizeof g_w.shortT, "평균 %d", av);
+      return;
+    }
+  }
   if (car) {
     // v3.43 (the driver: "not red unless I'm speeding"; "red for a long time after the camera": a 30 km/h zone's warning lasts the
     // zone): red (blinking) only over the limit in its text; else amber and steady
@@ -1815,7 +1936,9 @@ bool warnLine(int x, int w, int y) {
   if (!g_w.on || !g_w.text[0])
     return false;
   alignas(8) char f[4][96];
-  int n = 0, d = g_warnDist;
+  int n = 0, d = g_w.avg ? 0 : g_warnDist;
+  if (g_w.avg)
+    snprintf(f[n++], sizeof f[0], "평균 속도 %s", g_w.text + 7);  // past "평균 "
   if (d > 0) {
     snprintf(f[n++], sizeof f[0], "%s %dm", g_w.text, d);
     if (g_w.lim > 0)
@@ -1826,7 +1949,7 @@ bool warnLine(int x, int w, int y) {
   int k = 0;
   while (k + 1 < n && textWidth(kSmall, f[k]) > w)
     k++;
-  textCentre(kSmall, x + w / 2, y, f[k], g_w.red ? kRed : kAmber, w);
+  textCentre(kSmall, x + w / 2, y, f[k], g_w.red ? kRed : g_w.avg ? kCyan : kAmber, w);
   return true;
 }
 // the warning's text for a line cw px wide: the long form when it fits, else the short one
@@ -2117,6 +2240,13 @@ alignas(8) const int kInvN[9] = { 0, 4096, 2048, 1365, 1024, 819, 683, 585, 512 
 void roadLine(int ua, int za, int ub, int zb, int hw, u32 a16) {
   gQuad(ua - hw, za, ub + hw, za, ub + hw, zb, ua - hw, zb, kRoad, a16);
 }
+alignas(8) int g_yelEnd = 2000;  // where the centre line opens for a U-turn
+alignas(8) bool g_cardRoad = false;  // test7: the cards' small road: the centre line yellow and double on the left, no line at the right edge
+void yellowLine(int u, int za, int zb) {
+  alignas(8) const Rgb yel = { 250, 200, 60 };
+  for (int k = -1; k <= 1; k += 2)
+    gQuad(u + k * 10 - 6, za, u + k * 10 + 6, za, u + k * 10 + 6, zb, u + k * 10 - 6, zb, yel, 16);
+}
 void drawRoad(int n, const bool *take, int zEnd, int zCross = 0, bool stop = false) {
   n = n < 1 ? 3 : n > 8 ? 8 : n;
   const int ch = 130;  // the crossing road's half-width (iso)
@@ -2130,7 +2260,10 @@ void drawRoad(int n, const bool *take, int zEnd, int zCross = 0, bool stop = fal
   for (int i = 0; i <= n; i++) {
     int u = -256 + (i * 512 * kInvN[n] >> 12);
     bool edge = i == 0 || i == n;
-    if (edge) {
+    if (edge && g_cardRoad) {
+      if (i == 0)
+        yellowLine(u, 256, zLines < g_yelEnd ? zLines : g_yelEnd);
+    } else if (edge) {
       roadLine(u, 256, u, zLines, 5, 16);
       if (zCross)  // our road on past the junction, dim
         roadLine(u, zCross + ch, u, 2000, 5, 6);
@@ -2159,10 +2292,10 @@ void drawRoad(int n, const bool *take, int zEnd, int zCross = 0, bool stop = fal
 struct Seg {
   int u, z, deg, len;
 };
-alignas(8) static Seg g_seg[20];
+alignas(8) static Seg g_seg[24];
 alignas(8) static u32 g_nseg;
 void segAdd(int &u, int &z, int deg, int len) {
-  if (g_nseg < 20)
+  if (g_nseg < 24)
     g_seg[g_nseg++] = { u, z, deg, len };
   u += hud::isin(deg) * len >> 10;
   z += hud::icos(deg) * len >> 10;
@@ -2178,32 +2311,35 @@ void chevron(int u, int z, int deg, int L, int Wd, int t, Rgb c, u32 a16 = 16) {
   gQuad(tu, tz, ru, rz, ru - du, rz - dz, tu - du, tz - dz, c, a16);
 }
 void edge8(P8 a, P8 b, int w8, Rgb c, u32 a16);  // below
+alignas(8) int g_leftIn = 14;  // test6: how far in from the left a bend's head stays (36: beside the gear column)
+alignas(8) int g_uDs = 11;
+alignas(8) int g_straightOut = 900;  // test7: the U-turn's width (a 10 degree piece), how far straight on runs
 void drawArrow(int u0, int zTurn, int turn, bool uturn, int hw, u32 now, int zStart = 270) {
   int u = u0, z = zStart, deg = 0;
   g_nseg = 0;
   segAdd(u, z, 0, zTurn - z);
   if (uturn)
     turn = turn < 0 ? -180 : 180;
-  int steps = (turn < 0 ? -turn : turn) / 10, dir = turn < 0 ? -10 : 10, ds = uturn ? 11 : 15;  // v3.7: a tight bend (31: a wide sweep)
+  int steps = (turn < 0 ? -turn : turn) / 10, dir = turn < 0 ? -10 : 10, ds = uturn ? g_uDs : 15;  // v3.7: a tight bend (31: a wide sweep)
   for (int k = 0; k < steps; k++) {  // the bend: short pieces, each 10 degrees further round
     int du = hud::isin(deg + dir / 2) * ds >> 10, dz = hud::icos(deg + dir / 2) * ds >> 10;
-    if (g_nseg < 20)
+    if (g_nseg < 24)
       g_seg[g_nseg++] = { u, z, deg + dir / 2, ds };
     u += du;
     z += dz;
     deg += dir;
   }
   int am = turn < 0 ? -turn : turn;
-  int out = uturn ? 110 : !turn ? 900 : am > 90 ? 45 : 80;  // straight on: a long shaft; v3.7 a turn's exit short (a sharp one shorter)
+  int out = uturn ? 110 : !turn ? g_straightOut : am > 90 ? 45 : g_cardRoad && am < 60 ? 230 : 80;  // straight on: a long shaft; v3.7 a turn's exit short (a sharp one shorter)
   // v3.54 (the driver: "anything that jars"): a turn's head smaller (it lay long and flat along the horizon, out to the edge): 1.7 hw
   // long, 1.1 hw either side (straight on 2.4 and 1.4 as before), its tip 14 px in from the sides
   const int hl10 = turn ? 17 : 24, ha10 = turn ? 11 : 14;
   if (turn) {  // v1.5: shorter out, so that the head's tip stays on the picture (it went off the side on a near turn)
     int su = hud::isin(deg), cz = hud::icos(deg);
-    for (; out > 20; out -= 10) {
+    for (; out > 0; out -= 10) {
       int L = out + hw * hl10 / 10;
       P8 t = gp(u + (su * L >> 10), z + (cz * L >> 10));
-      if (t.x >= 14 * 8 && t.x <= (W - 14) * 8)
+      if (t.x >= g_leftIn * 8 && t.x <= (W - 14) * 8)
         break;
     }
   }
@@ -2330,9 +2466,15 @@ bool turnOf(const State &st, int &turn, bool &uturn) {
     case 48: turn = 135; return true;
     case 49: case 13: case 52: case 22: turn = -45; return true;
     case 50: case 14: case 53: case 23: turn = 45; return true;
-    case 51: case 3: case 5: case 0: turn = 0; break;
+    // v1.5.2: straight on whatever the exit angle, as the KOMBI's row (kombi.h direction); only an angle the maneuver's words name counts
+    case 51: turn = 0; return true;
+    case 3: case 5: case 0:
+      turn = 0;
+      if (!st.angTxt)
+        return true;
+      break;
     case 8: turn = (a ? a < 0 : lht) ? -45 : 45; return true;
-    case 9: turn = lht ? 30 : -30; return true;
+    case 9: turn = !a ? 0 : a < 0 ? -45 : 45; return true;  // v1.5.2: an on-ramp by its angle (it was always to the left); none: straight on
     case 4: case 18: case 26: return false;  // v1.0: U-turns as the flat picture (laid on the ground they came back over the text)
     default:
       if (st.type == 6 || st.type == 7 || st.type == 19 || (st.type >= 28 && st.type <= 46) || st.type == 10 || st.type == 11 ||
@@ -2417,6 +2559,13 @@ struct MarkMap {
     p.y = by - up8;
     return p;
   }
+  // v1.5.2: a head's point: leaning as the paint does at row yr only (its own rows upright): leaned with an outer lane, a head to the
+  // left ended up pointing to the right
+  P8 atH(int x4, int y4, int yr) const {
+    P8 p = at(x4, yr);
+    p.y = by - (y4 * s * g_markTall >> 11);
+    return p;
+  }
 };
 // a lane's mark is gathered first (its strokes' points and its heads, each with its colour), then drawn in one pass: each sample
 // takes the first piece it falls in (cyan before white), so where pieces overlap nothing is drawn twice (a dim lane's joins stayed
@@ -2450,6 +2599,14 @@ void mkHead(const MarkMap &m, int ax, int ay, int bx, int by, int cx, int cy, bo
   g_mkPt[g_mkNp++] = m.at(bx, by);
   g_mkPt[g_mkNp++] = m.at(cx, cy);
 }
+void mkHeadH(const MarkMap &m, int ax, int ay, int bx, int by, int cx, int cy, int yr, bool cyan) {  // v1.5.2: by atH
+  if (g_mkNp + 3 > 64 || g_mkNc >= 16)
+    return;
+  g_mkPc[g_mkNc++] = { 1, (u8)cyan, (u8)g_mkNp, (u8)(g_mkNp + 3) };
+  g_mkPt[g_mkNp++] = m.atH(ax, ay, yr);
+  g_mkPt[g_mkNp++] = m.atH(bx, by, yr);
+  g_mkPt[g_mkNp++] = m.atH(cx, cy, yr);
+}
 bool inPiece(const MarkPiece &pc, int x, int y, long long w2) {
   if (pc.kind == 1) {
     const P8 &a = g_mkPt[pc.a], &b = g_mkPt[pc.a + 1], &c = g_mkPt[pc.a + 2];
@@ -2477,7 +2634,8 @@ bool inPiece(const MarkPiece &pc, int x, int y, long long w2) {
   return false;
 }
 alignas(8) int g_markTop8 = 99999;  // v3.73: the lane marks' highest point this frame (1/8 px), for the floating darts above them
-void mkDraw(int hw, u32 a16) {
+// aw16: the white pieces' share (the ways not to take, beside the way to take); by default as the cyan ones
+void mkDraw(int hw, u32 a16, int aw16 = -1) {
   if (!g_mkNp)
     return;
   int x0 = g_mkPt[0].x, x1 = x0, y0 = g_mkPt[0].y, y1 = y0;
@@ -2511,7 +2669,7 @@ void mkDraw(int hw, u32 a16) {
       if (nc)
         blend(px, py, kCyan, nc * a16 >> 4);
       if (nw)
-        blend(px, py, kWhite, nw * a16 >> 4);
+        blend(px, py, kWhite, nw * (aw16 < 0 ? a16 : (u32)aw16) >> 4);
     }
 }
 // one way of a lane: -1 left, 1 right, 0 straight, 2 / -2 a U-turn to the right / left. Every way starts at the lane's bottom
@@ -2537,20 +2695,35 @@ void markWay(const MarkMap &m, int way, bool cyan, bool combo = false) {
     mkPoint(m.at(sx * e, y0 + e));
     mkEnd();
     int hx = sx * e, hy = y0 + e, t = combo ? 24 : 30, w = combo ? 15 : 19;  // the head: tip t on along 45 degrees, half width w
-    mkHead(m, hx - sx * w * 7 / 10, hy + w * 7 / 10, hx + sx * t * 7 / 10, hy + t * 7 / 10, hx + sx * w * 7 / 10, hy - w * 7 / 10, cyan);
+    if (g_markTall == 6) {  // v1.5.2: laid flat a head at 45 degrees was a lump: its corner to the way, a level and an upright edge
+      mkHeadH(m, hx + sx * 16, hy + 26, hx - sx * 16, hy + 26, hx + sx * 16, hy - 46, hy, cyan);
+      return;
+    }
+    mkHeadH(m, hx - sx * w * 7 / 10, hy + w * 7 / 10, hx + sx * t * 7 / 10, hy + t * 7 / 10, hx + sx * w * 7 / 10, hy - w * 7 / 10, hy, cyan);
   } else if (way == 1 || way == -1) {
     int sx = way;
     int y0 = combo ? 22 : 50, r = combo ? 12 : 16;
+    if (g_markTall == 6 && !combo) {  // v1.5.2 (floating): the paint there is 2.7 times as wide as tall: a short, tall head (it was a lump)
+      mkPoint(m.at(0, 42));
+      mkPoint(m.at(sx * 5, 56));
+      mkPoint(m.at(sx * 12, 61));
+      mkPoint(m.at(sx * 26, 61));
+      mkEnd();
+      mkHeadH(m, sx * 24, 61 + 40, sx * 48, 61, sx * 24, 61 - 40, 61, cyan);
+      return;
+    }
     mkPoint(m.at(0, y0));
     for (int t = 15; t <= 90; t += 15)
       mkPoint(m.at(sx * (r - (hud::icos(t) * r >> 10)), y0 + (hud::isin(t) * r >> 10)));
     int yb = y0 + r, xb = combo ? 24 : 28;
     mkPoint(m.at(sx * xb, yb));
     mkEnd();
-    if (combo)
-      mkHead(m, sx * xb, yb + 18, sx * 42, yb, sx * xb, yb - 18, cyan);
+    if (combo && g_markTall == 6)
+      mkHeadH(m, sx * xb, yb + 24, sx * 42, yb, sx * xb, yb - 24, yb, cyan);
+    else if (combo)
+      mkHeadH(m, sx * xb, yb + 18, sx * 42, yb, sx * xb, yb - 18, yb, cyan);
     else
-      mkHead(m, sx * xb, yb + 22, sx * 48, yb, sx * xb, yb - 22, cyan);
+      mkHeadH(m, sx * xb, yb + 22, sx * 48, yb, sx * xb, yb - 22, yb, cyan);
   } else {
     int sx = way > 0 ? 1 : -1;
     mkPoint(m.at(0, 56));
@@ -2561,8 +2734,37 @@ void markWay(const MarkMap &m, int way, bool cyan, bool combo = false) {
     mkPoint(m.at(sx * 40, 56));
     mkPoint(m.at(sx * 40, 34));
     mkEnd();
-    mkHead(m, sx * 40 - 18, 34, sx * 40, 8, sx * 40 + 18, 34, cyan);
+    if (g_markTall == 6)
+      mkHeadH(m, sx * 40 - 18, 44, sx * 40, 2, sx * 40 + 18, 44, 34, cyan);
+    else
+      mkHeadH(m, sx * 40 - 18, 34, sx * 40, 8, sx * 40 + 18, 34, 34, cyan);
   }
+}
+// an angle's way as markWay draws it
+int wayOf(int a) {
+  int am = a < 0 ? -a : a;
+  return am < 20 ? 0 : am >= 150 ? (a > 0 && a < 180 ? 2 : -2) : am <= 70 ? (a < 0 ? -3 : 3) : (a < 0 ? -1 : 1);
+}
+// v1.5.2: every way of a lane, the way to take first (out[0] when hl is known). TMAP names the way to take in the highlight angle ONLY
+// and the lane's other ways in the angles ("2/0/-90": straight on to take, also left): until v1.5.1 only the angles were drawn, so a
+// straight + left lane to go straight on in showed a bright left arrow alone, the one way not to take.
+// Every way as the navigation gives it (the driver: "do not judge, use what TMAP or Naver Map sends"): none left out, none guessed.
+u32 laneWays(const Lane &ln, int *out, bool *named = nullptr) {
+  u32 n = 0;
+  bool hl = ln.hl != 1000;
+  if (hl)
+    out[n++] = ln.hl;
+  for (u32 k = 0; k < ln.na && k < 4; k++) {
+    int a = ln.ang[k];
+    bool dup = false;
+    for (u32 q = 0; q < n && !dup; q++)
+      dup = wayOf(out[q]) == wayOf(a);
+    if (!dup)
+      out[n++] = a;
+  }
+  if (named)
+    *named = hl;
+  return n;
 }
 // zm: where on the road the marks are painted (iso z): a little before the turn, so that they come nearer and grow as the car does
 // skip: a lane whose mark is left out (the arrow is drawn up it instead), -1 none
@@ -2571,8 +2773,10 @@ void drawLaneMarks(const State &st, int n, int zm, u32 skipMask = 0) {  // v3.43
   const int z0 = zm;
   for (int i = 0; i < n; i++) {
     const Lane &ln = st.lanes[i];
-    bool hlOnly = !ln.na && ln.hl != 1000;  // v3.5: a lane to take with its highlight angle only ("2/90/" in the log): that way
-    if ((!ln.na && !hlOnly) || (skipMask >> i & 1))
+    alignas(8) int ways[8];
+    bool named = false;
+    u32 nw = laneWays(ln, ways, &named);  // v1.5.2: the way to take (ways[0]) always among them
+    if (!nw || (skipMask >> i & 1))
       continue;
     int u = -256 + ((2 * i + 1) * 256 * kInvN[n] >> 12);
     P8 b = gp(u, z0), r = gp(u + lw / 2, z0);
@@ -2581,7 +2785,7 @@ void drawLaneMarks(const State &st, int n, int zm, u32 skipMask = 0) {  // v3.43
     m.by = b.y;
     // v3.73 (the driver's look at the redrawn marks: the outer lanes' arrows lay over sideways): each mark upright, narrowing to its
     // own middle (was leaning to the road's vanishing point: an outer lane's straight arrow read as a diagonal)
-    m.vx = b.x;
+    m.vx = g_roadX * 8;  // test7 (the driver: "the carpet's lane arrows lean with the lanes too, as the floating ones")
     m.d = (b.y >> 3) - kHorizon;
     m.d = m.d < 8 ? 8 : m.d;
     m.invD = hud::udiv(65536, m.d * 8);
@@ -2591,41 +2795,46 @@ void drawLaneMarks(const State &st, int n, int zm, u32 skipMask = 0) {  // v3.43
     // with 2-unit paint and blurred into blobs on the HUD: one size, 22 px tall (s 420), the paint 1.5 units (finer, crisper heads)
     m.s = m.s < 420 ? 420 : m.s > 420 ? 420 : m.s;  // one size in every lane count (22 px tall)
     m.ox = 0;
-    if (g_markTall == 6) {  // v1.5.1 (the driver: "lean them with the lanes, not over the lines"): the floating style's slim road: each
-      // mark along its own lane (to the vanishing point), its whole width (not its stem) in the lane's middle, smaller if it must be
-      m.vx = g_roadX * 8;
-      int lo = -4, hi = 4;
-      u32 cnt = hlOnly ? 1u : ln.na > 4 ? 4u : ln.na;
-      for (u32 k = 0; k < cnt; k++) {
-        int a = hlOnly ? ln.hl : ln.ang[k], am = a < 0 ? -a : a;
-        bool rt = am >= 150 ? a > 0 && a < 180 : a > 0;
-        int e = am < 20 ? 22 : am >= 150 ? 58 : 48;
-        if (am < 20 || rt)
-          hi = e > hi ? e : hi;
-        if (am < 20 || !rt)
-          lo = -e < lo ? -e : lo;
-      }
-      m.ox = -(lo + hi) / 2;
-      int need = ((hi - lo) / 2 * 420 >> 7) + 12, room = halfPx8 * 3 >> 2;  // 1/8 px; 3/4: the lane at the mark's top, off the lines
-      if (need > room)
-        m.s = (int)hud::udiv(420u * (u32)room, (u32)need);
+    // v1.5.1 (the driver: "lean them with the lanes, not over the lines"): each mark along its own lane (to the vanishing point), its
+    // whole width (not its stem) in the lane's middle, smaller if it must be; test7: the carpet's too
+    bool bent = false;
+    int lo = -4, hi = 4;
+    for (u32 k = 0; k < nw; k++) {
+      int a = ways[k], am = a < 0 ? -a : a;
+      bool rt = am >= 150 ? a > 0 && a < 180 : a > 0;
+      int e = am < 20 ? 22 : am >= 150 ? 58 : 48;
+      bent = bent || am >= 20;
+      if (am < 20 || rt)
+        hi = e > hi ? e : hi;
+      if (am < 20 || !rt)
+        lo = -e < lo ? -e : lo;
+    }
+    m.ox = -(lo + hi) / 2;
+    int need = ((hi - lo) / 2 * 420 >> 7) + 12, room = halfPx8 * 3 >> 2;  // 1/8 px; 3/4: the lane at the mark's top, off the lines
+    if (need > room)
+      m.s = (int)hud::udiv(420u * (u32)room, (u32)need);
+    if (g_markTall != 6) {  // test7: the carpet's wide road: at most 45 degrees (a lane with a turn 30: its head must read), in sight
+      int most = m.d * 8 * (bent ? 148 : 256) >> 8, off = m.bx - m.vx, half = need < room ? need : room;
+      int l8 = (g_leftIn < 36 ? 10 : 34) * 8 + half, r8 = (W - 12) * 8 - half;
+      int bx = m.bx < l8 ? l8 : m.bx > r8 ? r8 : m.bx;
+      m.vx += bx - m.bx, m.bx = bx;
+      m.vx = off > most ? m.bx - most : off < -most ? m.bx + most : m.vx;
     }
     int hw = m.s * 12 >> 8;  // the paint's half-width: 1.5 units (1/8 px)
+    if (g_markTall == 6)
+      hw = hw * 3 >> 2;  // v1.5.2: finer, so that the bend and the head stay apart
     hw = hw < 9 ? 9 : hw;
     g_mkNp = g_mkNc = 0;
     bool hasStraight = false;  // v3.73: a turn beside straight on is a branch off the stem
-    for (u32 k = 0; k < (hlOnly ? 1u : ln.na) && k < 4; k++) {
-      int a = hlOnly ? ln.hl : ln.ang[k];
-      hasStraight = hasStraight || (a < 20 && a > -20);
-    }
-    for (u32 k = 0; k < (hlOnly ? 1u : ln.na) && k < 4; k++) {
-      int a = hlOnly ? ln.hl : ln.ang[k], am = a < 0 ? -a : a;
-      int way = am < 20 ? 0 : am >= 150 ? (a > 0 && a < 180 ? 2 : -2) : am <= 70 ? (a < 0 ? -3 : 3) : (a < 0 ? -1 : 1);
-      markWay(m, way, hlOnly || (ln.hl != 1000 && ln.hl == ln.ang[k]), hasStraight && way != 0 && way != 2 && way != -2);
+    for (u32 k = 0; k < nw; k++)
+      hasStraight = hasStraight || wayOf(ways[k]) == 0;
+    for (u32 k = 0; k < nw; k++) {
+      int way = wayOf(ways[k]);
+      markWay(m, way, named && k == 0, hasStraight && way != 0 && way != 2 && way != -2);
     }
     if (ln.status >= 2)
-      mkDraw(g_markTall == 6 ? hw * 2 : hw * 3, 2);  // v3.79: a soft glow round the lanes to take
-    mkDraw(hw, ln.status >= 2 ? 16 : ln.status >= 1 ? 12 : 6);  // v1.5: as paint on the road; v3.35: the lanes to take bright, the rest dim
+      mkDraw(g_markTall == 6 ? hw * 2 : hw * 3, 2, named ? 0 : -1);  // v3.79: a soft glow round the lanes to take
+    mkDraw(hw, ln.status >= 2 ? 16 : ln.status >= 1 ? 12 : 6, named ? 5 : -1);  // v1.5: as paint on the road; v3.35: the lanes to take bright, the rest dim
   }
 }
 
@@ -2679,39 +2888,8 @@ const char *nextLabel(const State &st) {
 const int kFarTurnM = 300;  // v1.9: farther, a turn is shown as straight on (v3.38, the driver: the turn's arrow within 300 m only, was 1 km)
 // v3.3: the distance in metres as the HUD shows it: the iPhone's text ("1.5" km, "800" m) with its unit; the number when no text.
 // The 2026-12-17 drive: turns shown more than 1 km ahead (the number 0 while the text said km). Integer only.
-int shownM(const State &st) {
-  int whole = 0, frac = 0, fd = 0;
-  bool any = false, dot = false;
-  for (const char *p = st.distS; *p; p++) {
-    if (*p >= '0' && *p <= '9') {
-      any = true;
-      if (!dot)
-        whole = whole * 10 + (*p - '0');
-      else if (fd < 2) {
-        frac = frac * 10 + (*p - '0');
-        fd++;
-      }
-    } else if ((*p == '.' || *p == ',') && any)
-      dot = true;
-    else if (any && *p != ' ')
-      break;
-  }
-  if (!any)
-    return st.dist;
-  int f1000 = fd == 0 ? 0 : fd == 1 ? frac * 100 : frac * 10;  // the fraction in thousandths
-  int m;
-  if (st.units == 0)
-    m = whole * 1000 + f1000;  // km
-  else if (st.units == 1)
-    m = whole * 1609 + f1000 * 1609 / 1000;  // mi
-  else if (st.units == 3)
-    m = whole * 914 / 1000;  // yd
-  else if (st.units == 4)
-    m = whole * 305 / 1000;  // ft
-  else
-    m = whole;  // m
-  return m;
-}
+int metersOf(const char *distS, int num, int units);
+int shownM(const State &st) { return metersOf(st.distS, st.dist, st.units); }
 int metersOf(const char *distS, int num, int units) {  // v3.43: shownM for any distance text (the route's rest too)
   int whole = 0, frac = 0, fd = 0;
   bool any = false, dot = false;
@@ -2724,7 +2902,9 @@ int metersOf(const char *distS, int num, int units) {  // v3.43: shownM for any 
         frac = frac * 10 + (*p - '0');
         fd++;
       }
-    } else if ((*p == '.' || *p == ',') && any)
+    } else if (*p == ',' && any && !dot && p[1] >= '0' && p[1] <= '9' && p[2] >= '0' && p[2] <= '9' && p[3] >= '0' && p[3] <= '9')
+      continue;  // v1.5.2: "1,200": a thousands comma (it was read as 1)
+    else if ((*p == '.' || *p == ',') && any)
       dot = true;
     else if (any && *p != ' ')
       break;
@@ -2783,6 +2963,10 @@ void vLine8(int ax, int ay, int bx, int by, int w8, Rgb c, u32 a16) {  // standi
   fillConvexA(q, 4, c, a16);
 }
 const char *maneuverName(const State &st, int turn, bool known, bool uturn) {
+  if (st.type == 24)
+    return "왼쪽 도착";  // test7: the side the navigation gives
+  if (st.type == 25)
+    return "오른쪽 도착";
   if (st.type == 10 || st.type == 12 || st.type == 24 || st.type == 25 || st.type == 27)
     return "목적지";
   if (st.type == 4 || st.type == 18 || st.type == 26 || uturn)
@@ -2799,17 +2983,13 @@ const char *maneuverName(const State &st, int turn, bool known, bool uturn) {
   if (turn > 0) return "오른쪽 방향";
   return "직진";
 }
-const int kMcL = 146, kMcR = 246, kMcB = 98, kMcT = 50, kMcTL = 184, kMcTR = 208;  // the small road: its bottom and its far end
-inline int mcX(int i, int n, int y) {  // the lane line i of n at row y (kMcT .. kMcB): kInvN for 1 / n, 48 rows (/ 48: a constant)
-  int xb = kMcL + ((kMcR - kMcL) * i * kInvN[n] >> 12), xt = kMcTL + ((kMcTR - kMcTL) * i * kInvN[n] >> 12);
-  return xt + (xb - xt) * (y - kMcT) / (kMcB - kMcT);
-}
+const int kMcL = 146;  // the small road's window: from here to the right edge
 struct ModeLook;
 ModeLook arrowLook();  // v3.23: below, with the chevrons
 void chevronLux(int cx, int cy, int s8, int dir, const ModeLook &ml, u32 a, bool lit);
 extern u32 g_fastUntil;
 extern int g_chevF[2];
-void cardChevrons(const P8 *path, int np, u32 now);
+void laneStrip(int n, const bool *take, int zTo);
 void screenCards(const State &st, const Info &in, u32 now) {
   alignas(8) static char num[32], rem[48], street[160];
   routeTexts(st, num, sizeof num, rem, sizeof rem, street, sizeof street);
@@ -2823,7 +3003,7 @@ void screenCards(const State &st, const Info &in, u32 now) {
     snprintf(top, sizeof top, "♪ %s", st.song);
   else
     snprintf(top, sizeof top, "%s  %s", d, tm);
-  textCentre(kSmall, W / 2, 0, top, warm, 240);
+  textCentre(kSmall, W / 2, 0, top, warm, 176);  // test7: the turn signal's arrows at both ends (x 17 .. 44)
   // the turn: far ones (over 1 km) straight on, as on the other themes
   int turn = 0;
   bool uturn = false;
@@ -2839,204 +3019,124 @@ void screenCards(const State &st, const Info &in, u32 now) {
   }
   // the lanes (the iPhone's own for this junction only, as v3.5), else two
   int nl = st.laneOwn != 2 ? st.nl : 0;  // v3.43 (the driver: "the lanes sooner"): held ones of this junction too
-  int n = nl > 0 ? (nl > 6 ? 6 : nl) : 2;
-  int li = n >> 1, liA = -1, liB = -1;  // v3.43: the lanes to take, first .. last (the way spans them)
-  if (nl > 0) {
-    int first = -1, last = -1;
-    for (int pass = 2; pass >= 1 && first < 0; pass--)
-      for (int i = 0; i < n; i++)
-        if ((int)st.lanes[i].status == pass) {
-          first = first < 0 ? i : first;
-          last = i;
-        }
-    if (first >= 0)
-      li = turn > 0 ? last : turn < 0 ? first : (first + last) >> 1, liA = first, liB = last;
-  } else
-    li = turn < 0 ? 0 : 1;
-  // v3.20: the road. A turn ends our road at the junction (row yb): its lines stop there and a side road opens out to the turn's side
-  // (the driver: lanes running on past a turn read as "straight on"). Straight on: the whole road, its lanes dashed.
-  int yb = 82 - (dm < 0 ? 0 : dm > 300 ? 300 : dm) * 22 / 300;  // the junction: row 60 (300 m and more) .. 82 (at it)
+  int n = nl > 0 ? (nl > 8 ? 8 : nl) : 1;  // v1.5.2: all eight; none from the iPhone: one way up the middle, no made-up lanes
+  // test7 (the driver: "the cards' way does not follow its lane", "no sense of distance"): the small road by the same ground
+  // projection as the carpet's (it was a drawing of its own: a road straight up, a bend of one size, the lanes gone at a turn): the
+  // lanes, the way in its lane, the turn nearer and larger as the car comes to it, all in a window of its own on the right
   bool junction = known && turn && !uType;
-  int dirT = turn > 0 ? 1 : -1;
-  {  // the street (the warning in its place); v3.35: row 25. v3.37 (the driver's photo: the way's head over the street): a turn's way
-     // rises into that row: the street then on the left, up to the picture (x 12 .. 140), scrolling when longer
-    const char *t2 = g_w.on && g_w.text[0] ? warnText(junction ? kMcL - 26 : 200) : street;
-    Rgb c2 = g_w.on && g_w.text[0] ? (g_w.red ? kRed : kAmber) : warm;
+  {  // the street (the warning in its place); v3.37: a turn's way rises into its row: then on the left
+    bool junctionT = junction || uType || arriveType || !known;
+    const char *t2 = g_w.on && g_w.text[0] ? warnText(junctionT ? kMcL - 26 : 200) : street;
+    Rgb c2 = g_w.on && g_w.text[0] ? (g_w.red ? kRed : g_w.avg ? kCyan : kAmber) : warm;
     if (t2[0]) {
-      if (junction)
-        textFit(kSmall, 20, 25, t2, c2, kMcL - 26);  // v3.60: x 20 (the turn signal's bar at the edge, now inside the HUD's sight)
+      if (junctionT)
+        textFit(kSmall, 20, 24, t2, c2, kMcL - 26);
       else
-        textCentre(kSmall, W / 2, 25, t2, c2, 240);
+        textFit(kSmall, 20, 24, t2, c2, 236);  // test7: on the left as at a turn (it jumped between the middle and the left)
     }
   }
-  int yTopRoad = junction ? yb + 7 : kMcT;  // our road's far end
-  // v3.35 (the driver: "the arrow and the road are drawn too differently"): every road line with a soft glow under it, as the way
-  vLine8(mcX(0, n, yTopRoad), yTopRoad, mcX(0, n, kMcB), kMcB, 22, yel, 3);
-  vLine8(mcX(0, n, yTopRoad) - 2, yTopRoad, mcX(0, n, kMcB) - 3, kMcB, 5, yel, 16);
-  vLine8(mcX(0, n, yTopRoad) + 1, yTopRoad, mcX(0, n, kMcB) + 2, kMcB, 5, yel, 16);
-  // v3.39 (the driver: "the straight line at the end like a lane: not shown"): no white edge on the right
-  for (int i = 1; i < n; i++)
-    for (int k = 0; k < 6; k += 2) {  // three dashes, longer near; none past the junction
-      int ya = kMcT + k * 8, yb2 = kMcT + (k + 1) * 8 + 2;
-      if (ya < yTopRoad)
-        continue;
-      vLine8(mcX(i, n, ya), ya, mcX(i, n, yb2), yb2, 14, kWhite, 2);
-      vLine8(mcX(i, n, ya), ya, mcX(i, n, yb2), yb2, 4, kGrey, 14);
-    }
-  if (junction) {  // the side road: its two edges out from our road to the card's side, its middle dashed
-    int edge = dirT > 0 ? mcX(n, n, yb) : mcX(0, n, yb), out = dirT > 0 ? W - 11 : kMcL - 22;  // v3.23: to x 266
-    hLine8(edge, yb - 9, out, yb - 9, 5, kWhite, 12);
-    hLine8(edge, yb + 7, out, yb + 7, 5, kWhite, 12);
-    for (int x = edge + dirT * 6; dirT > 0 ? x < out - 6 : x > out + 6; x += dirT * 12)
-      hLine8(x, yb - 1, x + dirT * 6, yb - 1, 3, kGrey, 12);
-    hLine8(mcX(0, n, yb) - 3, yb - 9, mcX(n, n, yb), yb - 9, 4, kGrey, 8);  // the far side of the junction, faint
-  }
-  // the way: a smooth path (v3.20: no sharp corner): up the lane to take, round a bend of radius 10 px into the turn's direction, out
-  // along it; the head at its end. Drawn twice: a soft glow, then the body. Headings in degrees, 0 up, 90 right.
-  // v3.43 (the driver: "several lanes to take: the guidance in each"): the way as wide as the lanes to take, up their middle
-  int span = liA >= 0 ? liB - liA + 1 : 1;
-  int lA = liA >= 0 ? liA : li, lB = liA >= 0 ? liB : li;
-  int cb = (mcX(lA, n, kMcB) + mcX(lB + 1, n, kMcB)) >> 1;
-  int ex = 0, ey = 0, hx = 0, hy = 0;  // the head's base and its tip
-  Rgb ac = g_arrowCol;
-  if (!known && !arriveType && !uType) {  // roundabouts and the rest: their own picture in the card
-    shapeBox(st, kMcL + 10, kMcT + 2, 80, ac);
-    ex = hx = kMcL + 50, ey = hy = kMcT + 20;
+  bool taken[8] = { false };
+  u32 mask = 0;
+  for (int pass = 2; pass >= 1 && !mask && nl > 0; pass--)
+    for (int i = 0; i < n; i++)
+      if ((int)st.lanes[i].status == pass)
+        taken[i] = true, mask |= 1u << i;
+  int d3 = dm < 0 ? 0 : dm > 300 ? 300 : dm, at = turn < 0 ? -turn : turn;
+  bool pic = !known && !arriveType && !uType;  // roundabouts and the rest: their own picture
+  bool lht = st.side == 1;
+  int zT = 430 + d3;  // the junction: near (430: its lanes still seen) .. far (730 from 300 m on)
+  if (at >= 120)
+    zT += 40;  // a sharp bend comes back towards us, a U-turn all the way
+  if (uType)
+    zT = 460 + d3;
+  g_roadBottom = 99;
+  g_roadHalf = n >= 5 ? 60 : 56;
+  g_roadX = uType ? (lht ? 186 : 222) : turn > 0 && junction ? 200 : turn < 0 && junction ? 212 : 206;
+  g_markTall = 6;
+  g_cardRoad = true;
+  int cl = g_clipL, cr = g_clipR;
+  g_clipL = kMcL - 2, g_clipR = W - 10;
+  alignas(8) static u8 keepTop[36 * kHudW * 4];
+  if (pic && nl > 0)  // the picture above, the lanes under it (as the carpet's and the floating style's)
+    memcpy(keepTop, g_hud + kHorizon * W * 4, sizeof keepTop);
+  if (!pic || nl > 0)
+    g_yelEnd = uType ? zT - 60 : 2000, drawRoad(n, taken, junction || uType ? zT : 1280, junction ? zT : 0), g_yelEnd = 2000;
+  if (pic) {
+    if (nl > 0) {
+      memcpy(g_hud + kHorizon * W * 4, keepTop, sizeof keepTop);
+      drawLaneMarks(st, n, 278);
+      shapeBox(st, g_roadX - 36, 38, 72, g_arrowCol);
+    } else
+      shapeBox(st, 150, 42, 110, g_arrowCol);
   } else {
-    int yTop = junction ? yb : kMcT + 12;
-    int cTop = (mcX(lA, n, yTop) + mcX(lB + 1, n, yTop)) >> 1;
-    int target = uType ? -180 : junction ? turn : 0;  // the heading to end on
-    alignas(8) static P8 path[48];
-    int np = 0;
-    path[np++] = { cb * 8, kMcB * 8 };
-    int x8 = cTop * 8, y8 = yTop * 8, h = 0;
-    path[np++] = { x8, y8 };
-    int step = target > 0 ? 15 : -15;
-    for (int k = 0; target && k < 12 && h != target; k++) {  // the bend: 15 degrees a step, an arc of radius 10 px
-      int h2 = h + step;
-      int hm = h + step / 2;
-      x8 += hud::isin(hm) * 21 >> 10;  // 10 px x 15 degrees = 2.6 px a step (x8: 21)
-      y8 -= hud::icos(hm) * 21 >> 10;
-      h = h2;
-      path[np++] = { x8, y8 };
-    }
-    int outLen = uType ? 16 : junction ? ((turn < 0 ? -turn : turn) >= 120 ? 14 : (turn < 0 ? -turn : turn) >= 60 ? 30 : 18) : 0;
-    if (outLen) {
-      x8 += hud::isin(h) * outLen * 8 >> 10;
-      y8 -= hud::icos(h) * outLen * 8 >> 10;
-      path[np++] = { x8, y8 };
-    }
-    ex = x8 >> 3, ey = y8 >> 3;
-    hx = ex + (hud::isin(h) * 11 >> 10), hy = ey - (hud::icos(h) * 11 >> 10);
-    // v3.39 (the driver: "here too the way premium"): the body glass, faint at the bottom and fuller towards the head, fine white
-    // rims along both sides, the head with a bright rim and a pale core, a band of light running up the way every 1.8 s
-    u32 invNp = hud::udiv(1u << 12, (u32)(np > 1 ? np - 1 : 1));
-    alignas(8) const Rgb white = { 255, 255, 255 };
-    for (int glow = 1; glow >= 0; glow--) {
-      for (int i = 0; i + 1 < np; i++) {
-        u32 a = glow ? 3 : 4 + ((u32)i * invNp * 6 >> 12);  // v3.23: the path a faint rail; v3.39: 4 .. 10 up the way
-        int wide = (span - 1) * (i == 0 ? 60 : 30);  // v3.43: wider over several lanes (most at the bottom, narrowing up the way)
-        int w8a = (i == 0 ? 44 : 34) + glow * 24 + wide, w8b = 34 + glow * 24 + (span - 1) * 30;  // 5.5 px each side at the bottom, 4.2 up the path
-        P8 A = path[i], B = path[i + 1];
-        int dx = B.x - A.x, dy = B.y - A.y, adx = dx < 0 ? -dx : dx, ady = dy < 0 ? -dy : dy;
-        int len = adx > ady ? adx + (ady * 3 >> 3) : ady + (adx * 3 >> 3);
-        if (len <= 0)
-          continue;
-        int nx = -dy, ny = dx;  // the normal, scaled by w / len below
-        int oxa = (int)hud::udiv((nx < 0 ? -nx : nx) * w8a, len), oya = (int)hud::udiv((ny < 0 ? -ny : ny) * w8a, len);
-        int oxb = (int)hud::udiv((nx < 0 ? -nx : nx) * w8b, len), oyb = (int)hud::udiv((ny < 0 ? -ny : ny) * w8b, len);
-        oxa = nx < 0 ? -oxa : oxa, oya = ny < 0 ? -oya : oya, oxb = nx < 0 ? -oxb : oxb, oyb = ny < 0 ? -oyb : oyb;
-        P8 q[4] = { { A.x - oxa, A.y - oya }, { B.x - oxb, B.y - oyb }, { B.x + oxb, B.y + oyb }, { A.x + oxa, A.y + oya } };
-        long long ar = 0;
-        for (int k = 0; k < 4; k++)
-          ar += (long long)q[k].x * q[(k + 1) & 3].y - (long long)q[(k + 1) & 3].x * q[k].y;
-        if (ar < 0) {
-          P8 t = q[1];
-          q[1] = q[3];
-          q[3] = t;
-        }
-        fillConvexA(q, 4, ac, a);
-        if (i > 0)
-          disc8(A.x, A.y, w8b, w8b, ac, a);  // a round joint
-        if (!glow) {  // the rims
-          u32 ra = 5 + ((u32)i * invNp * 7 >> 12);
-          P8 l0 = { A.x - oxa, A.y - oya }, l1 = { B.x - oxb, B.y - oyb }, r0 = { A.x + oxa, A.y + oya }, r1 = { B.x + oxb, B.y + oyb };
-          edge8(l0, l1, 3, white, ra), edge8(r0, r1, 3, white, ra);
-        }
+    int first = -1, last = -1;
+    for (int i = 0; i < n; i++)
+      if (taken[i])
+        first = first < 0 ? i : first, last = i;
+    int lw = 512 * kInvN[n] >> 12, hw = nl > 0 ? lw * 30 / 100 : 58;
+    hw = hw > 58 ? 58 : hw < 24 ? 24 : hw;
+    int li = first < 0 ? n >> 1 : turn > 0 ? last : turn < 0 || uType ? first : (first + last) >> 1;
+    if (uType && lht && last >= 0)
+      li = last;
+    int u0 = nl > 0 ? -256 + ((2 * li + 1) * 256 * kInvN[n] >> 12) : uType ? (lht ? 128 : -128) : 0;
+    bool several = (mask & (mask - 1)) != 0;
+    g_leftIn = kMcL + 6;
+    if (arriveType) {  // the way up to the pin, which comes nearer with the distance, on the destination's side of the road
+      int zP = 480 + d3 * 2;
+      g_straightOut = 10;
+      drawArrow(u0, zP - 120, 0, false, hw, now);
+      g_straightOut = 900;
+      if (nl > 0)
+        drawLaneMarks(st, n, 278, first < 0 ? 1u << li : mask);
+      P8 pp = gp(st.type == 24 ? -330 : st.type == 25 ? 330 : u0, zP);
+      pinLux(pp.x >> 3, pp.y >> 3, 6 + (300 - d3) * 4 / 300, kCyan, 16, true);
+    } else {
+      if (uType) {  // round over the centre line to the other side
+        int reach = lht ? 256 - u0 + 150 : u0 + 256 + 150;
+        g_uDs = reach * 10 / 115;  // 18 pieces: 11.46 times one across
+        g_uDs = g_uDs < 9 ? 9 : g_uDs;
+        drawArrow(u0, zT, lht ? 180 : -180, true, hw > 38 ? 38 : hw, now);
+        g_uDs = 11;
+      } else if (!turn && several) {
+        for (int i = 0; i < n; i++)
+          if (taken[i])
+            drawArrow(-256 + ((2 * i + 1) * 256 * kInvN[n] >> 12), zT, 0, false, hw * 8 / 10, now);
+      } else {
+        if (several)
+          laneStrip(n, taken, zT);
+        drawArrow(u0, zT, junction ? turn : 0, false, hw, now);
       }
-      // v3.53 (the driver: "what is the triangle at the end": its solid head looked stuck on): no head; the way runs on 12 px past its
-      // end in four steps, narrowing to a point and fading out (the chevrons flowing in it show the way)
-      {
-        int fx = hud::isin(h), fy = -hud::icos(h);
-        int w0 = 34 + glow * 24 + (span - 1) * 30;
-        u32 a0 = glow ? 3u : 10u;
-        P8 A = { x8, y8 };
-        for (int s = 0; s < 4; s++) {
-          P8 B = { A.x + (fx * 24 >> 10), A.y + (fy * 24 >> 10) };  // 3 px a step
-          int wa = w0 * (4 - s) >> 2, wb = w0 * (3 - s) >> 2;
-          u32 a = a0 * (u32)(4 - s) >> 2;
-          if (!a)
-            break;
-          P8 q[4] = { { A.x + (-fy * wa >> 10), A.y + (fx * wa >> 10) }, { B.x + (-fy * wb >> 10), B.y + (fx * wb >> 10) },
-                      { B.x - (-fy * wb >> 10), B.y - (fx * wb >> 10) }, { A.x - (-fy * wa >> 10), A.y - (fx * wa >> 10) } };
-          long long ar = 0;
-          for (int k = 0; k < 4; k++)
-            ar += (long long)q[k].x * q[(k + 1) & 3].y - (long long)q[(k + 1) & 3].x * q[k].y;
-          if (ar < 0) {
-            P8 t = q[1];
-            q[1] = q[3];
-            q[3] = t;
-          }
-          fillConvexA(q, 4, ac, a);
-          A = B;
-        }
-      }
+      if (nl > 0)
+        drawLaneMarks(st, n, 278, several ? mask : 1u << li);
     }
-    {  // v3.39: the band of light up the way
-      alignas(8) int segL2[48];
-      int L2 = 0;
-      for (int i = 0; i + 1 < np; i++) {
-        int dx = path[i + 1].x - path[i].x, dy = path[i + 1].y - path[i].y, adx = dx < 0 ? -dx : dx, ady = dy < 0 ? -dy : dy;
-        segL2[i] = adx > ady ? adx + (ady * 3 >> 3) : ady + (adx * 3 >> 3);
-        L2 += segL2[i];
-      }
-      int at = (int)(now % 1800u) * (L2 + 96) / 1800 - 48;
-      if (at > 0 && at < L2) {
-        int i = 0;
-        while (i + 1 < np - 1 && at >= segL2[i])
-          at -= segL2[i++];
-        int len = segL2[i] > 0 ? segL2[i] : 1;
-        int t = (int)hud::udiv((u32)(at << 10), (u32)len);
-        int bx = path[i].x + ((path[i + 1].x - path[i].x) * t >> 10), by = path[i].y + ((path[i + 1].y - path[i].y) * t >> 10);
-        disc8(bx, by, 40, 40, white, 5);
-        disc8(bx, by, 22, 22, white, 7);
-      }
-      g_fastUntil = now + 300;
-    }
-    cardChevrons(path, np, now);
   }
-  // the box after the head: the exit's number, the finish's flag
-  if ((known || arriveType || uType) && (arriveType || st.exitNo[0])) {
-    int bw = arriveType ? 22 : textWidth(kSmall, st.exitNo) + 8, bh = 20;
-    int bx = hx + (hx >= ex ? 3 : -3 - bw), by = hy - bh / 2;
-    if (hy < ey - 4)
-      bx = hx - bw / 2, by = hy - bh - 2;
-    bx = bx < 10 ? 10 : bx + bw > W - 11 ? W - 11 - bw : bx;
-    by = by < 42 ? 42 : by;
-    if (arriveType)  // v3.13: the jewel pin, small
-      pinLux(bx + bw / 2, by + bh + 2, 6, kCyan, 16, true);
-    else {
+  if (st.exitNo[0] && !arriveType) {  // the exit's number where the picture leaves room; else left out (the street line has it)
+    int bw = textWidth(kSmall, st.exitNo) + 8, bh = 20, bx = W - 20 - bw;
+    for (int k = 0; k < 2; k++) {
+      int by = k ? 76 : 44;
+      bool hit = false;
+      for (int y = by - 2; y < by + bh + 2 && !hit; y++)
+        for (int x = bx - 2; x < bx + bw + 2 && !hit; x++) {
+          const u8 *p = g_hud + (y * W + x) * 4;
+          hit = p[0] > 40 || p[1] > 40 || p[2] > 40;
+        }
+      if (hit)
+        continue;
       boxFill(bx, by, bx + bw, by + bh, warm, 16);
-      text(kSmall, bx + 4, by - 1, st.exitNo, kDark);
+      text(kSmall, bx + 4, by - 5, st.exitNo, kDark);
+      break;
     }
   }
+  g_clipL = cl, g_clipR = cr;
+  g_cardRoad = false;
+  g_markTall = 9;
   // left: the maneuver in words (cyan), the distance to it when far, what is left (amber)
-  int lx = in.gearLine == 3 ? 36 : 20;  // v3.60: 20 (was 12: the turn signal's bar there)
-  textFit(kSmall, lx, 52, name, g_arrowCol, kMcL - 10 - lx);
+  int lx = 20;  // v3.60: 20 (was 12: the turn signal's bar there); test5: with the gear column chosen too (no column here: the longest name was cut)
+  textFit(kSmall, lx, 47, name, g_arrowCol, kMcL - 10 - lx);
   if (st.remS[0]) {
     alignas(8) char r2[48];
     snprintf(r2, sizeof r2, "%s%s 남음", st.remS, unitName(st.remU));
-    textFit(kSmall, lx, 74, r2, kAmber, kMcL - 10 - lx);
+    textFit(kSmall, lx, 70, r2, kAmber, kMcL - 10 - lx);
   }
   // the orange line across, rising under the road; the gear under it left, the distance right
   alignas(8) const Rgb orange = { 255, 110, 40 };
@@ -3068,7 +3168,7 @@ void screenCards(const State &st, const Info &in, u32 now) {
   }
   // v3.35 (the driver: "the guidance and the turn signal overlap"): in the cards theme the turn signal's arrows sit in the bottom band,
   // between the gear and the distance, clear of the maneuver's words and the map card (the screen's own side arrows are left out)
-  // v3.62: the bottom band's arrows gone: the edge bars (drawBlinkBar, amber, sequential) show the turn signal on this screen
+  // test7: the turn signal: <<< >>> at the ends of the song's row (run)
 }
 // v3.11: a row of upright chevrons pointing into the turn, standing at the far side of the junction (zTurn + 70), from the road's
 // left of the middle to past its edge on the turn's side: 5 (a right angle), 4 (sharp), 3 (slight, a little higher each). They grow
@@ -3154,44 +3254,6 @@ void chevronLux(int cx, int cy, int s8, int dir, const ModeLook &ml, u32 a, bool
 // faint, glides along into the turn (or away up the road) growing to full size and brightness, and fades as the next comes: a
 // steady stream, one cycle every 1.2 s, redrawn every 80 ms while they show (g_fastUntil).
 alignas(8) u32 g_fastUntil = 0;
-// v3.23: the cards theme's way: small chevrons streaming up the path to its head, each turning with the path, growing as they go
-void cardChevrons(const P8 *path, int np, u32 now) {
-  alignas(8) int segL[48];
-  int L = 0;
-  for (int i = 0; i + 1 < np; i++) {
-    int dx = path[i + 1].x - path[i].x, dy = path[i + 1].y - path[i].y, adx = dx < 0 ? -dx : dx, ady = dy < 0 ? -dy : dy;
-    segL[i] = adx > ady ? adx + (ady * 3 >> 3) : ady + (adx * 3 >> 3);
-    L += segL[i];
-  }
-  if (L < 16 * 8)
-    return;
-  g_fastUntil = now + 400;
-  ModeLook ml = arrowLook();
-  const int gap = 15 * 8;  // 15 px apart
-  int ph = (int)(now % 900u) * gap / 900;  // one place on every 0.9 s
-  int end = L - 6 * 8;  // short of the head
-  u32 invL = hud::udiv(1u << 16, (u32)end);  // 2^16 / end: the size by the place, no variable division in the loop
-  int lead = ph + ((end - ph - 1) / gap) * gap;  // the last one, nearest the head (a constant divisor)
-  for (int sp = ph; sp < end; sp += gap) {
-    int i = 0, rem = sp;
-    while (i + 1 < np - 1 && rem >= segL[i]) {
-      rem -= segL[i];
-      i++;
-    }
-    int len = segL[i];
-    if (len <= 0)
-      continue;
-    int dx = path[i + 1].x - path[i].x, dy = path[i + 1].y - path[i].y;
-    int fx = (int)hud::udiv((u32)((dx < 0 ? -dx : dx) << 10), (u32)len), fy = (int)hud::udiv((u32)((dy < 0 ? -dy : dy) << 10), (u32)len);
-    g_chevF[0] = dx < 0 ? -fx : fx, g_chevF[1] = dy < 0 ? -fy : fy;
-    int t = (int)hud::udiv((u32)(rem << 10), (u32)len);  // 0 .. 1024 along the piece
-    int cx = path[i].x + (dx * t >> 10), cy = path[i].y + (dy * t >> 10);
-    int f = (int)((u32)sp * invL >> 8);  // 0 .. 256 along the whole way
-    int s8 = 56 + (f * 24 >> 8);  // 7 .. 10 px
-    u32 a = sp < gap ? (u32)(4 + sp * 12 / gap) : 16u;  // fading in at the start
-    chevronLux(cx, cy, s8, 3, ml, a, sp == lead);
-  }
-}
 // v3.23: the chevrons' colours: cyan, red while a red warning blinks
 ModeLook arrowLook() {
   alignas(8) const Rgb rA = { 255, 190, 180 }, rB = { 255, 70, 60 }, rG = { 255, 40, 30 };
@@ -3403,7 +3465,7 @@ void standChevrons(int turn, int zTurn, int dm, u32 now) {
   // pointing the turn's way (30 .. 150 degrees from straight on), over the road's middle, no path, no bend; their size by the
   // distance (half height 9 px at 300 m .. 22 px at the turn); a light runs through them in the turn's way (0.8 s)
   int dmc = dm > 300 ? 300 : dm < 0 ? 0 : dm;
-  u32 a = dmc > 260 ? 8u + (u32)((300 - dmc) * 205 >> 10) : dm < 8 ? 0u : dm < 20 ? (u32)((dm - 8) * 4 * 683 >> 11) : 16u;
+  u32 a = dmc > 260 ? 8u + (u32)((300 - dmc) * 205 >> 10) : 16u;  // v1.5.2: kept until the turn is made (they went off in the last 8 m and all through the held turn)
   if (!a)
     return;
   g_fastUntil = now + 400;
@@ -3428,23 +3490,28 @@ void standChevrons(int turn, int zTurn, int dm, u32 now) {
   int gap8 = h8 * 12 >> 3;  // centre to centre; v1.1 beta (the driver: "a little narrower"): 12 / 8 (was 15 / 8), the row 0.8 as wide
   ModeLook ml = arrowLook();
   int cx8 = (W / 2) * 8, cy8 = (50 + ease * 26 / 300) * 8;        // the row's middle
+  bool diag = ang < 60;  // v1.5.2: a slight turn's darts one after the other along their own way (side by side they ran together)
+  if (diag)
+    h8 = h8 > 11 * 8 ? 11 * 8 : h8 < 7 * 8 ? 7 * 8 : h8;
   {  // v3.74: the row fitted between the distance's line (row 40) and the lane marks (4 px clear), smaller if it must be
     int lim8 = g_markTop8 < 99999 ? g_markTop8 - 4 * 8 - 6 * 8 : (kSafeBottom - 6) * 8;  // 6 px for the light under it
     int fyA = fy < 0 ? -fy : fy;
     (void)fyA;
-    int ext = h8 * 266 >> 8;                                      // half the row's height (the lit one larger): the row is level
-    int room = lim8 - 40 * 8;
+    if (diag)
+      gap8 = h8 * 12 >> 3;
+    int ext = diag ? h8 + (gap8 * fyA >> 10) : h8 * 266 >> 8;     // half the row's height (the lit one larger): the row is level
+    int room = lim8 - 43 * 8;  // v1.5.2: 43 (was 40: the largest darts touched the distance's figures)
     if (room < 8 * 8)
       room = 8 * 8;
     if (2 * ext > room) {
       h8 = (int)hud::udiv((u32)h8 * (u32)room, (u32)(2 * ext));
       gap8 = h8 * 12 >> 3;
-      ext = h8 * 266 >> 8;
+      ext = diag ? h8 + (gap8 * fyA >> 10) : h8 * 266 >> 8;
     }
     if (cy8 + ext > lim8)
       cy8 = lim8 - ext;
-    if (cy8 - ext < 40 * 8)
-      cy8 = 40 * 8 + ext;
+    if (cy8 - ext < 43 * 8)
+      cy8 = 43 * 8 + ext;
   }
   int ph = (int)(now % 1200u);  // the light: dart 0, 1, 2 .. in turn (each 200 ms), then a pause; one constant (two picked by nD became a division call)
   disc8(cx8, cy8 + h8 + 6 * 8, gap8 * (nD == 5 ? 3 : 2), h8 >> 2, ml.glow, a * 2 >> 4);  // their light on the ground
@@ -3453,7 +3520,8 @@ void standChevrons(int turn, int zTurn, int dm, u32 now) {
     // lane marks and had to shrink); v3.76: each floats up and down 3 px (1.6 s, a little after the one before: a slow wave)
     int bobDeg = (int)((now + (u32)k * 220) % 1600u) * 360 / 1600;
     int bob8 = hud::isin(bobDeg) * 3 * 8 >> 10;
-    int x8 = cx8 + dir * (k - (nD >> 1)) * gap8, y8 = cy8 - 3 * 8 + bob8;
+    int kd = k - (nD >> 1);
+    int x8 = diag ? cx8 + (kd * gap8 * fx >> 10) : cx8 + dir * kd * gap8, y8 = diag ? cy8 + (kd * gap8 * fy >> 10) : cy8 - 3 * 8 + bob8;
     bool lit = ph >= k * 200 && ph < k * 200 + 200;
     // v3.80 (the driver: "fade out at the left and right, classy and natural"): strongest in the middle, fading to both ends
     int dk = k - (nD >> 1);
@@ -3556,7 +3624,10 @@ void ringFlat(int cx, int cy, int rx, int ry, Rgb c, u32 a) {  // an ellipse's o
     edge8(p, q, 5, c, a);
   }
 }
+alignas(8) int g_arrX = 0;          // test5: the left gear column's room: the arrival's left pin and words clear of it
+alignas(8) bool g_arrOn = false;  // test5: the arrival on the screen now: the turn signal over it, clear of its ground and words
 void arriveSide(const State &st, int dm, u32 now) {
+  g_arrOn = true;
   alignas(8) static u32 tFirst = 0, tLast = 0;
   if (!tLast || now - tLast > 3000)
     tFirst = now;
@@ -3578,7 +3649,7 @@ void arriveSide(const State &st, int dm, u32 now) {
     }
   }
   // the pin at the destination's side, its light and rings on the ground
-  int px = left ? 40 : W - 41;  // v3.23: its rings (29 px) inside x 10 .. 266
+  int px = left ? 62 + g_arrX : W - 63;  // test5: 22 px in: the turn signals at both sides clear of the pin  // v3.23: its rings (29 px) inside x 10 .. 266
   int st8 = (int)((now / 125) & 7);
   for (int k = 0; k < 2; k++) {
     int s2 = (st8 + k * 4) & 7;
@@ -3626,7 +3697,7 @@ void arriveSide(const State &st, int dm, u32 now) {
     const char *lab = st.type == 24 ? "왼쪽 도착" : st.type == 25 ? "오른쪽 도착" : "도착";
     int lw = textWidth(kSmall, lab) + 14;
     int lx = px - lw / 2;
-    lx = lx < 4 ? 4 : lx + lw > W - 4 ? W - 4 - lw : lx;
+    lx = lx < 4 + g_arrX ? 4 + g_arrX : lx + lw > W - 4 ? W - 4 - lw : lx;
     text(kSmall, lx + 7, G + 3, lab, white);  // v3.38 (the driver): no box round it
     (void)col;
   }
@@ -3710,7 +3781,9 @@ void drawRemBar(int remM, const char *num, const char *unit, int y) {
   tx += text(kTiny, tx, y - 12, num, Rgb{ 175, 180, 190 });
   text(kTiny, tx + 1, y - 12, unit, Rgb{ 120, 126, 138 });
 }
+// v1.5.2: the lanes of a junction before the turn: how far it is, beside the road's top left (the lanes stay as TMAP shows them)
 void screenRoute(const State &st, const Info &in, u32 now) {
+  g_arrOn = false;
   if (g_routeArrow == 2) {  // v3.37: by the route style
     screenCards(st, in, now);
     return;
@@ -3731,6 +3804,12 @@ void screenRoute(const State &st, const Info &in, u32 now) {
   bool arrT = st.type == 10 || st.type == 12 || st.type == 24 || st.type == 25 || st.type == 27;
   int remM = remShownM(st);
   bool nearEnd = remM >= 0 && remM <= 60;
+  if (nearEnd && !arrT) {  // v1.5.2: a turn still to be made before the destination: it first, the arrival after it
+    int t9 = 0, m9 = shownM(st);
+    bool u9 = false, k9 = turnOf(st, t9, u9), real = !k9 ? st.type != 11 : t9 != 0 || u9;
+    if (real && m9 >= 0 && m9 + 15 <= remM)  // as long as the navigation gives that turn
+      nearEnd = false;
+  }
   bool farNext = !nearEnd && !arrT && shownM(st) > kFarTurnM;
   int unitsShown = st.units;
   if (nearEnd)
@@ -3758,10 +3837,11 @@ void screenRoute(const State &st, const Info &in, u32 now) {
   // v2.1: the warning shown (g_w: the car's, red; or a camera ahead from the police's list, amber, red over its limit)
   g_arrowCol = g_w.on && g_w.red && ((now / 300) & 1) ? kRed : kCyan;
   if (g_w.on && g_w.text[0]) {
+    cw += g_w.avg ? 8 : 0;  // test9: 4 px from the distance's line are enough: its km/h too
     const char *wt = warnText(cw);  // v1.1 beta: the short form where the long one does not fit
     int lw = textWidth(kSmall, wt);
     lw = lw > cw ? cw : lw;
-    textFit(kSmall, kRR - lw, 4, wt, g_w.red ? kRed : kAmber, cw);
+    textFit(kSmall, kRR - lw, 4, wt, g_w.red ? kRed : g_w.avg ? kCyan : kAmber, cw);
   } else if (in.gearLine == 1) {  // v3.3: the gear row in the top line's place
     drawGearRow(rx, cw, 4);
   } else {  // v2.1: the route's own top items (the street, what is left, the seven), in turn or joined as set
@@ -3818,9 +3898,22 @@ void screenRoute(const State &st, const Info &in, u32 now) {
   int dm = shownM(st);  // v3.7: the distance shown (the number alone was 0 at times: the turn came to the bottom far off)
   int d = dm < 0 ? 0 : dm > 300 ? 300 : dm;
   int zTurn = 340 + d * 220 / 300;  // v3.3: 330 .. 490 (v1.0: 400 .. 580: the driver, 2026-12-17: the arrow stood too high on the road)
+  g_leftIn = in.gearLine == 3 ? 36 : 14;
+  if (turn >= 120 || turn <= -120)
+    zTurn += d >= 100 ? 0 : (100 - d) * 90 / 100;  // test6: a sharp bend comes back towards us and grew out of the picture near the turn: a little further off
   g_roadX = turn > 0 ? 98 : turn < 0 ? 178 : 138;
   if (laneInfo)
     g_roadX = turn > 0 ? 122 : turn < 0 ? 154 : 138;  // v1.5: the lanes all on screen (v3.23: shifted from the turn: its head in sight)
+  if (in.gearLine == 3 && turn < 0)
+    g_roadX += laneInfo ? 10 : 16;  // test5: a left bend clear of the gear column (its head went under it)
+  if (in.gearLine == 3 && laneInfo && n >= 5 && turn > 0)
+    g_roadX += 12;  // test7: many lanes: the first ones' marks clear of the gear column
+  if (in.gearLine == 3 && laneInfo && !turn && take[0])
+    g_roadX += 30;  // test6: straight on in the first lane: clear of the gear column too
+  if (turn >= 120 || turn <= -120)
+    g_roadX += turn < 0 ? 20 : in.gearLine == 3 ? 0 : -20;  // test5: a sharp bend's head in sight (it ran out at the edge near the turn)
+  if (laneInfo && n >= 5 && (turn >= 120 || turn <= -120))
+    g_roadHalf = g_roadHalf > 84 ? 84 : g_roadHalf;  // test7: moved for a sharp bend, the outermost lanes still in sight
   // v1.5: the lane marks painted 200 before the turn (clear of the arrow): far at z 380..400 (their smallest, still readable),
   // nearer they come down the road and grow, at the bottom (z 278) from about 130 m, as large as they get
   int zm = (known ? zTurn : 580) - 200;
@@ -3832,21 +3925,35 @@ void screenRoute(const State &st, const Info &in, u32 now) {
     g_roadBottom = bottomUsed ? 112 : 118;
     drawRemBar(remM, st.remS, unitName(st.remU), bottomUsed ? 119 : 137);
   }
+  g_arrX = in.gearLine == 3 ? 26 : 0;
   if (arrive || nearEnd) {  // v3.15: the arrival seen from the side (no road in perspective); v3.43: near the end too
     arriveSide(st, nearEnd ? remM : dm, now);
     return;
   }
   // v1.5.1 (the driver: "why so wide, as if to fill the screen?"): the floating style's road slim, in the middle: ~45 px a lane at its
   // bottom row (it was 300 .. 480 px across for the whole road), the sides free for the turn signal
-  if (known && !uturn && g_routeArrow == 1) {
+  bool picLanes = !known && laneInfo;  // v1.5.2: a U-turn's or roundabout's picture above the lanes, no longer over their marks
+  if ((known && !uturn && g_routeArrow == 1) || picLanes) {
     alignas(8) static const u8 kHalf[9] = { 40, 40, 48, 67, 84, 96, 102, 108, 112 };
     g_roadHalf = kHalf[laneInfo ? n : 0];
     g_roadX = 138;
+    // v1.5.2: with the lines under the road its rows are fewer: narrower by the same share, so the lanes keep their lean (the turn
+    // marks lay over until a left one read as a right one)
+    int full = kSafeBottom - kHorizon, have = g_roadBottom - kHorizon;
+    if (have < full) {
+      int keep = 256 - ((full - have) * 256 / full);
+      g_roadHalf = g_roadHalf * (128 + (keep >> 1)) >> 8;
+    }
+    if (in.gearLine == 3) {  // clear of the gear column and the left turn signal beside it
+      g_roadHalf = g_roadHalf > 82 ? 82 : g_roadHalf;
+      g_roadX = 158;
+    } else if (have < full && g_roadHalf > 92)
+      g_roadHalf = 92;  // clear of the turn signals at both sides
     g_markTall = 6;
   }
   // v3.68 (the driver: "the floating arrows and the route picture overlap: keep the floating ones; the lanes by colour only, not
   // painted"): in the floating style no road and no junction under the darts
-  if (!(known && !uturn && g_routeArrow == 1))
+  if (!(known && !uturn && g_routeArrow == 1) && !picLanes)
     drawRoad(n, take, known || arrive ? zTurn : 1280, known && turn && !uturn ? zTurn : 0, arrive);  // v1.5: a turn: the junction
   else {
     // v1.1 beta (the driver: "show the lanes under the floating ones", then "the lanes and the arrows must not overlap"): the lanes
@@ -3863,9 +3970,11 @@ void screenRoute(const State &st, const Info &in, u32 now) {
     }
   }
   if (!known) {
-    if (laneInfo)
-      drawLaneMarks(st, n, zm);
-    shapePicture(st);
+    if (laneInfo) {
+      drawLaneMarks(st, n, 278);
+      shapeBox(st, g_roadX - 50, 42, 100, g_arrowCol);
+    } else
+      shapePicture(st);
     return;
   }
   // v3.11 the drive theme: from 300 m the turn as upright chevrons across the far side of the junction (no carpet bend)
@@ -3898,6 +4007,8 @@ void screenRoute(const State &st, const Info &in, u32 now) {
           cnt += tk[i] ? 1 : 0;
         if (cnt > 1) {
           int sc = cnt >= 3 ? 120 : 150;  // narrower: each inside its lane (v1.5.1: the slim road)
+          int fit = (int)hud::udiv((u32)(g_roadHalf * 10), (u32)n);  // test5: on a road of 7, 8 lanes they ran into each other
+          sc = sc > fit ? fit : sc;
           for (int i = 0; i < n; i++)
             if (tk[i]) {
               g_straightU = -256 + ((2 * i + 1) * 256 * kInvN[n] >> 12);
@@ -3928,6 +4039,8 @@ void screenRoute(const State &st, const Info &in, u32 now) {
     u0 = -256 + ((2 * li + 1) * 256 * kInvN[n] >> 12);
     hw = (512 * kInvN[n] >> 12) * 45 / 100;  // 0.45 of a lane (v1.0: larger after the first drive)
     hw = hw < 56 ? 56 : hw > 110 ? 110 : hw;
+    int widest = (512 * kInvN[n] >> 12) * 64 / 100;  // test7: 7, 8 lanes: inside its own lane (it lay over the next one's mark)
+    hw = hw > widest ? widest : hw;
   }
   // v1.5: with the lane marks the arrow runs up its own lane from the bottom, as without them, and that lane's mark is left out
   // (the arrow is the way to take there; a draft started the arrow past the marks, and the two did not meet); the other lanes' marks
@@ -3937,18 +4050,16 @@ void screenRoute(const State &st, const Info &in, u32 now) {
     for (int i = 0; i < n; i++)
       if (take[i])
         mask |= 1u << i;
+    drawLaneMarks(st, n, zm, !uturn && (mask & (mask - 1)) ? mask : 1u << li);  // test7: the marks, the distance to them, then the way
     if (!uturn && !turn && (mask & (mask - 1))) {  // v3.48: straight on only (several bends side by side overlapped, the driver)
       for (int i = 0; i < n; i++)
         if (mask >> i & 1)
           drawArrow(-256 + ((2 * i + 1) * 256 * kInvN[n] >> 12), zTurn, turn, uturn, hw * 6 / 10, now);
-      drawLaneMarks(st, n, zm, mask);
     } else if (!uturn && (mask & (mask - 1))) {  // v3.48: a turn from several lanes: the other lanes to take glow, one bend
       laneStrip(n, take, zTurn);
       drawArrow(u0, zTurn, turn, uturn, hw * 7 / 10, now);
-      drawLaneMarks(st, n, zm, mask);
     } else {
       drawArrow(u0, zTurn, turn, uturn, hw * 7 / 10, now);
-      drawLaneMarks(st, n, zm, 1u << li);
     }
   } else
     drawArrow(u0, zTurn, turn, uturn, hw, now);
@@ -5012,7 +5123,11 @@ void screenReverse(u32 now) {
   // R, top right
   int rw = textWidth(kSmall, "R");
   (void)rw;  // v3.81 (the driver: "no box round R in reverse"): the letter alone
-  textCentre(kSmall, W - 28, 6, "R", white, 30);
+  {  // test10: the gear it is in (it said R in D too, with something near)
+    alignas(8) char gl[2] = { g_gear >= '1' && g_gear <= '8' ? (g_manual ? 'M' : 'D') : g_gear, 0 };
+    if (g_gear != '-')
+      textCentre(kSmall, W - 28, 6, gl, white, 30);
+  }
   if (best < 999) {
     alignas(8) char num[8];
     snprintf(num, sizeof num, "%d", best);
@@ -5292,14 +5407,41 @@ void run() {
     bool got = readState(fresh);
     if (got)
       st = fresh;
+    if (got) {  // v1.5.2: the route kept as the KOMBI's arrows keep it: Loading / Locating within a route (60 s at most), a maneuver named
+                // before its data (3 s); a route that ends or arrives goes at once
+      alignas(8) static State last;
+      alignas(8) static u32 tLost = 0;
+      alignas(8) static bool lostEarly = false;
+      if (st.have && st.known) {
+        last = st;
+        tLost = 0;
+      } else if (last.have && !st.bmw) {
+        bool load = st.rs == 3 || st.rs == 4, early = st.have && !st.known;
+        if (!tLost || early != lostEarly)  // each its own time (a reroute: Loading, then a maneuver named before its data)
+          tLost = now ? now : 1;
+        lostEarly = early;
+        if ((load && now - tLost < 60000) || (early && now - tLost < 3000)) {
+          st.have = st.known = 1;
+          st.type = last.type, st.angle = last.angle, st.angTxt = last.angTxt, st.side = last.side;
+          if (!st.distS[0] || early)
+            st.dist = last.dist, st.units = last.units, memcpy(st.distS, last.distS, sizeof st.distS);
+          memcpy(st.road, last.road, sizeof st.road);
+          memcpy(st.exitNo, last.exitNo, sizeof st.exitNo);
+          if (!st.remS[0])
+            st.rem = last.rem, st.remU = last.remU, memcpy(st.remS, last.remS, sizeof st.remS);
+        } else
+          last.have = 0;
+      }
+    }
     if (got && info.routeHide)
       st.have = 0, st.known = 0;  // v1.1 beta: route guidance not shown: the usual screen stays (the car's own warnings still come)
     {  // v3.68 (the driver: "the guidance moves on before I have turned"): TMAP's next maneuver comes at 0 m, at the junction's entry
        // (the 2026-12-19 log: the new maneuvers at 0 m, the turn itself still ahead): a turn passed within 40 m stays on the screen
-       // (at 0 m) until the car's course has turned 60 % of it, 60 m are driven, or 12 s
+       // (at 0 m) until the car's course has turned 35 % of it, 28 m are driven, or 5 s of driving (v1.5.2)
       alignas(8) static State prev, held;
       alignas(8) static bool havePrev = false, holding = false;
-      alignas(8) static int c0 = -1, need = 0;
+      alignas(8) static int c0 = -1, need = 0, lim = 35;
+      alignas(8) static u32 tStill = 0, tSeen = 0;  // the standing time of the hold, not counted
       alignas(8) static u32 tHold = 0, mm0 = 0;
       // v3.76 (the 2026-12-19 14:43 drive: TMAP's 0 m came after the right turn was made, the course already north; the hold measured
       // from there, saw 21 degrees and kept the passed turn 150 m, 19 s: "after the first right turn no route"): the turn measured from
@@ -5321,6 +5463,10 @@ void run() {
           int pt = 0;
           bool pu = false;
           bool pk = turnOf(prev, pt, pu);
+          if (prev.type == 4 || prev.type == 18 || prev.type == 26)  // v1.5.2: a U-turn too
+            pk = pu = true;
+          if (prev.type == 6 || prev.type == 7 || prev.type == 19 || (prev.type >= 28 && prev.type <= 46))  // test5: a roundabout too
+            pk = true, pu = false, pt = 120;  // let go at 42 degrees (over the bend into it), else by the metres and the time below
           int pm = metersOf(prev.distS, prev.dist, prev.units), nm = metersOf(st.distS, st.dist, st.units);
           int a = pu ? 180 : pt < 0 ? -pt : pt;
           if (pk && a >= 30 && pm >= 0 && pm <= 50 && nm > pm) {
@@ -5329,7 +5475,12 @@ void run() {
             tHold = now ? now : 1;
             mm0 = distMm;
             c0 = cApproach >= 0 ? cApproach : st.course >= 0 ? st.course : prev.course;
-            need = a * 7 / 10;  // v3.76: 70 % of the turn from the approach (v3.73: 80 % from the 0 m point)
+            need = a * 35 / 100;  // v1.5.2: 35 % (the driver: "hold it, but not too late"; the GPS course follows late, so ~70 % is really made)
+            need = need < 18 ? 18 : need;  // over the course's own jitter
+            lim = nm / 2 < 28 ? nm / 2 : 28;  // at most 28 m, half the way to a turn close behind
+            tStill = 0;
+            tSeen = now;
+            // v3.76: 70 % of the turn from the approach (v3.73: 80 % from the 0 m point)
             if (c0 >= 0 && st.course >= 0) {  // already turned (TMAP late): no hold
               int d0 = st.course - c0;
               d0 = d0 > 180 ? d0 - 360 : d0 < -180 ? d0 + 360 : d0;
@@ -5341,6 +5492,7 @@ void run() {
                      holding ? "held" : "already made, not held", c0, st.course);
             logLine(m);
           }
+          cApproach = -1;  // v1.5.2: this turn's approach only (kept, a turn close behind was taken as already made and not held)
         }
         if (!holding) {
           prev = st;
@@ -5359,8 +5511,11 @@ void run() {
           turned = d < 0 ? -d : d;
         }
         u32 drv = (distMm - mm0) / 1000u;
-        // v3.76: the turn made, or 60 m / 15 s at most (v3.73's 150 m, 25 s kept a made turn far too long)
-        bool done = !rt || (turned >= 0 && turned >= need) || drv >= 60 || now - tHold >= 15000;
+        // the turn made, else the metres (lim) or 5 s of driving
+        if (st.speed >= 0 && st.speed < 20)
+          tStill += now - tSeen;
+        tSeen = now;
+        bool done = !rt || (turned >= 0 && turned >= need) || drv >= (u32)lim || now - tHold - tStill >= 5000 || now - tHold >= 60000;
         if (done) {
           holding = false;
           prev = st;
@@ -5369,7 +5524,7 @@ void run() {
           snprintf(m, sizeof m, "nexthud: route: the held turn let go (turned %d, %u m, %u ms)", turned, drv, now - tHold);
           logLine(m);
         } else {
-          st.type = held.type, st.angle = held.angle, st.dist = 0, st.units = 2;
+          st.type = held.type, st.angle = held.angle, st.angTxt = held.angTxt, st.laneM = held.laneM > (int)drv + 5 ? (held.laneM - (int)drv + 5) / 10 * 10 : 0, st.dist = 0, st.units = 2;
           st.distS[0] = '0', st.distS[1] = 0;
           memcpy(st.road, held.road, sizeof st.road);
           memcpy(st.exitNo, held.exitNo, sizeof st.exitNo);
@@ -5781,10 +5936,10 @@ void run() {
       }
       if (!lim && g_own.on)
         lim = g_own.lim;
-      g_lampWarn = g_w.on && (g_w.over || (lim > 0 && st.speed >= 0));  // v1.5: "과속주의" is over the limit: red
+      g_lampWarn = g_w.on && (!g_w.avg || g_w.red) && (g_w.over || (lim > 0 && st.speed >= 0));  // v1.5: "과속주의" is over the limit: red
       g_lampRed = g_lampWarn && tt < 350 ? 256u : 0u;
       g_lampGreen = g_lampWarn && !g_w.over && st.speed <= lim * 10;
-      if (g_w.on)
+      if (g_w.on && (!g_w.avg || g_w.red))  // test9: the average is minutes long: still while it is under the limit
         g_fastUntil = now + 100;
     }
     g_carSignal = false;
@@ -5793,6 +5948,7 @@ void run() {
     if (info.speedSrc)
       ownUpdate(st, info, now);  // v2.1: the police's cameras ahead
     warnDistStep(st, now);
+    secStep(st, now);
     warnPick(st, info);          // v2.1: the warning to show: the car's or a camera's, as the menu says
     // v3.48 (the driver: "just driving, no speed limit display: it repeats the car's own"): the warning picture only during a route
     bool shown = g_w.on && st.have && st.known, blinkW = shown && g_w.red;
@@ -5827,8 +5983,8 @@ void run() {
         else
           nearOn = best < 90 && (sp < 0 || sp < 120);
       }
-      g_carDx = info.gearLine == 3 && !info.side ? (g_closeOn ? 24 : 12) : 0;  // v1.3 beta: the turns and the reverse fades too
-      bool rev = !testing && (g_gear == 'R' || nearOn);
+      g_carDx = carShift(info);  // v1.3 beta: the turns and the reverse fades too
+      bool rev = !testing && (g_gear == 'R' || (nearOn && g_gear != 'P'));  // test10: parked (P) with something near: not kept on
       if (rev != revOn) {
         // the plain screen's front car (not the side or the rear view, no route, no warning) turns round first
         bool frontCar = !info.side && !info.rear && !g_mtv && !(st.have && st.known) && !shown;
@@ -5981,14 +6137,14 @@ void run() {
       bool cardsRoute = low && (g_routeArrow == 2 || g_routeArrow == 1);
       if (cardsRoute && g_routeArrow == 1) {  // v1.5.1 (the driver): the sequential <<< >>> again, beside the slim road, under the darts
         if (turn == 1 || turn == 3)
-          drawBlink(false, true, info.gearLine == 3 ? 26 : 0, 99);
+          drawBlink(false, true, info.gearLine == 3 ? 26 : 0, g_arrOn ? 54 : 99);
         if (turn == 2 || turn == 3)
-          drawBlink(true, true, 0, 99);
+          drawBlink(true, true, 0, g_arrOn ? 54 : 99);
       } else if (cardsRoute) {  // v3.57: edge bars there (the arrows met the way's picture)
         if (turn == 1 || turn == 3)
-          drawBlinkBar(false);
+          drawBlink(false, true, 0, 15);  // test7 (the driver): <<< >>> in the song's row, at its ends
         if (turn == 2 || turn == 3)
-          drawBlinkBar(true);
+          drawBlink(true, true, 0, 15);
       } else if (g_mtv && !low && !shown) {  // v1.2 beta: M TrackView: small, at the bottom corners (beside the bottom line, off the band)
         if (turn == 1 || turn == 3)
           drawBlink(false, true, 0, info.mtvBottom ? 20 : 134);  // v1.3 beta: the gauge at the bottom: the top corners
