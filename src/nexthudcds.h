@@ -261,12 +261,17 @@ void drawBlinkBar(bool right, int y0 = 24) {
     }
   }
 }
-void drawBlink(bool right, bool low = false, int xoff = 0, int yAt = 0) {
+void drawBlink(bool right, bool low = false, int xoff = 0, int yAt = 0, bool m3 = false) {
   alignas(8) const Rgb green = { 255, 150, 24 }, pale = { 255, 214, 150 };  // v3.62 (the driver): amber, as the car's own
   // v3.7: low: during a route, clear of the text lines; v3.43: small at the top corners, off the road
   // v3.60 (the driver: "the left one is not seen during a route", "sequential"): three chevrons lit one after the other from the inside
   // out (90 ms apart, each on in 50 ms), then fading together; the tip 17 px in (was 11: the left one outside the HUD's sight), the
   // low row 4 px lower (clear of the distance's numbers)
+  // the basic guidance in the M colours: the three chevrons too, from left to right as on the M mark, on both sides
+  // (m3: the M light theme's screen the same)
+  const bool mc = m3 || (g_routeM && low && !yAt);
+  alignas(8) static const Rgb kM[3] = { { 58, 176, 255 }, { 84, 104, 255 }, { 255, 42, 50 } };
+  alignas(8) static const Rgb kMPale[3] = { { 190, 230, 255 }, { 190, 198, 255 }, { 255, 170, 170 } };
   const int yc = yAt ? yAt : low ? 54 : 46, h = low ? 10 : 14;
   int dir = right ? 1 : -1;
   int tip = right ? W - 17 - xoff : 17 + xoff;  // v3.22: xoff in from the edge (the gear column)
@@ -286,14 +291,16 @@ void drawBlink(bool right, bool low = false, int xoff = 0, int yAt = 0) {
       continue;
     // v3.68 (the driver: "the left signal's sequence the other way"): the inner ones inward of the tip on both sides (the left's were
     // outward: one off the screen, the other two lit towards the middle)
+    const int ci = right ? k : 2 - k;
+    const Rgb col = mc ? kM[ci] : green, core = mc ? kMPale[ci] : pale;
     int t8 = (tip - dir * (2 - k) * gap) * 8;
     // v3.61 (the driver: "the turn signal's picture in cleaner lines"): a crisp line chevron (two strokes meeting at the tip, round
     // joints) with a faint glow under it, instead of a filled wedge with a second line in it
     P8 T = { t8, yc * 8 }, A = { t8 - dir * h * 8, yc * 8 - h * 8 }, D = { t8 - dir * h * 8, yc * 8 + h * 8 };
-    edge8(A, T, 18, green, on * 3 >> 8), edge8(D, T, 18, green, on * 3 >> 8);   // the glow (w8: half widths, 1/8 px)
-    edge8(A, T, 7, green, on * 16 >> 8), edge8(D, T, 7, green, on * 16 >> 8);    // the line, ~1.8 px
-    edge8(A, T, 2, pale, on * 11 >> 8), edge8(D, T, 2, pale, on * 11 >> 8);     // its bright core
-    disc8(T.x, T.y, 7, 7, green, on * 16 >> 8);
+    edge8(A, T, 18, col, on * 3 >> 8), edge8(D, T, 18, col, on * 3 >> 8);   // the glow (w8: half widths, 1/8 px)
+    edge8(A, T, 7, col, on * 16 >> 8), edge8(D, T, 7, col, on * 16 >> 8);    // the line, ~1.8 px
+    edge8(A, T, 2, core, on * 11 >> 8), edge8(D, T, 2, core, on * 11 >> 8);     // its bright core
+    disc8(T.x, T.y, 7, 7, col, on * 16 >> 8);
   }
 }
 

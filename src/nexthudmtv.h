@@ -77,13 +77,13 @@ void mtvBand(int rpm, int y0, u32 a256) {
   int r8 = rpm * 131 >> 12;  // rpm / 31.25: the map's scale (32 = 1000 rpm)
   alignas(8) int tw[3] = { 256, 256, 256 };
   if (g_mtvColMode == 1)
-    mtvTint(rpm, tw);
+    mtvTint(rpmEq(rpm), tw);
   alignas(8) static int zone[256][3];  // mode 2: the colour of each map value (x 31.25 rpm)
-  alignas(8) static bool zoneOk = false;
-  if (g_mtvColMode == 2 && !zoneOk) {
+  alignas(8) static int zoneOk = 0;  // made for: 1 petrol, 2 diesel (the band's own figures stay true, its colours come sooner)
+  if (g_mtvColMode == 2 && zoneOk != 1 + (int)g_diesel) {
     for (int v = 0; v < 256; v++)
-      mtvTint(v * 125 >> 2, zone[v]);
-    zoneOk = true;
+      mtvTint(rpmEq(v * 125 >> 2), zone[v]);
+    zoneOk = 1 + (int)g_diesel;
   }
   for (int dy = 0; dy < (int)b.h; dy++) {
     int y = y0 + dy;

@@ -2111,15 +2111,16 @@ bool onRemove(void *, const bmw::Parcel &) {  // v1.5.1 beta: the second of two 
 struct Tune {
   const char *file, *off;  // the value's file; a switch file of the same setting removed with any choice (the menu decides)
   unsigned action0, model0;  // actions action0..+3, raBoolModels model0..+3
-  u32 val[5];
+  u32 val[6];
   int def;
   const char *label;
   unsigned action4, model4;  // info6: a fifth choice (its own ids, val[4]); 0 = four choices
+  unsigned action5, model5;  // a sixth choice (its own ids, val[5])
 };
 inline int tuneCount(int t);
 inline unsigned tuneAction(int t, int k);
 inline unsigned tuneModel(int t, int k);
-const int kTuneN = 21, kLaneTuneN = 4;  // v1.3 beta: +nexthud_mtv_gauge  // v1.1 beta: +nexthud_near  // v3.14: +nexthud_route_style  // v3.3: +nexthud_theme  // the first kLaneTuneN: Lane row tuning (its "Recommended settings" resets these only)  // v2.7: +nexthud_greet  // v2.9: +nexthud_gear_line
+const int kTuneN = 23, kLaneTuneN = 4;  // v1.3 beta: +nexthud_mtv_gauge  // v1.1 beta: +nexthud_near  // v3.14: +nexthud_route_style  // v3.3: +nexthud_theme  // the first kLaneTuneN: Lane row tuning (its "Recommended settings" resets these only)  // v2.7: +nexthud_greet  // v2.9: +nexthud_gear_line
 const Tune kTunes[kTuneN] = {
   // info15: a fifth choice, 1 = always and every junction's lanes, as TMAP shows them (rgkombi.cpp readTuning) (action 364, model 366)
   { "kombi_lanes_within", 0, 205, 213, { 300, 500, 800, 0, 1 }, 2, "Lane row from", 364, 366 },
@@ -2149,26 +2150,30 @@ const Tune kTunes[kTuneN] = {
   { "nexthud_speed_src", 0, 803, 807, { 0, 1, 2, 3 }, 0, "NEXTHUD: speed warning" },
   { "nexthud_greet", 0, 960, 965, { 0, 1, 5, 7 }, 0, "NEXTHUD: greeting phrase" },  // v2.9: 0 random (of 8), else a fixed phrase (1 행복한 하루, 5 풀악셀 안전, 7 GOOD VIBES)
   { "nexthud_gear_line", 0, 1001, 1005, { 0, 1, 2, 3 }, 0, "NEXTHUD: gear row" },   // v2.9: 0 off, 1 top line, 2 bottom line; v3.3: 3 a column left
-  // 0 basic, 8 M TrackView (action 1044), 7 the close-up; the ids 1042, 1043 defined, never shown
-  { "nexthud_theme", 0, 1041, 1045, { 0, 0, 0, 8, 7 }, 0, "NEXTHUD: HUD theme", 1121, 1122 },
+  // 0 basic, 8 M TrackView (action 1044), 7 the close-up; 10 the M light (action 1042); the id 1043 defined, never shown
+  { "nexthud_theme", 0, 1041, 1045, { 0, 10, 0, 8, 7 }, 0, "NEXTHUD: HUD theme", 1121, 1122 },
   // v3.14: a route: 1 the KOMBI's own arrows (NEXTHUD closed during a route); two radios, the other ids unused
   // v1.1 beta: a fifth choice 9 = not shown (the usual screen stays during a route) (action 1143, model 1144)
-  { "nexthud_route_style", 0, 1090, 1094, { 5, 1, 6, 7, 9 }, 0, "NEXTHUD: route guidance", 1143, 1144 },  // v3.37: 5 basic (the carpet), 1 KOMBI, 6 floating, 7 cards; none / 0: basic
+  { "nexthud_route_style", 0, 1090, 1094, { 5, 1, 6, 7, 9, 10 }, 0, "NEXTHUD: route guidance", 1143, 1144, 1234, 1235 },  // v3.37: 5 basic (the carpet), 1 KOMBI, 6 floating, 7 cards; none / 0: basic
   // v1.1 beta: the distance screen from the parking sensors: 0 automatic, 1 in R only, 2 off (three radios; the fourth id unused)
   { "nexthud_near", 0, 1145, 1149, { 0, 1, 2, 3 }, 0, "NEXTHUD: distance screen" },
   // v1.3 beta: M TrackView's gauge: 0 at the top (the info lines below), 1 at the bottom (the info above, the gear small under the
   // gauge's right end); two radios, the other ids unused
   { "nexthud_mtv_gauge", 0, 1170, 1174, { 0, 1, 2, 3 }, 0, "NEXTHUD: M TrackView gauge" },
+  // the M light's width: 3 the M mark's stripes side by side, 2 apart, 1 a thick line, 0 a thin one
+  { "nexthud_mbeam", 0, 1226, 1230, { 0, 1, 2, 3 }, 0, "NEXTHUD: M light width" },
+  // the engine: 0 petrol, 2 diesel (the gauges' engine speeds, nexthud.h rpmEq); two radios, the other ids unused
+  { "nexthud_engine", 0, 1253, 1257, { 0, 2, 3, 4 }, 0, "NEXTHUD: engine" },
 };
 const int kTuneRedraw = 8;
 inline int tuneCount(int t) {
-  return kTunes[t].action4 ? 5 : 4;
+  return kTunes[t].action5 ? 6 : kTunes[t].action4 ? 5 : 4;
 }
 inline unsigned tuneAction(int t, int k) {
-  return k < 4 ? kTunes[t].action0 + (unsigned)k : kTunes[t].action4;
+  return k < 4 ? kTunes[t].action0 + (unsigned)k : k == 4 ? kTunes[t].action4 : kTunes[t].action5;
 }
 inline unsigned tuneModel(int t, int k) {
-  return k < 4 ? kTunes[t].model0 + (unsigned)k : kTunes[t].model4;
+  return k < 4 ? kTunes[t].model0 + (unsigned)k : k == 4 ? kTunes[t].model4 : kTunes[t].model5;
 }
 struct Flip {  // on = no file (presentOn: on = the file, off by default; 1.6.5-lanes9)
   const char *file;
@@ -2176,7 +2181,7 @@ struct Flip {  // on = no file (presentOn: on = the file, off by default; 1.6.5-
   const char *label;
   bool presentOn;
 };
-const int kFlipN = 25, kLaneFlipN = 5;  // v3.14: +nexthud_song_once  // v3.5: +nexthud_no_turn_rear  // the first kLaneFlipN: Lane row tuning (its "Recommended settings" resets these only)  // v2.9: +nexthud_legacy_route
+const int kFlipN = 26, kLaneFlipN = 5;  // v3.14: +nexthud_song_once  // v3.5: +nexthud_no_turn_rear  // the first kLaneFlipN: Lane row tuning (its "Recommended settings" resets these only)  // v2.9: +nexthud_legacy_route
 alignas(8) const Flip kFlips[kFlipN] = {
   { "kombi_lanes_single", 190, 192, "Shared lane arrows", false },
   { "kombi_no_dist_sync", 194, 196, "Sync lane position", false },
@@ -2205,6 +2210,7 @@ alignas(8) const Flip kFlips[kFlipN] = {
   { "nexthud_no_turn_rear", 1070, 1071, "NEXTHUD: turn signal: the car turns to its rear", false },
   { "nexthud_song_once", 1102, 1103, "NEXTHUD: the song only 5 s when it changes", true },  // v3.14  // v3.5: on (no file) = the front car turns  // v2.9: on = the flat maneuver arrow instead of the AR road
   { "nexthud_no_cds", 1207, 1208, "Car data (gear, lamps, rpm; after a restart)", false },  // v1.5
+  { "nexthud_gauges", 1270, 1271, "NEXTHUD: the Sport gauges in every drive mode", true },
 };
 const unsigned kActTuneReset = 202;
 const char *const kTuneOther[] = { "kombi_feed_ms", "kombi_feed_slow" };  // no menu row; "Recommended settings" removes it too
@@ -2243,7 +2249,7 @@ int routeLevel() {
   char p[128];
   cfgPath(kTunes[kTuneRoute].file, p, sizeof p);
   u32 v = flagGet(p) ? flagNum(p, 0, 0, 100000) : 0;
-  if (v != 1 && v != 9 && (v < 5 || v > 7))  // none yet (or the old 0): basic (v1.1 beta: 9 not shown, its own)
+  if (v != 1 && v != 9 && v != 10 && (v < 5 || v > 7))  // none yet (or the old 0): basic (v1.1 beta: 9 not shown, its own)
     v = 5;
   for (int k = 0; k < tuneCount(kTuneRoute); k++)  // v1.1 beta: the fifth (표시 안 함) too (was 4: its tick never showed)
     if (kTunes[kTuneRoute].val[k] == v)
@@ -2257,7 +2263,7 @@ int tuneLevel(int t) {
     char q[128];
     cfgPath(kTunes[t].file, q, sizeof q);
     u32 kept = flagGet(q) ? flagNum(q, 0, 0, 100000) : 0;
-    if (kept != 7 && kept != 8)
+    if (kept != 7 && kept != 8 && kept != 10)
       return 0;
   }
   char p[128];
@@ -2274,6 +2280,8 @@ int tuneLevel(int t) {
   u32 v = flagNum(p, 0xffffffffu, 0, 100000);
   if (t == kTuneMtvGauge && v == 2)  // a kept 2 (v1.5-test's second bottom one): the bottom one
     v = 1;
+  if (kTunes[t].action0 == 1253 && v == 1)  // a kept 1 (v1.7's tests: petrol beside "automatic"): petrol
+    v = 0;
   for (int k = 0; k < tuneCount(t); k++)
     if (kTunes[t].val[k] == v)
       return k;
@@ -2483,6 +2491,15 @@ TUNE_STUB(18, 1)
 TUNE_STUB(18, 2)
 TUNE_STUB(18, 3)
 TUNE_STUB(18, 4)  // v1.1 beta: route guidance not shown
+TUNE_STUB(18, 5)  // the basic one in the M colours
+TUNE_STUB(21, 0)  // the M light's width
+TUNE_STUB(21, 1)
+TUNE_STUB(21, 2)
+TUNE_STUB(21, 3)
+TUNE_STUB(22, 0)  // the engine: automatic, petrol, diesel
+TUNE_STUB(22, 1)
+TUNE_STUB(22, 2)
+TUNE_STUB(22, 3)
 TUNE_STUB(19, 0)  // v1.1 beta: the distance screen
 TUNE_STUB(19, 1)
 TUNE_STUB(19, 2)
@@ -2600,6 +2617,9 @@ bool onFlip23(void *, const bmw::Parcel &) {  // v3.14: NEXTHUD: the song only 5
 }
 bool onFlip24(void *, const bmw::Parcel &) {  // v1.5: the car data on / off (after a restart)
   return setFlip(24);
+}
+bool onFlip25(void *, const bmw::Parcel &) {  // NEXTHUD: the Sport gauges in every drive mode
+  return setFlip(25);
 }
 bool onFlip7(void *, const bmw::Parcel &) {  // G30-2.7: Lane position as before
   return setFlip(7);
@@ -3361,7 +3381,7 @@ bool appOnInit(bmw::PluginApp *self) {
     self->addHandler(kCars[k].action, d);
   }
   {  // 1.6.5-lanes7: Lane row tuning, both menus
-    static const Stub tunes[kTuneN][5] = { { onTune00, onTune01, onTune02, onTune03, onTune04 },
+    static const Stub tunes[kTuneN][6] = { { onTune00, onTune01, onTune02, onTune03, onTune04 },
                                            { onTune10, onTune11, onTune12, onTune13 },
                                            { onTune20, onTune21, onTune22, onTune23 },
                                            { onTune30, onTune31, onTune32, onTune33 },
@@ -3379,9 +3399,11 @@ bool appOnInit(bmw::PluginApp *self) {
                                            { onTune150, onTune151, onTune152, onTune153 },
                                            { onTune160, onTune161, onTune162, onTune163 },
                                            { onTune170, onTune171, onTune172, onTune173, onTune174 },
-                                           { onTune180, onTune181, onTune182, onTune183, onTune184 },
+                                           { onTune180, onTune181, onTune182, onTune183, onTune184, onTune185 },
                                            { onTune190, onTune191, onTune192, onTune193 },
-                                           { onTune200, onTune201, onTune202, onTune203 } };
+                                           { onTune200, onTune201, onTune202, onTune203 },
+                                           { onTune210, onTune211, onTune212, onTune213 },
+                                           { onTune220, onTune221, onTune222, onTune223 } };
     for (int t = 0; t < kTuneN; t++)
       for (int k = 0; k < tuneCount(t); k++) {
         if (!tunes[t][k])
@@ -3391,7 +3413,7 @@ bool appOnInit(bmw::PluginApp *self) {
         d.stub = tunes[t][k];
         self->addHandler(tuneAction(t, k), d);
       }
-    static const Stub flips[kFlipN] = { onFlip0, onFlip1, onFlip2, onFlip3, onFlip4, onFlip5, onFlip6, onFlip7, onFlip8, onFlip9, onFlip10, onFlip11, onFlip12, onFlip13, onFlip14, onFlip15, onFlip16, onFlip17, onFlip18, onFlip19, onFlip20, onFlip21, onFlip22, onFlip23, onFlip24 };
+    static const Stub flips[kFlipN] = { onFlip0, onFlip1, onFlip2, onFlip3, onFlip4, onFlip5, onFlip6, onFlip7, onFlip8, onFlip9, onFlip10, onFlip11, onFlip12, onFlip13, onFlip14, onFlip15, onFlip16, onFlip17, onFlip18, onFlip19, onFlip20, onFlip21, onFlip22, onFlip23, onFlip24, onFlip25 };
     for (int f = 0; f < kFlipN; f++) {
       bmw::ActionDelegate d;
       d.object = self;
