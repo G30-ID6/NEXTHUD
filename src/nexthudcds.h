@@ -73,6 +73,10 @@ static bool carNums(const char *b, const char *key, int *out, int n) {
 // -1 not received), their status (sensors.PDCStatus) and how many values came; the first drive's log tells their units
 alignas(8) int g_pdcF[6] = { -1, -1, -1, -1, -1, -1 }, g_pdcR[6] = { -1, -1, -1, -1, -1, -1 };
 alignas(8) int g_pdcStatus = -1, g_pdcN = 0;
+alignas(8) int g_lamp[2] = { 0, 0 };  // v1.7: the mirrors' lamps, left and right: 0 off, 1 lit, 2 .. 4 flashing
+alignas(8) int g_lampBeat = -9;  // the writer's count, twice a second while a lamp is lit
+alignas(8) u32 g_lampBeatMs = 0;
+alignas(8) int g_lever = -1, g_leverTaps = 0;  // the lever: 0 the automatic gate, 1 the M/S gate, -1 not known; + / - caught
 alignas(8) int g_rpm = -1, g_torque = -1;  // v3.21: engine.RPMSpeed, engine.torque (-1 not received)
 alignas(8) bool g_torqueOk = false;
 alignas(8) u32 g_gtStart = 0;  // v3.50: the gear lever test's start (CLOCK_MONOTONIC ms, the car file's "gtest"), 0 none  // v3.36: the torque came (a value of -1 is a value)
@@ -84,7 +88,7 @@ void carRead(u32 now) {
   if (now && now < nextRead)
     return;
   nextRead = now + 100;
-  alignas(8) static char b[1300];  // v3.50: CarPlayMenu writes 1152; v3.58: 1280  // v3.18: 320 -> 448 (CarPlayMenu writes 400); v3.20: 1100 (it writes 1024)
+  alignas(8) static char b[1400];  // test5: CarPlayMenu writes 1344; v3.50: CarPlayMenu writes 1152; v3.58: 1280  // v3.18: 320 -> 448 (CarPlayMenu writes 400); v3.20: 1100 (it writes 1024)
   int n = readFile("/dev/shmem/nexthud.car", b, sizeof b);
   if (n <= 0 || !startsWith(b, "nexthud-car 1"))
     return;
@@ -98,6 +102,18 @@ void carRead(u32 now) {
   {  // v3.50: the gear lever test's start (CarPlayMenu's menu button; 0 none)
     int gs = carNum(b, "gtest");
     g_gtStart = gs > 0 ? (u32)gs : 0;
+  }
+  {  // v1.7: the door mirrors' lane change lamps and the gear lever's gate (CarPlayMenu, mirror.h); no such lines: not known
+    alignas(8) int v[4] = { -1, 0, 0, 0 };
+    bool ok = carNums(b, "lever", v, 2);
+    g_lever = ok ? v[0] : -1;
+    g_leverTaps = ok ? v[1] : 0;
+    v[0] = v[1] = v[2] = -1;
+    carNums(b, "lamps", v, 3);
+    if (v[2] != g_lampBeat)
+      g_lampBeat = v[2], g_lampBeatMs = now;
+    g_lamp[0] = v[0] >= 1 && v[0] <= 4 ? v[0] : 0;  // 0D a fault, FF invalid: nothing
+    g_lamp[1] = v[1] >= 1 && v[1] <= 4 ? v[1] : 0;
   }
   int bk = carNum(b, "brake");  // v3.5: the brake (-1: not known yet)
   int md = carNum(b, "mode");   // v3.11: the drive mode (the drive theme's colours)

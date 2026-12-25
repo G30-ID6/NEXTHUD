@@ -493,10 +493,10 @@ __attribute__((noinline)) void nhWrite(u32 now, const char *cfg, bool got, bool 
   rg_devname_get(who, sizeof who);  // v1.0: the iPhone's name, for the greeting
   if (n > 0 && (u32)n + 400 < sizeof buf)
     n += snprintf(buf + n, sizeof buf - (u32)n, "warn=%d\nwarn_s=%s\nsong=%s\nartist=%s\nplay=%u\ngen=%u\nspeed=%d\nlat=%d\nlon=%d\ncourse=%d\nwho=%s\n"
-                  "warn_n=%u\nlane_live=%u\nlane_own=%u\nwarn_d=%d\nang_txt=%u\nlane_m=%u\n",  // v3.5: the BMW navigation's rewrites under its warning; the lanes' kind
+                  "warn_n=%u\nlane_live=%u\nlane_own=%u\nwarn_d=%d\nang_txt=%u\nlane_m=%u\nwarn_e=%u\n",  // v3.5: the BMW navigation's rewrites under its warning; the lanes' kind
                   kombi::alert().on ? 1 : 0, kombi::alert().on ? g_nhWarn : "", title, artist, stat, g_nhGen, speed, lat, lon, crs, who,
                   kombi::alert().bmwDesc, got ? v->lanes_live : 0u, got ? v->lanes_own : 0u, kombi::alert().on ? g_nhWarnD : -1,
-                  got ? v->angle_txt : 0u, got ? v->lanes_m : 0u);
+                  got ? v->angle_txt : 0u, got ? v->lanes_m : 0u, kombi::alert().ends);  // warn_e: v1.7, how many warnings ended
   if (n <= 0 || (u32)n + 24 >= sizeof buf)
     return;
   bool same = true;  // no memcmp: nothing new imported into mm-ipod
@@ -507,7 +507,7 @@ __attribute__((noinline)) void nhWrite(u32 now, const char *cfg, bool got, bool 
   // v3.43 (the driver: "the lanes sooner"; the car's warning reclaimed sooner): a change of the lanes or of the BMW navigation's
   // rewrites goes at once; other changes at most every 500 ms (the change goes at the next tick)
   alignas(8) static u32 lastUrgent;
-  u32 urgent = kombi::alert().bmwDesc * 2654435761u;
+  u32 urgent = (kombi::alert().bmwDesc + kombi::alert().ends * 7919u) * 2654435761u;
   if (got)
     for (u32 i = 0; i < v->nl && i < 8; i++)
       urgent = (urgent ^ (v->lanes[i].status * 31u + (u32)v->lanes[i].hl)) * 16777619u;

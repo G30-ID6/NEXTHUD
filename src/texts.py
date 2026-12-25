@@ -182,6 +182,7 @@ TEXTS = {
     215: 'Sport gauges',
     217: 'Warnings',
     218: '› Warnings',
+    219: 'Voice without a route (testing)',  # v1.7: voice.h
     205: 'Car data: gear, lamps, rpm (after a restart)',
     # v1.5.1 beta: the whole patch off (two pages ask first)
     206: 'Remove the patch completely',
@@ -404,6 +405,7 @@ KO = {
     215: '스포츠 게이지',
     217: '경고',
     218: '› 경고',
+    219: '안심주행 적용(테스트중)',  # v1.7: voice.h
     205: '차량 데이터 받기 (재부팅 후 적용)',
     206: '패치 완전 삭제',
     207: '메뉴 · 설정 · 백업 모두 삭제',

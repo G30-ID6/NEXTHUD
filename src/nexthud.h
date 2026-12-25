@@ -166,6 +166,7 @@ struct State {
   u32 t;
   int bmw, have, rs, known, type, angle, side, dist, units, rem, remU, nl, warn, play, gen, speed;  // speed km/h x10, -1 unknown
   int angTxt, laneM;  // v1.5.2: the angle read from the maneuver's words ("1시 방향"); metres to the lanes' own junction when it is not the turn's (0: the turn's)
+  u32 warnE;  // v1.7: how many of the car's warnings ended
   u32 warnN, laneLive, laneOwn;  // v3.5: the BMW navigation's rewrites under its warning; the lanes: the iPhone's own now, their junction
   int lat, lon;  // v1.0: where the car is, 1e-5 degree (0 0 unknown)
   int warnD;     // v1.5: how far the car's warning is, m (-1 not told)
@@ -264,6 +265,8 @@ bool readState(State &st) {
         st.gen = toInt(v);
       else if (NH_KEY("speed"))
         st.speed = toInt(v);
+      else if (NH_KEY("warn_e"))
+        st.warnE = (u32)toInt(v);
       else if (NH_KEY("warn_n"))
         st.warnN = (u32)toInt(v);
       else if (NH_KEY("warn_d"))
@@ -561,19 +564,11 @@ int text(const Font &f, int x, int y, const char *s, Rgb c, int maxW = 0) {
 alignas(8) u32 g_now, g_scrollHash[4], g_scrollT[4], g_scrollNext;
 // v2.8: the gear letter/number shown in the gear row ('-' until a source gives it: the CDS, or reverse from the camera)
 alignas(8) char g_gear = '-';
-// v2.9: the greeting phrase picked at random (1..8) when the greeting starts, used when the menu is set to random (0)
-alignas(8) u32 g_greetPick = 1;
 alignas(8) u32 g_banUntil = 0;   // the drive mode's name is on till then (the M light's turn signal stands over it)
 alignas(8) int g_turnNow = 0;      // v3.2: the turn signal now: 0 off, 1 left, 2 right, 3 hazard (cdsTurnState, before the screens)
 alignas(8) bool g_blinkLit = false;  // v3.2: its lamp lit in this frame (350 ms on, 350 ms off)
 alignas(8) bool g_carSignal = false; // v3.2: this frame's front car showed it
 alignas(8) bool g_rotRear = false;   // v3.5: the front car is turned to its rear now (the turn signal)
-// v3.2: the phrases that fit the HUD's line (263 px) at once: 1, 3, 5, 6, 7 (2, 4 and 8 were 268 .. 339 px with a name and scrolled)
-alignas(8) const u8 kGreetShort[9] = { 0, 1, 0, 1, 0, 1, 1, 1, 0 };
-alignas(8) const u8 kGreetPicks[5] = { 1, 3, 5, 6, 7 };
-u32 greetRandom(u32 now) {
-  return kGreetPicks[((now ^ (now >> 13)) & 0xffff) % 5u];
-}
 // v2.9: the car's headlights are on, so the front car shows lit (kCarOn140). No head-unit source yet: set when the CDS gives it
 alignas(8) bool g_lights = false;
 alignas(8) bool g_brake = false;  // v3.5: the brake pressed (driving.brakeContact, CarPlayMenu -> nexthud.car)
@@ -658,17 +653,23 @@ void textCentre(const Font &f, int cx, int y, const char *s, Rgb c, int maxW) {
 const int kMidTop = 22, kLineY = 108, kSafeBottom = 148, kLeft = 7, kRight = 270;
 const int kSongY = 121, kSongL = 12, kSongR = 255;
 
+// the civil date from the seconds since 1970-01-01 (Howard Hinnant's days_from_civil, inverted), divisions by constants only
+void civilDate(u32 t, u32 &y, u32 &m, u32 &d) {
+  u32 days = t / 86400;
+  u32 z = days + 719468, era = z / 146097, doe = z - era * 146097;
+  u32 yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+  u32 doy = doe - (365 * yoe + yoe / 4 - yoe / 100), mp = (5 * doy + 2) / 153;
+  d = doy - (153 * mp + 2) / 5 + 1;
+  m = mp < 10 ? mp + 3 : mp - 9;
+  y = yoe + era * 400 + (m <= 2 ? 1 : 0);
+}
 // the local date and time (the plugin's own clock setting, kombi_clock_utc, rgkombi.cpp): "12.16 (수)", "17:11"
 void dateTime(char *date, u32 dcap, char *tm, u32 tcap) {
   u32 tz = cfgNum("kombi_clock_utc", 9, 14);
   u32 t = epochSec() + tz * 3600;
   u32 days = t / 86400, sec = t % 86400;
-  // the civil date from the days since 1970-01-01 (Howard Hinnant's days_from_civil, inverted), divisions by constants only
-  u32 z = days + 719468, era = z / 146097, doe = z - era * 146097;
-  u32 yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
-  u32 doy = doe - (365 * yoe + yoe / 4 - yoe / 100), mp = (5 * doy + 2) / 153;
-  u32 d = doy - (153 * mp + 2) / 5 + 1, m = mp < 10 ? mp + 3 : mp - 9;
-  u32 y = yoe + era * 400 + (m <= 2 ? 1 : 0);
+  u32 y, m, d;
+  civilDate(t, y, m, d);
   alignas(8) static const char *const kDay[7] = { "목", "금", "토", "일", "월", "화", "수" };  // 1970-01-01 was a Thursday
   snprintf(date, dcap, "%u.%u.%u.(%s)", y, m, d, kDay[days % 7]);  // v1.0: 2026.12.16.(수)
   snprintf(tm, tcap, "%02u:%02u", sec / 3600, sec / 60 % 60);
@@ -692,7 +693,6 @@ struct Info {
   u32 wheel;           // the wheels' frame (run() turns it with the car's speed)
   const char *placeName;  // run(): the place found (nullptr: none yet)
   u32 driveMin, distM;    // run(): minutes since the head unit started, metres driven
-  const char *greet;      // run(): for a few seconds after the start, in the date's place
   // v2.1: during a route its own items: the street, what is left of the route and the seven, each top (right of the distance), bottom
   // (under the route) or off; and the two lines' modes (until v2.0 the no-route lines' items, with "top line info during a route")
   u8 rline[9];
@@ -705,7 +705,6 @@ struct Info {
   bool mtv, routeHide;  // v1.1 beta: the M TrackView theme; the route not shown (nexthud_route_style 9)
   u8 nearMode;  // v1.1 beta: the distance screen from the sensors: 0 automatic, 1 in R only, 2 off (R still shows the reverse view)
   bool mtvBottom;  // v1.3 beta: M TrackView's gauge at the bottom (nexthud_mtv_gauge 1)
-  u8 greetId;   // v2.9: the greeting phrase chosen in the menu (0 random, 1..8 a fixed phrase)
   bool songOnce;     // v3.14: the song only for 5 s after it changes (nexthud_song_once)
   u8 routeArrow;     // v3.37: 0 the carpet, 1 floating darts, 2 the cards' screen, 255 none kept (the carpet)
   bool legacyRoute;  // v2.9: route guidance as the flat maneuver arrow (the "기존 경로 안내") instead of the AR road
@@ -821,43 +820,6 @@ u32 lineKey(const State &st, const Info &in, int line) {
   h = strHash(h, st.artist);
   return in.placeName ? strHash(h, in.placeName) : h;
 }
-// v1.0: the greeting from the iPhone's name ("홍길동"; "홍길동의 iPhone", "Kim's iPhone": the name part); no name: without
-// v2.7: the phrase is chosen in the menu (nexthud_greet 0..3). 0 safe-driving, 1 safe-driving without the name, 2 welcome, 3 good day
-void greetText(char *d, u32 cap, const char *who, int mode) {
-  alignas(8) static char nm[64];
-  snprintf(nm, sizeof nm, "%s", who);
-  u32 n = 0;
-  while (nm[n])
-    n++;
-  alignas(8) static const char *const kTail[6] = { "의 iPhone", "의 iPad", "'s iPhone", "\xe2\x80\x99s iPhone", " iPhone", "의 아이폰" };
-  for (u32 t = 0; t < 6; t++) {
-    u32 k = 0;
-    while (kTail[t][k])
-      k++;
-    if (n > k && startsWith(nm + n - k, kTail[t])) {
-      n -= k;
-      nm[n] = 0;
-      break;
-    }
-  }
-  while (n && nm[n - 1] == ' ')
-    nm[--n] = 0;
-  // v2.9: eight phrases; mode 0 is random (g_greetPick, set when the greeting starts), 1..8 pick one. The ones with a name take it,
-  // and drop the name politely when the iPhone gave none
-  alignas(8) static const char *const kBody[9] = {
-    "", "오늘도 행복한 하루!", "오늘도 좋은 하루 되세요!", "좋은 에너지를 가득 싣고 출발~", "오늘도 무사히, 멋지게!",
-    "기분은 풀악셀, 운전은 안전하게!", "TODAY IS YOUR DAY!", "GOOD VIBES ONLY!", "오늘도 좋은 하루가 시작됩니다!"
-  };
-  alignas(8) static const u8 kNameP[9] = { 0, 1, 1, 0, 1, 0, 0, 0, 1 };  // which phrases take the name
-  int m = mode == 0 ? (int)g_greetPick : mode;
-  if (m < 1 || m > 8 || !kGreetShort[m])  // v3.2: the three long phrases (2, 4, 8: wider than the line, they scrolled) are gone
-    m = 1;
-  if (kNameP[m] && n)
-    snprintf(d, cap, "%s님, %s", nm, kBody[m]);
-  else
-    snprintf(d, cap, "%s", kBody[m]);
-}
-
 // v1.0 no route (made larger after the first drive: 13 px text and a 104 px car were too small in the HUD): the car large (140 px from
 // the front, rows 2..90; 233 px from the side), and under it one line in 20 px text (rows 92..121): first "<name>님 안전운전하세요."
 // alone for 4 s, then in turn every 4 s the chosen ones of: the date and the time, the song and the artist (while playing), the
@@ -870,9 +832,19 @@ const int kCarY = 2, kCarBottom = 90, kInfoY = 92;
 // 2026-12-19 tests); M shows itself only by a gear change at a standstill (D stays in 1st when stopped, M changes with + / -): from such
 // a change until P, R or N, or 1st again at a standstill for 3 s
 alignas(8) bool g_manual = false;
+// v1.7: with the gear lever's gate known (nexthudcds.h g_lever): D in the automatic gate, S in the M/S gate, M there once + or - changed
+// the gear (at a standstill, or caught pressed); unknown: as before, D or M
+extern int g_lever, g_leverTaps;
+char driveLetter() { return g_manual ? 'M' : g_lever == 1 ? 'S' : 'D'; }
+char gearLetter() { return g_gear == 'D' || (g_gear >= '1' && g_gear <= '8') ? driveLetter() : g_gear; }
+const char *const *gearLetters() {
+  alignas(8) static const char *const gD[4] = { "P", "R", "N", "D" }, *const gM[4] = { "P", "R", "N", "M" }, *const gS[4] = { "P", "R", "N", "S" };
+  const bool dr = g_gear == 'D' || (g_gear >= '1' && g_gear <= '8');
+  const char l = driveLetter();
+  return !dr || l == 'D' ? gD : l == 'M' ? gM : gS;
+}
 void drawGearRow(int x, int maxW, int y) {
-  alignas(8) static const char *const gD[4] = { "P", "R", "N", "D" }, *const gM[4] = { "P", "R", "N", "M" };
-  const char *const *g = g_manual ? gM : gD;
+  const char *const *g = gearLetters();
   bool digit = g_gear >= '1' && g_gear <= '8';
   const int gap = 14;
   int total = 0;
@@ -882,7 +854,7 @@ void drawGearRow(int x, int maxW, int y) {
     total += textWidth(kSmall, "8") + 2;
   int px = x + (maxW - total) / 2;
   for (int i = 0; i < 4; i++) {
-    bool on = (g_gear == g[i][0]) || (digit && i == 3);
+    bool on = i == 3 ? digit || g_gear == 'D' : g_gear == g[i][0];
     px += text(kSmall, px, y, g[i], on ? kCyan : kGrey);
     if (digit && i == 3) {
       alignas(8) char d[2] = { g_gear, 0 };
@@ -893,8 +865,7 @@ void drawGearRow(int x, int maxW, int y) {
 }
 // v3.3: the gear as a column, P R N D top to bottom from row y at x (the current one bright, D with its number: D3), dy rows apart
 void drawGearCol(int x, int y, int dy) {
-  alignas(8) static const char *const gD[4] = { "P", "R", "N", "D" }, *const gM[4] = { "P", "R", "N", "M" };
-  const char *const *g = g_manual ? gM : gD;
+  const char *const *g = gearLetters();
   bool digit = g_gear >= '1' && g_gear <= '8';
   // v3.22: a black plate behind it first: on the HUD black is no light, so whatever was drawn there (the road, the picture) goes and
   // the letters stand clear (the driver: the column was lost in the picture)
@@ -903,13 +874,13 @@ void drawGearCol(int x, int y, int dy) {
     for (int xx = x - 4; xx < x + 20; xx++)
       blend(xx, yy, black, 16);
   for (int i = 0; i < 4; i++) {
-    bool on = (g_gear == g[i][0]) || (digit && i == 3);
+    bool on = i == 3 ? digit || g_gear == 'D' : g_gear == g[i][0];
     text(kSmall, x, y + i * dy, g[i], on ? kCyan : kGrey);  // v3.5: D alone in the column (no gear number)
   }
 }
 
 // v1.2, "the song on its own line": the song alone on a line under the date (rows 121..148, clear of the car's red speed line), the
-// car as large as without it; the date and the rest in turn under the car; not during the greeting.
+// car as large as without it; the date and the rest in turn under the car.
 void boxFill(int x0, int y0, int x1, int y1, Rgb c, u32 a);
 // v3.37 (the driver: "the cards look like borders left undeleted"): a card is a panel: a faint blue glass face, a bright top edge
 // fading out to its ends, a cyan bar down its left and a soft rim
@@ -1382,17 +1353,17 @@ void closeCar(u32 now) {
 void sportPanel(u32 now);               // v3.21: below
 bool warnOn();                          // v1.5: below
 bool warnLine(int x, int w, int y);
-// test7: how far right the front car stands: only while the gear column is beside it (not in the greeting, nor over the sport panel)
-bool gaugesOn(const Info &in) { return !in.greet && (in.gauges || modeKind(g_driveMode) == 1) && !warnOn(); }
+// test7: how far right the front car stands: only while the gear column is beside it (not over the sport panel)
+bool gaugesOn(const Info &in) { return (in.gauges || modeKind(g_driveMode) == 1) && !warnOn(); }
 int carShift(const Info &in) {
-  bool col = in.gearLine == 3 && !in.side && !in.greet && !gaugesOn(in);
+  bool col = in.gearLine == 3 && !in.side && !gaugesOn(in);
   return col ? (g_closeOn ? 24 : 12) : 0;
 }
 void screenIdle(const State &st, const Info &in, u32 now) {
   g_closeUp = 0;
   // v1.3 beta: beside the gear column (x 18 .. 42 with its plate) the front car moves right: 12 px (its mirror clear of the column),
   // the close-up 24 px (its left side no longer under the plate)
-  g_carDx = carShift(in);  // test7: no column during the greeting: car and words in the middle
+  g_carDx = carShift(in);
   const int lx = kLeft + (g_carDx ? g_carDx * 2 + 13 : 0), lw = 2 * (W / 2 + g_carDx - lx);  // test7 (the driver): the lines in the middle under the moved car
   if (g_mtv) {  // v1.1 beta: M TrackView: the rev band and the gear
     mtvIdle(st, in, now);  // v1.2 beta: and the info lines under it
@@ -1448,10 +1419,6 @@ void screenIdle(const State &st, const Info &in, u32 now) {
   // v3.44 (the driver: "in sport, the rpm and the torque in every theme"): the sport panel in the info lines' place
   if (gaugesOn(in)) {  // v1.5: under a warning the lines (the warning's text in them)
     sportPanel(now);
-    return;
-  }
-  if (in.greet) {
-    textCentre(kSmall, W / 2, kInfoY - g_closeUp, in.greet, kWhite, kRight - kLeft);
     return;
   }
   // v1.7: the top line under the car (rows 92..121), the bottom line under it (rows 121..148, clear of the car's red speed line)
@@ -2744,10 +2711,16 @@ void mkDraw(int hw, u32 a16, int aw16 = -1) {
 // corner (radius 16) into a short bar at 66 and the head sideways (tip 48 out). A turn with straight on (combo): a branch off the
 // stem at 22, round (radius 12) into a bar at 34 and a smaller head (tip 42 out, 36 tall), clear below the straight head. U-turn: up
 // to 56, a half circle 40 across to 96, down to 34 and its head down.
-void markWay(const MarkMap &m, int way, bool cyan, bool combo = false) {
+// v1.7 (a driver's photo: "U-turn and left lie on each other"): a U-turn beside another way of its lane (low) leaves the stem low
+// down, small, as the road paint has it; the left turn then stands above it (high), and between it and straight on when there are all three
+void markWay(const MarkMap &m, int way, bool cyan, bool combo = false, bool withU = false) {
   mkStart(cyan);
   mkPoint(m.at(0, 0));
-  if (way == 0) {
+  if (way == 0 && withU) {  // straight on above a turn and a U-turn: its head small, clear of the turn's
+    mkPoint(m.at(0, 90));
+    mkEnd();
+    mkHead(m, -16, 88, 0, 114, 16, 88, cyan);
+  } else if (way == 0) {
     mkPoint(m.at(0, 70));
     mkEnd();
     mkHead(m, -22, 66, 0, 102, 22, 66, cyan);
@@ -2763,6 +2736,26 @@ void markWay(const MarkMap &m, int way, bool cyan, bool combo = false) {
       return;
     }
     mkHeadH(m, hx - sx * w * 7 / 10, hy + w * 7 / 10, hx + sx * t * 7 / 10, hy + t * 7 / 10, hx + sx * w * 7 / 10, hy - w * 7 / 10, hy, cyan);
+  } else if ((way == 2 || way == -2) && withU) {
+    int sx = way > 0 ? 1 : -1;
+    mkPoint(m.at(0, 20));
+    for (int t = 15; t <= 165; t += 15)
+      mkPoint(m.at(sx * (16 - (hud::icos(t) * 16 >> 10)), 20 + (hud::isin(t) * 24 >> 10)));
+    mkPoint(m.at(sx * 32, 20));
+    mkEnd();
+    if (g_markTall == 6)
+      mkHeadH(m, sx * 32 - 15, 26, sx * 32, -14, sx * 32 + 15, 26, 18, cyan);
+    else
+      mkHeadH(m, sx * 32 - 14, 20, sx * 32, -4, sx * 32 + 14, 20, 20, cyan);
+  } else if ((way == 1 || way == -1) && withU) {
+    int sx = way, yb = combo ? 64 : 82, r = combo ? 10 : 14, h = combo ? 14 : 19;
+    mkPoint(m.at(0, yb - r));
+    for (int t = 15; t <= 90; t += 15)
+      mkPoint(m.at(sx * (r - (hud::icos(t) * r >> 10)), yb - r + (hud::isin(t) * r >> 10)));
+    mkPoint(m.at(sx * 24, yb));
+    mkEnd();
+    h = g_markTall == 6 ? h * 3 / 2 : h;
+    mkHeadH(m, sx * 24, yb + h, sx * 44, yb, sx * 24, yb - h, yb, cyan);
   } else if (way == 1 || way == -1) {
     int sx = way;
     int y0 = combo ? 22 : 50, r = combo ? 12 : 16;
@@ -2862,10 +2855,14 @@ void drawLaneMarks(const State &st, int n, int zm, u32 skipMask = 0) {  // v3.43
     // v1.5.1 (the driver: "lean them with the lanes, not over the lines"): each mark along its own lane (to the vanishing point), its
     // whole width (not its stem) in the lane's middle, smaller if it must be; test7: the carpet's too
     int lo = -4, hi = 4;
+    int uSide = 0;  // v1.7: a U-turn that shares the lane: its side
+    for (u32 k = 0; k < nw && nw > 1; k++)
+      if (wayOf(ways[k]) == 2 || wayOf(ways[k]) == -2)
+        uSide = wayOf(ways[k]);
     for (u32 k = 0; k < nw; k++) {
       int a = ways[k], am = a < 0 ? -a : a;
       bool rt = am >= 150 ? a > 0 && a < 180 : a > 0;
-      int e = am < 20 ? 22 : am >= 150 ? 58 : 48;
+      int e = am < 20 ? 22 : am >= 150 ? (uSide ? 46 : 58) : 48;
       if (am < 20 || rt)
         hi = e > hi ? e : hi;
       if (am < 20 || !rt)
@@ -2875,6 +2872,12 @@ void drawLaneMarks(const State &st, int n, int zm, u32 skipMask = 0) {  // v3.43
     int need = ((hi - lo) / 2 * 420 >> 7) + 12, room = halfPx8 * 3 >> 2;  // 1/8 px; 3/4: the lane at the mark's top, off the lines
     if (need > room)
       m.s = (int)hud::udiv(420u * (u32)room, (u32)need);
+    if (uSide && g_markTall != 6) {  // two ways small on one stem: as large as the lane lets them be (25 px tall)
+      int big = (int)hud::udiv(420u * (u32)room, (u32)(need > 0 ? need : 1));
+      m.s = big > 470 ? 470 : big;
+      need = (hi - lo) / 2 * m.s >> 7;
+    }
+    // THE DRIVER'S RULE (2026-12-25): every lane mark ALWAYS leans along its lane, new ones too; never set one more upright.
     if (g_markTall != 6) {  // test7: the carpet's wide road: at most 50 degrees (the driver: the turns' marks lean more; was 45, with a turn 30), in sight
       int most = m.d * 8 * 305 >> 8, off = m.bx - m.vx, half = need < room ? need : room;
       int l8 = (g_leftIn < 36 ? 10 : 34) * 8 + half, r8 = (W - 12) * 8 - half;
@@ -2892,7 +2895,7 @@ void drawLaneMarks(const State &st, int n, int zm, u32 skipMask = 0) {  // v3.43
       hasStraight = hasStraight || wayOf(ways[k]) == 0;
     for (u32 k = 0; k < nw; k++) {
       int way = wayOf(ways[k]);
-      markWay(m, way, named && k == 0, hasStraight && way != 0 && way != 2 && way != -2);
+      markWay(m, way, named && k == 0, hasStraight && way != 0 && way != 2 && way != -2, uSide && (way * uSide > 0 || (way == 0 && nw > 2)));
     }
     if (ln.status >= 2)
       mkDraw(g_markTall == 6 ? hw * 2 : hw * 3, 2, named ? 0 : -1);  // v3.79: a soft glow round the lanes to take
@@ -3257,7 +3260,7 @@ void screenCards(const State &st, const Info &in, u32 now) {
   }
   // v3.20: no speed here (the car's own HUD shows it under ours): the gear alone, bottom left
   if (in.gearLine && g_gear != '-') {  // v3.57: the column choice too (the column ran over the street and the rest on the left)
-    alignas(8) char g[4] = { g_gear >= '1' && g_gear <= '8' ? 'D' : g_gear, g_gear >= '1' && g_gear <= '8' ? g_gear : 0, 0, 0 };
+    alignas(8) char g[4] = { gearLetter(), g_gear >= '1' && g_gear <= '8' ? g_gear : 0, 0, 0 };
     text(kSmall, 14, 112, g, kCyan);  // v3.35: 8 rows up
   }
   int dx = 256 - 40;  // where the turn signal's right arrow ends (left of the distance)
@@ -5025,7 +5028,7 @@ void sportPanel(u32 now) {
     ringGauge(rx, ly, r, rr * 30 * 16 / 7000, pk, true, flash, ml);
     if (g_gear != '-') {
       bool dn = g_gear >= '1' && g_gear <= '8';
-      alignas(8) char gs[4] = { dn ? 'D' : g_gear, dn ? g_gear : 0, 0, 0 };
+      alignas(8) char gs[4] = { gearLetter(), dn ? g_gear : 0, 0, 0 };
       textCentre(kSmall, rx, ly - 20, gs, ml.b, 46);
     }
   }
@@ -5214,6 +5217,8 @@ void pdcArc(bool front, int zone, int v, u32 now) {
 }
 #include "nexthudmtv.h"  // v1.1 beta: the M TrackView theme
 #include "nexthudmback.h"  // the M light theme
+#include "nexthudblind.h"  // v1.7: the door mirrors' lamps as light at the edge
+#include "nexthudseason.h"  // Christmas and the new year
 void screenReverse(u32 now) {
   alignas(8) const Rgb white = { 255, 255, 255 }, grey = { 150, 156, 166 }, floor = { 40, 110, 200 };
   // v3.57: a cool floor light under the car, and a faint scan running out from the rear bumper every 1.6 s
@@ -5245,7 +5250,7 @@ void screenReverse(u32 now) {
   int rw = textWidth(kSmall, "R");
   (void)rw;  // v3.81 (the driver: "no box round R in reverse"): the letter alone
   {  // test10: the gear it is in (it said R in D too, with something near)
-    alignas(8) char gl[2] = { g_gear >= '1' && g_gear <= '8' ? (g_manual ? 'M' : 'D') : g_gear, 0 };
+    alignas(8) char gl[2] = { gearLetter(), 0 };
     if (g_gear != '-')
       textCentre(kSmall, W - 28, 6, gl, white, 30);
   }
@@ -5398,6 +5403,7 @@ void run() {
   invInit();
   unlink(kAlive);
   bool up = false, off = true, prevWarn = false;
+  u32 endSeen = 0;  // v1.7: how many of the car's warnings had ended at our last look
   alignas(8) static Info info;
   for (int it = 0; it < kItN; it++)
     info.line[it] = kItDef[it];
@@ -5408,7 +5414,7 @@ void run() {
   info.rmode[0] = 0;
   info.rmode[1] = 1;
   info.learn = true;
-  u32 greetUntil = 0, tLegacy = 0;  // v1.0: the greeting line until then (set at the first open of a boot)
+  u32 tLegacy = 0;
   bool rolling = false, introOn = true, introDone = false, dbg = false;
   int replayAnim = 0;  // v2.8: 0 none, 1 side drive-in, 2 front turn-in: set on a car-picture change, played once
   int placeIdx = -1;
@@ -5473,14 +5479,7 @@ void run() {
       if (cfgRead && (in.side != info.side || in.rear != info.rear || in.close != info.close || in.theme != info.theme || in.mtv != info.mtv || in.mback != info.mback) &&
           !cfgHas("nexthud_no_intro"))  // v1.1 beta: "show the intro" off: none on a theme change either  // v2.9: the car picture was changed: its entrance again (v3.38: and the theme, in its own look)
         replayAnim = in.side ? 1 : in.rear ? 3 : 2;
-      in.greetId = (u8)cfgNum("nexthud_greet", 0, 8);  // v2.9: 0 random, 1..8 a fixed phrase
-      changed = changed || in.greetId != info.greetId || in.gearLine != info.gearLine || in.gauges != info.gauges;
-      if (cfgRead && in.greetId != info.greetId) {  // v2.8: the greeting phrase was changed: show it at once for 4 s
-        g_greetPick = greetRandom(now);  // v2.9: a fresh random pick for the preview (used when set to random)
-        greetUntil = now + 5000;
-        if (!greetUntil)
-          greetUntil = 1;
-      }
+      changed = changed || in.gearLine != info.gearLine || in.gauges != info.gauges;
       for (int i = 0; i < 9; i++) {  // v2.1: the route's own lines
         in.rline[i] = (u8)cfgNum(kRtFile[i], kRtDef[i], 2);
         changed = changed || in.rline[i] != info.rline[i];
@@ -5518,7 +5517,6 @@ void run() {
       in.placeName = info.placeName;
       in.driveMin = info.driveMin;
       in.distM = info.distM;
-      in.greet = info.greet;
       info = in;
       g_mtv = in.mtv;
       g_mbLight = in.mback;
@@ -5802,9 +5800,16 @@ void run() {
       lastHash = 0;
       tPost = tRenew = tAlive = nowMs();
       prevWarn = false;
+      endSeen = st.warnE;
       reclaimAt = 0;
       genSeen = st.gen;
-      if (!introDone && introOn && !st.warn) {  // the greeting, once a boot
+      const int season = !introDone && introOn && !st.warn ? seasonNow() : 0;
+      if (season) {  // v1.7: Christmas / the new year in the intro's place, once a boot
+        playSeason(seq, season);
+        g_closeK = 0, g_closeT = 0;
+        lastHash = 0;
+        tPost = nowMs();
+      } else if (!introDone && introOn && !st.warn) {  // the intro, once a boot
         // v3.80 (the driver: "in another drive mode the intro is white and changes only when the car comes near: its colour from the
         // start"): the car's values come ~0.3 s after the HUD opens: waited for up to 2 s; still none: the mode of the last drive
         for (int w = 0; w < 20 && g_driveMode < 0; w++) {
@@ -5836,15 +5841,6 @@ void run() {
         g_closeK = 0, g_closeT = 0;  // v3.42 (the driver: "at the intro"): the close-up always zooms in after it, then flashes its lights
         lastHash = 0;
         tPost = nowMs();
-      }
-      if (!introDone) {
-        g_greetPick = greetRandom(nowMs());  // v2.9: the random greeting pick for this start
-        greetUntil = nowMs() + 5000;  // v3.2: the greeting phrase for 5 s (v1.0: 4), then the date
-        if (!greetUntil)
-          greetUntil = 1;
-        alignas(8) char b[120];
-        snprintf(b, sizeof b, "nexthud: greeting for: %s", st.who[0] ? st.who : "(no name from the iPhone yet)");
-        logLine(b);
       }
       // v3.1: the socket look at the CDS (v2.5 .. v3.0) is gone: the values come from CarPlayMenu (nexthud.car)
       introDone = true;
@@ -5916,6 +5912,9 @@ void run() {
       }
     }
     bool warn = st.warn != 0;
+    const bool endRose = got && st.warnE > endSeen;  // v1.7: a warning ended since our last look
+    if (endRose && warn)
+      prevWarn = false;  // one ended and another is on already: the new one as any new one
     if (warn && !prevWarn && info.learn)
       learnAdd(st);  // v2.1: where the car's warning came, kept
     if (warn && !prevWarn) {
@@ -5968,6 +5967,16 @@ void run() {
       reclaimAt = now + 300;  // v3.5: at once (it was 3 s: the 2026-12-17 record, our picture back 7 s after the warning)
       logLine("nexthud: the car's warning ended: the route start again");
     }
+    {  // v1.7 (the driver: "11:13, no HUD for a minute"; the log: the car's warning came and went within 0.3 s, between two of our
+       // looks: it had taken our picture down and nothing put it back until the next warning): the warnings that ended are counted; one
+       // we never saw: the route start again, as after any other
+      if (endRose && !warn && !prevWarn) {
+        reclaimAt = now + 300;
+        logLine("nexthud: a warning of the car came and went unseen: the route start again");
+      }
+      if (got)
+        endSeen = st.warnE;
+    }
     prevWarn = warn;
     if (reclaimAt && now >= reclaimAt && !warn) {
       reclaimAt = 0;
@@ -6015,12 +6024,6 @@ void run() {
     info.placeName = placeIdx >= 0 ? kGeoName[placeIdx] : nullptr;
     info.driveMin = now / 60000;  // the head unit's clock since it started (it starts with the car)
     info.distM = distMm / 1000;
-    alignas(8) static char greet[120];
-    if (greetUntil && now < greetUntil) {
-      greetText(greet, sizeof greet, st.who, info.greetId);
-      info.greet = greet;
-    } else
-      info.greet = nullptr;
     g_now = now;
     if (replayAnim && !st.warn && !(st.have && st.known)) {  // v2.8: the car picture was changed: play its entrance once (idle only)
       if (g_mtv)
@@ -6222,14 +6225,18 @@ void run() {
         tStill = now ? now : 1;
       bool still = zero && now - tStill >= 1000;
       bool digit = g_gear >= '1' && g_gear <= '8';
-      if (g_gear == 'P' || g_gear == 'R' || g_gear == 'N')
+      alignas(8) static int tapsWas = -1;
+      const bool tap = tapsWas >= 0 && g_leverTaps > tapsWas;
+      if (digit || g_lever != 1)  // else kept until the gear is a number again
+        tapsWas = g_leverTaps;
+      if (g_lever == 0 || g_gear == 'P' || g_gear == 'R' || g_gear == 'N')
         g_manual = false;
-      else if (digit && gearWas >= '1' && gearWas <= '8' && g_gear > gearWas && still) {
+      else if (digit && ((g_lever == 1 && tap) || (gearWas >= '1' && gearWas <= '8' && g_gear > gearWas && still))) {
         if (!g_manual)
-          logLine("nexthud: gear: an upshift at a standstill: manual (M)");
+          logLine(tap ? "nexthud: gear: + / - pressed: manual (M)" : "nexthud: gear: an upshift at a standstill: manual (M)");
         g_manual = true;
       }
-      if (g_manual && g_gear == '1' && zero) {
+      if (g_manual && g_gear == '1' && zero && g_lever != 1) {
         if (!t1st)
           t1st = now ? now : 1;
         else if (now - t1st >= 3000)
@@ -6298,6 +6305,8 @@ void run() {
           drawBlink(true, low, 0, low ? 58 : 0, low && g_routeM);
       }
     }
+    if (!testing && !revOn && !noting)
+      drawBlind(now);
     u32 h = hash();
     if ((int)(now - g_fastUntil) < 0)
       drawTimed(nowMs() - tDraw0, now);  // v3.52: the streams' frames only (the still screens cost next to nothing)

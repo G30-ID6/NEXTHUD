@@ -8,6 +8,7 @@ class NexthudSim {
     const self = this;
     const env = {
       sim_now: () => self.now,
+      sim_wall: () => (self.hooks.wall || 0) + self.now,  // hooks.wall: the date at the start, ms since 1970
       sim_log: (p, n) => { const s = self.dec.decode(self.u8().subarray(p, p + n)); self.hooks.log && self.hooks.log(s); },
       sim_present: (p) => { self.hooks.frame && self.hooks.frame(self.u8().subarray(p, p + 277 * 160 * 4), self.now); return 1; },
       sim_route_start: () => { self.hooks.routeStart && self.hooks.routeStart(self.now); },

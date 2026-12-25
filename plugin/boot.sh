@@ -565,5 +565,30 @@ relink carplay-conn.ini /var/opt/conn/carplay/carplay.ini carplay-conn.ini
 if [ -f $D/Connectivity ] && [ -f $D/bin/Connectivity ]; then
   running Connectivity && log "Connectivity was already running"
   relink Connectivity /opt/conn/bin/Connectivity Connectivity
+elif [ -f $D/voice_link ] && [ -f $D/bin/voice/Connectivity ]; then
+  # v1.7: "CarPlay voice without a route" (src/voice.h): a copy of Connectivity with one instruction changed, in its place until the
+  # next restart; the head unit's own file stays as it is. Not when that file has another size than the copy (a software update;
+  # voice.h compares the two whole after each start), nor after 3 starts in a row that Connectivity did not live through 2 minutes ($D/voice_try).
+  VO=${CPM_VOICE_ORIG:-/fs/sda0/opt/conn/bin/Connectivity}
+  read vs < $D/voice_link
+  now=$(ls -l "$VO" 2>/dev/null)
+  vsize() { set -- $(ls -l "$1" 2>/dev/null); echo "$5"; }
+  vt=0; [ -f $D/voice_try ] && read vt < $D/voice_try
+  case "$vt" in [0-9]) ;; *) vt=0 ;; esac
+  [ -L /opt/conn/bin/Connectivity ] && rm -f /opt/conn/bin/Connectivity   # only an earlier link
+  if [ -z "$now" ] || [ "$(vsize "$VO")" != "$vs" ] || [ "$(vsize $D/bin/voice/Connectivity)" != "$vs" ]; then
+    log "voice without a route: the sizes differ ($vs; the head unit's: $now): not linked"
+    rm -f $D/voice_link
+  elif [ $vt -ge 3 ]; then
+    log "voice without a route: Connectivity did not live 2 minutes at $vt starts: not linked until it is chosen again"
+    rm -f $D/voice_link $D/voice_want
+  else
+    if ! running HmiMain3D; then
+      echo $((vt + 1)) > $D/voice_try
+      ( trap '' HUP; sleep ${CPM_VOICE_WAIT:-120}; if running Connectivity; then echo 0 > $D/voice_try; echo "CarPlayMenu: boot.sh: voice without a route: Connectivity runs" >> $LOG; else echo "CarPlayMenu: boot.sh: voice without a route: Connectivity does NOT run" >> $LOG; fi ) > /dev/null 2>&1 < /dev/null &
+    fi
+    running Connectivity && log "Connectivity was already running (the voice from the next start)"
+    ln -sP $D/bin/voice/Connectivity /opt/conn/bin/Connectivity && log "linked /opt/conn/bin/Connectivity -> $D/bin/voice/Connectivity (voice without a route)"
+  fi
 fi
 exit 0

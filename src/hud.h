@@ -437,6 +437,9 @@ void navSeen(u8 inst, u16 src, u16 dst, u16 fkt, u8 op, const u8 *d, u32 n) {
     g_coverMs = now ? now : 1;  // not the BMW navigation's burst: maybe a warning over our picture (the worker decides)
 }
 
+// v1.7 (mirror.h): the menu plugin sees every message and the registry too (null elsewhere)
+alignas(8) void (*g_msgHook)(const u8 *p, u32 len) = 0;
+alignas(8) void (*g_regHook)(const u8 *p, u32 cnt) = 0;
 void onData(void *, void *is) {
   if (!is)
     return;
@@ -487,6 +490,8 @@ void onData(void *, void *is) {
       g_host = host;
       logf1("CarPlayMenu: HUD: drawing on HUDTerminal 82/%02x at device %04x", g_inst, host);
     }
+    if (g_regHook)
+      g_regHook(p, cnt <= (len - 4) / 4 ? cnt : (len - 4) / 4);
     if (am != g_amHost) {
       g_amHost = am;
       logf1("CarPlayMenu: MOST: AudioMaster 20/00 at device %04x", am);
@@ -494,6 +499,8 @@ void onData(void *, void *is) {
   } else if (id == kInfoMessage && len >= 32) {  // MessageType: tx, tag, val, dst, src, fblock, inst, fkt, op, tag, len, data
     u16 dst = rd16(p + 12), src = rd16(p + 14);
     u8 fb = p[16], inst = p[17], op = p[20];
+    if (g_msgHook)
+      g_msgHook(p, len);
     u16 fkt = rd16(p + 18);
     u32 an = len >= 32 ? rd32(p + 28) : 0;
     if (32 + an > len)
@@ -1377,7 +1384,7 @@ const u32 kTxInUse = ~0u;
 // the terminal drawn on has answered anything (a silent one, issue #45, is never waited for), each call waits for its answer
 // (ResultAck, ErrorAck or Error), at most kAckWaitMs, before what is left of the 20 ms gap. Three late answers in a row turn the
 // wait off until the terminal answers again. Switch hud_ack_wait 0: as before. Not tried in a car; the cause of #46 is not known.
-// 1.6.3 (st1ng issue #46, the v1.6.2 bench report from the same MINI F56: no freeze in 1527 states, but "3 answers in a row later
+// 1.6.3 (st1ng issue #46, the v1.7 bench report from the same MINI F56: no freeze in 1527 states, but "3 answers in a row later
 // than 150 ms: calls no longer wait for them" 467 times and "the terminal answers again" 466 times in 480 pictures, 1385 late
 // answers, 703 ms a picture of 15 calls). The terminal answers most calls at once, but about three calls of every picture not
 // within 150 ms: the one wait for all calls went off and on in every picture, and each picture lost 3 x 150 ms waiting. Now the

@@ -85,7 +85,7 @@ void msPanel() {
     snprintf(rs, sizeof rs, "-");
   if (g_gear != '-') {
     bool dn = g_gear >= '1' && g_gear <= '8';
-    gs[0] = dn ? 'D' : g_gear, gs[1] = dn ? g_gear : 0;
+    gs[0] = gearLetter(), gs[1] = dn ? g_gear : 0;
   }
   const Rgb rc = shift ? (flash ? kWhite : kMsRed) : kWhite;
   textCentre(kMid, W / 2, 87, rs, rc, 110);

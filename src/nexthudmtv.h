@@ -22,6 +22,7 @@ void fadeSides(int x, int w, int y, int h, int fw) {
     }
 }
 void mtvGear(int gy, const Font &f = kBig, int right = 258);
+#include "nexthudmtvdart.h"  // the band for a diesel: 0 .. 6
 
 // ---- idle: the rev band and the gear ---------------------------------------------------------------------------------------------
 alignas(8) int g_mtvRpm = 0;
@@ -73,13 +74,13 @@ void mtvOverStep(bool over, u32 now) {
 }
 // the band lit to rpm (0 .. 9999), faded by a256 (0 .. 256), its top-left at (10, y0)
 void mtvBand(int rpm, int y0, u32 a256) {
-  const MtvBand &b = kMtvBand;
+  const MtvBand &b = g_diesel ? kMtvBandD : kMtvBand;  // a diesel: 0 .. 6 over the whole band (issue #10)
   int r8 = rpm * 131 >> 12;  // rpm / 31.25: the map's scale (32 = 1000 rpm)
   alignas(8) int tw[3] = { 256, 256, 256 };
   if (g_mtvColMode == 1)
     mtvTint(rpmEq(rpm), tw);
   alignas(8) static int zone[256][3];  // mode 2: the colour of each map value (x 31.25 rpm)
-  alignas(8) static int zoneOk = 0;  // made for: 1 petrol, 2 diesel (the band's own figures stay true, its colours come sooner)
+  alignas(8) static int zoneOk = 0;  // made for: 1 petrol, 2 diesel (its colours come sooner)
   if (g_mtvColMode == 2 && zoneOk != 1 + (int)g_diesel) {
     for (int v = 0; v < 256; v++)
       mtvTint(rpmEq(v * 125 >> 2), zone[v]);
@@ -118,14 +119,14 @@ void mtvGear(int gy, const Font &f, int right) {
   alignas(8) char l[2] = { 0, 0 }, g[2] = { 0, 0 };
   bool digit = g_gear >= '1' && g_gear <= '8';
   if (digit)
-    l[0] = g_manual ? 'M' : 'D', g[0] = g_gear;
+    l[0] = driveLetter(), g[0] = g_gear;
   else if (g_gear == 'D' || g_gear == 'P' || g_gear == 'N')
-    l[0] = g_manual && g_gear == 'D' ? 'M' : g_gear;
+    l[0] = g_gear == 'D' ? driveLetter() : g_gear;
   else
     return;
   int w1 = textWidth(f, l), w2 = g[0] ? textWidth(f, g) : 0;
   int x = right - w1 - (g[0] ? 2 + w2 : 0);
-  Rgb lc = l[0] == 'M' ? kMtvLight : Rgb{ 200, 204, 212 };
+  Rgb lc = l[0] == 'M' || l[0] == 'S' ? kMtvLight : Rgb{ 200, 204, 212 };
   text(f, x, gy, l, lc);
   if (g[0])
     text(f, x + w1 + 2, gy, g, kWhite);
@@ -243,12 +244,13 @@ void playMtvIntro(u32 &seq) {
     }
     post(40);
   }
-  // the band comes up: swept to 8000 and down to the engine speed, the gear with it
+  // the band comes up: swept to its end and down to the engine speed, the gear with it
   extern int g_rpm;
   int end = g_rpm > 0 ? (g_rpm > 9999 ? 9999 : g_rpm) : 750;
   for (int f = 0; f < 28 && ok; f++) {
     clear();
-    int rpm = f < 14 ? 8000 * kMtvUp[f] / 1000 : 8000 - (8000 - end) * kMtvDown[f - 14] / 1000;
+    const int top = g_diesel ? 6000 : 8000;
+    int rpm = f < 14 ? top * kMtvUp[f] / 1000 : top - (top - end) * kMtvDown[f - 14] / 1000;
     u32 a = f < 7 ? (u32)(f + 1) * 256 / 7 : 256;
     mtvBand(rpm, g_mtvBottom ? 78 : 20, a);
     if (f >= 3)

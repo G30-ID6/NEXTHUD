@@ -4,6 +4,7 @@
 typedef unsigned long size_t;
 __attribute__((import_module("env"), import_name("sim_sleep"))) void sim_sleep(unsigned ms);
 __attribute__((import_module("env"), import_name("sim_now"))) double sim_now(void);
+__attribute__((import_module("env"), import_name("sim_wall"))) double sim_wall(void);  // the date and time (ms since 1970)
 __attribute__((import_module("env"), import_name("sim_log"))) void sim_log(const char *s, int n);
 __attribute__((import_module("env"), import_name("sim_exit"))) void sim_exit(int c);
 
@@ -78,7 +79,7 @@ int pthread_create(void *a, const void *b, void *(*c)(void *), void *d) { (void)
 void _exit(int c) { sim_exit(c); for (;;) {} }
 int usleep(unsigned us) { sim_sleep(us / 1000); return 0; }
 struct Ts { long sec, nsec; };
-int clock_gettime(int id, struct Ts *t) { (void)id; double ms = sim_now(); long long m = (long long)ms; t->sec = (long)(m / 1000); t->nsec = (long)((m % 1000) * 1000000); return 0; }
+int clock_gettime(int id, struct Ts *t) { double ms = id == 0 ? sim_wall() : sim_now(); long long m = (long long)ms; t->sec = (long)(m / 1000); t->nsec = (long)((m % 1000) * 1000000); return 0; }
 void *dlopen(const char *n, int f) { (void)n; (void)f; return (void *)1; }
 void *dlsym(void *h, const char *n) { (void)h; if (streq(n, "clock_gettime")) return (void *)clock_gettime; return 0; }
 

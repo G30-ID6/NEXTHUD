@@ -104,7 +104,6 @@ input[type=range]{width:100%;accent-color:var(--acc)}
 <div class="row"><label for="theme">테마</label><select id="theme"><option value="0">기본</option><option value="1">네온</option><option value="4">카드형</option><option value="7">클로즈업</option></select><span></span></div>
 <div class="row"><label for="rstyle">경로 안내</label><select id="rstyle"><option value="0">테마 따라</option><option value="5">기본</option><option value="6">플로팅</option><option value="7">카드형</option><option value="1">KOMBI(순정 화살표)</option></select><span></span></div>
 <div class="row"><label for="gearline">기어 표시</label><select id="gearline"><option value="0">끔</option><option value="1">위 줄</option><option value="2">아래 줄</option><option value="3">왼쪽 세로</option></select><span></span></div>
-<div class="row"><label for="greet">인사말</label><select id="greet"><option value="0">무작위</option><option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option><option value="5">5</option><option value="6">6</option><option value="7">7</option><option value="8">8</option></select><span></span></div>
 <div class="row"><label for="speedsrc">제한속도 출처</label><select id="speedsrc"><option value="0">순정 경고만</option><option value="1">경찰청 카메라 목록</option><option value="2">둘 다</option></select><span></span></div>
 <label class="chk"><input type="checkbox" id="noTurnRear">깜빡이 때 뒷모습으로 돌지 않기</label>
 <label class="chk"><input type="checkbox" id="noIntro">시작 애니메이션 끄기</label>
@@ -259,7 +258,7 @@ function carText(now) {
     `pdcf ${f.join(' ')} ${count('pdc', f.join() + rr.join())}\npdcr ${rr.join(' ')} ${ui.counts.pdc}\npdcs ${g === 2 ? 1 : 2} 1\n` +
     `rawf -\nrawr -\nraws -\nrawm -\nrawf2 -\nrawr2 -\nrawsh {"shiftIndicator":0}\nrawds -\nrpm ${rpm} ${count('rpm', rpm)}\ntorque ${tq} ${count('tq', tq)}\nrawe - | -\nrawm35 -\nend\n`;
 }
-const cfgNums = [['nexthud_theme', 'theme'], ['nexthud_gear_line', 'gearline'], ['nexthud_greet', 'greet'], ['nexthud_speed_src', 'speedsrc']];
+const cfgNums = [['nexthud_theme', 'theme'], ['nexthud_gear_line', 'gearline'], ['nexthud_speed_src', 'speedsrc']];
 const cfgFlags = [['nexthud_no_turn_rear', 'noTurnRear'], ['nexthud_no_intro', 'noIntro'], ['nexthud_song_once', 'songOnce'], ['nexthud_off', 'hudOff']];
 function writeCfg() {
   if (!sim) return;

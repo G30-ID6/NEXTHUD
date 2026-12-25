@@ -1154,6 +1154,8 @@ bool installTouchHook() {
 #include "pbwpatch.h"
 #include "iniwide.h"
 #include "hud.h"
+#include "mirror.h"
+#include "voice.h"
 namespace {
 
 bool touchAny() {
@@ -1777,6 +1779,9 @@ void applyAtStart() {
     logLine("CarPlayMenu: debug_log: per-event lines on");
   hud::g_log = logLine;
   hud::g_debug = debugLog;
+  // v1.7: the door mirrors' lamps and the gear lever (mirror.h); before the MOST client opens (its registry comes once)
+  mir::start(flagGet("/var/opt/hmi/data/rw/carplaymenu/nexthud_no_mirror"));
+  voi::start();  // v1.7: "CarPlay voice without a route": its copy of Connectivity checked, 90 s from now
   if (g_options[OPT_HUD].on) {
     routeGuidanceOn();
     hud::enable(true);
@@ -2213,6 +2218,7 @@ alignas(8) const Flip kFlips[kFlipN] = {
   { "nexthud_gauges", 1270, 1271, "NEXTHUD: the Sport gauges in every drive mode", true },
 };
 const unsigned kActTuneReset = 202;
+const unsigned kActVoice = 1279, kModelVoice = 1280;  // v1.7: "CarPlay voice without a route" (voice.h)
 const char *const kTuneOther[] = { "kombi_feed_ms", "kombi_feed_slow" };  // no menu row; "Recommended settings" removes it too
 // v1.7: NEXTHUD's info items, each on the top line (1), the bottom line (2) or off (0): one file each; a check box on each line's
 // page (the same items on both); ticking one on a line takes it off the other
@@ -2851,8 +2857,9 @@ int turnOut(u32 now) {
   return g_hazLatch && v <= 0 ? 3 : v;
 }
 // all the values at once, whole (a side file renamed over it)
+alignas(8) u32 g_lampBeat = 0;  // counts on while a lamp is lit: NEXTHUD takes a standing count (this thread gone) as "not known"
 void cdsWrite() {
-  alignas(8) char b[1280];  // v3.50: 1152 (the gear test's line); v3.58: 1280, NEXTHUD reads 1300  // v3.18: 240 -> 400 (the parking sensors); v3.20: 1024 (their raw values too); NEXTHUD reads 1100; v3.38: 1088 (the shift indicator)
+  alignas(8) char b[1344];  // v1.7: 1344 (the lever, the mirrors); v3.50: 1152 (the gear test's line); v3.58: 1280, NEXTHUD reads 1300 (v1.7: 1400)  // v3.18: 240 -> 400 (the parking sensors); v3.20: 1024 (their raw values too); NEXTHUD reads 1100; v3.38: 1088 (the shift indicator)
   alignas(8) char pf[64], pr[64];
   alignas(8) static const char *const kZ[6] = { "outLeft", "left", "middleLeft", "middleRight", "right", "outRight" };
   // v3.37: the second pair when the first never came
@@ -2878,12 +2885,12 @@ void cdsWrite() {
   }
   snprintf(pf, sizeof pf, "%d %d %d %d %d %d", z6[0][0], z6[0][1], z6[0][2], z6[0][3], z6[0][4], z6[0][5]);
   snprintf(pr, sizeof pr, "%d %d %d %d %d %d", z6[1][0], z6[1][1], z6[1][2], z6[1][3], z6[1][4], z6[1][5]);
-  int n = snprintf(b, sizeof b, "nexthud-car 1\ngtest %u\nturn %d %u\nhead %d %u\nbrights %d\nparking %d\ngear %d %u\nbrake %d %u\nmode %d %u\n"
+  int n = snprintf(b, sizeof b, "nexthud-car 1\ngtest %u\nlever %d %d\nlamps %d %d %u\nturn %d %u\nhead %d %u\nbrights %d\nparking %d\ngear %d %u\nbrake %d %u\nmode %d %u\n"
                    "pdcf %s %u\npdcr %s %u\npdcs %d %u\n"
                    // v3.20: the raw values as they came (the first drive's car log was empty; v3.19's front / rear and mode never came)
                    "rawf %.70s\nrawr %.70s\nraws %.50s\nrawm %.50s\nrawf2 %.90s\nrawr2 %.90s\nrawsh %.50s\nrawds %.50s\n"  // v3.37: the second pair; v3.38: the shift indicator
                    "rpm %d %u\ntorque %d %u\nrawe %.60s | %.60s\nrawm35 %.60s\ncspeed %d %u\nend\n",  // v3.21; v3.82: the car's speed
-                   g_gtStart, turnOut(hud::nowMs()), g_cdsCount[kCdsTurn] + (g_hazLatch ? 1000000u : 0u), cdsNum(g_cdsVal[kCdsHead], "headlights"),
+                   g_gtStart, mir::leverNow(hud::nowMs()), mir::g_taps, mir::lampNow(false, hud::nowMs()), mir::lampNow(true, hud::nowMs()), g_lampBeat, turnOut(hud::nowMs()), g_cdsCount[kCdsTurn] + (g_hazLatch ? 1000000u : 0u), cdsNum(g_cdsVal[kCdsHead], "headlights"),
                    g_cdsCount[kCdsHead], cdsNum(g_cdsVal[kCdsLights], "brights"), cdsNum(g_cdsVal[kCdsLights], "parking"),
                    cdsNum(g_cdsVal[kCdsGear], "gear"), g_cdsCount[kCdsGear], cdsAny(g_cdsVal[kCdsBrake]), g_cdsCount[kCdsBrake],
                    cdsNum(g_cdsVal[kCdsMode], "mode") >= 0 ? cdsNum(g_cdsVal[kCdsMode], "mode") : cdsAny(g_cdsVal[kCdsMode35]),
@@ -2967,6 +2974,8 @@ bool carTake(u32 i, u32 now, const char *nv, u32 n) {
   u32 c = ++g_cdsCount[i];
   if (i == kCdsTurn)
     hazardSeen(cdsNum(nv, "turnSignal"), now);  // v3.68
+  if (i == kCdsRpm)
+    mir::g_rpm = cdsAny(nv), mir::g_rpmMs = now;
   bool inTest = g_gtStart && now - g_gtStart < kGtTotal + 5000;  // v3.50: during the gear test every change, with the time
   bool want;
   if (i == kCdsSpeed)
@@ -3184,6 +3193,19 @@ void *carThread(void *) {
       }
       tail++;
     }
+    {  // v1.7: the mirrors' lamps and the gear lever: written as soon as they change (also when they go stale)
+      alignas(8) static int was[4] = { -9, -9, -9, -9 };
+      int is[4] = { mir::leverNow(now), mir::g_taps, mir::lampNow(false, now), mir::lampNow(true, now) };
+      for (int k = 0; k < 4; k++)
+        if (is[k] != was[k])
+          was[k] = is[k], g_carDirty = true;
+      alignas(8) static u32 tBeat = 0;
+      if ((is[2] > 0 || is[3] > 0) && now - tBeat >= 500) {
+        tBeat = now;
+        g_lampBeat = g_lampBeat >= 9999 ? 0 : g_lampBeat + 1;
+        g_carDirty = true;
+      }
+    }
     if (g_carDirty) {
       g_carDirty = false;
       cdsWrite();
@@ -3343,6 +3365,12 @@ void cdsStart(bmw::PluginApp *self) {
   g_post(self, &g_run, 1500);
 }
 
+bool onVoice(void *, const bmw::Parcel &) {
+  bool on = voi::press();
+  g_app->updateModel(kModelVoice, on);
+  logLine(on ? "CarPlayMenu: CarPlay voice without a route -> ON (after a restart)" : "CarPlayMenu: CarPlay voice without a route -> OFF (after a restart)");
+  return true;
+}
 bool appOnInit(bmw::PluginApp *self) {
   {
     int t;
@@ -3444,6 +3472,10 @@ bool appOnInit(bmw::PluginApp *self) {
     r.object = self;
     r.stub = onTuneReset;
     self->addHandler(kActTuneReset, r);
+    bmw::ActionDelegate vo;
+    vo.object = self;
+    vo.stub = onVoice;
+    self->addHandler(kActVoice, vo);
   }
   {  // both menus (1.5.0: the HUD-only install has restart.sh too, for the touchpad's carplay.ini)
     bmw::ActionDelegate r;
@@ -3484,6 +3516,7 @@ bool appOnInit(bmw::PluginApp *self) {
   }
   for (int f = 0; f < kFlipN; f++)
     self->updateModel(kFlips[f].model, flipOn(f));
+  self->updateModel(kModelVoice, voi::ticked());
   for (int i = 0; i < kLineN; i++) {  // v1.7
     u32 v = lineOf(kLines[i]);
     self->updateModel(kLines[i].model[0], v == 1);
