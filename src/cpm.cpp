@@ -2125,7 +2125,7 @@ struct Tune {
 inline int tuneCount(int t);
 inline unsigned tuneAction(int t, int k);
 inline unsigned tuneModel(int t, int k);
-const int kTuneN = 23, kLaneTuneN = 4;  // v1.3 beta: +nexthud_mtv_gauge  // v1.1 beta: +nexthud_near  // v3.14: +nexthud_route_style  // v3.3: +nexthud_theme  // the first kLaneTuneN: Lane row tuning (its "Recommended settings" resets these only)  // v2.7: +nexthud_greet  // v2.9: +nexthud_gear_line
+const int kTuneN = 25, kLaneTuneN = 4;  // v1.3 beta: +nexthud_mtv_gauge  // v1.1 beta: +nexthud_near  // v3.14: +nexthud_route_style  // v3.3: +nexthud_theme  // the first kLaneTuneN: Lane row tuning (its "Recommended settings" resets these only)  // v2.7: +nexthud_greet  // v2.9: +nexthud_gear_line
 const Tune kTunes[kTuneN] = {
   // info15: a fifth choice, 1 = always and every junction's lanes, as TMAP shows them (rgkombi.cpp readTuning) (action 364, model 366)
   { "kombi_lanes_within", 0, 205, 213, { 300, 500, 800, 0, 1 }, 2, "Lane row from", 364, 366 },
@@ -2169,6 +2169,10 @@ const Tune kTunes[kTuneN] = {
   { "nexthud_mbeam", 0, 1226, 1230, { 0, 1, 2, 3 }, 0, "NEXTHUD: M light width" },
   // the engine: 0 petrol, 2 diesel (the gauges' engine speeds, nexthud.h rpmEq); two radios, the other ids unused
   { "nexthud_engine", 0, 1253, 1257, { 0, 2, 3, 4 }, 0, "NEXTHUD: engine" },
+  // v1.7.1 (issue #12): the next turn's arrow and distance: 0 small, 1 normal (none), 2 large; the fourth ids unused
+  { "nexthud_next_size", 0, 1283, 1287, { 0, 1, 2, 3 }, 1, "NEXTHUD: next turn size" },
+  // from where the route's arrow turns: 0 300 m, 1 500 m, 2 1 km, 3 always
+  { "nexthud_turn_from", 0, 1291, 1295, { 0, 1, 2, 3 }, 0, "NEXTHUD: turn arrow from" },
 };
 const int kTuneRedraw = 8;
 inline int tuneCount(int t) {
@@ -2506,6 +2510,14 @@ TUNE_STUB(22, 0)  // the engine: automatic, petrol, diesel
 TUNE_STUB(22, 1)
 TUNE_STUB(22, 2)
 TUNE_STUB(22, 3)
+TUNE_STUB(23, 0)
+TUNE_STUB(23, 1)
+TUNE_STUB(23, 2)
+TUNE_STUB(23, 3)
+TUNE_STUB(24, 0)
+TUNE_STUB(24, 1)
+TUNE_STUB(24, 2)
+TUNE_STUB(24, 3)
 TUNE_STUB(19, 0)  // v1.1 beta: the distance screen
 TUNE_STUB(19, 1)
 TUNE_STUB(19, 2)
@@ -3431,7 +3443,9 @@ bool appOnInit(bmw::PluginApp *self) {
                                            { onTune190, onTune191, onTune192, onTune193 },
                                            { onTune200, onTune201, onTune202, onTune203 },
                                            { onTune210, onTune211, onTune212, onTune213 },
-                                           { onTune220, onTune221, onTune222, onTune223 } };
+                                           { onTune220, onTune221, onTune222, onTune223 },
+                                           { onTune230, onTune231, onTune232, onTune233 },
+                                           { onTune240, onTune241, onTune242, onTune243 } };
     for (int t = 0; t < kTuneN; t++)
       for (int k = 0; k < tuneCount(t); k++) {
         if (!tunes[t][k])

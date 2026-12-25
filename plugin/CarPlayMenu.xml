@@ -6,7 +6,7 @@
        G30-3.0 (a G30 menu): 20 CarPlay Advanced Settings: Full-screen CarPlay, CarPlay directions in HUD, Lane row from >,
           HUD info without a route >, HUD debug log, Update from USB >, Previous version >, Restart to apply (G30-3.0: Lane row moves
           toward the turn, Lane row under the car's warning, Redraw after a warning and Lane position as before gone: fixed in rgkombi.cpp)
-       175  Lane row from; 283, 303, 323, 347  HUD info without a route; 402  Update from USB (install from the USB stick and restart);
+       283, 303, 323, 347  HUD info without a route; 402  Update from USB (install from the USB stick and restart);
        407  Previous version (go back to the version before and restart): update.sh -->
 <pluginApps>
   <pluginApp applicationType="Custom" insertStateID="20" insertAfterFocusID="8195" text="CarPlay Advanced Settings" textModel="10">
@@ -145,9 +145,19 @@
       <raAction id="1254"/>
       <raAction id="1255"/>
       <raAction id="1256"/>
+      <raAction id="1283"/>
+      <raAction id="1284"/>
+      <raAction id="1285"/>
+      <raAction id="1286"/>
+      <raAction id="1291"/>
+      <raAction id="1292"/>
+      <raAction id="1293"/>
+      <raAction id="1294"/>
       <raAction id="1270"/>
       <raAction id="1279"/>
       <hmiAction id="1261" target="1262"/>
+      <hmiAction id="1299" target="1300"/>
+      <hmiAction id="1303" target="1304"/>
       <hmiAction id="1274" target="1275"/>
       <hmiAction id="1236" target="1237"/>
       <raAction id="1102"/>
@@ -505,6 +515,14 @@
       <raBoolModel id="1258"/>
       <raBoolModel id="1259"/>
       <raBoolModel id="1260"/>
+      <raBoolModel id="1287"/>
+      <raBoolModel id="1288"/>
+      <raBoolModel id="1289"/>
+      <raBoolModel id="1290"/>
+      <raBoolModel id="1295"/>
+      <raBoolModel id="1296"/>
+      <raBoolModel id="1297"/>
+      <raBoolModel id="1298"/>
       <raBoolModel id="1271"/>
       <raBoolModel id="1280"/>
       <raBoolModel id="1103"/>
@@ -580,6 +598,17 @@
       <textIdModel id="1272" textId="215"><synonyms/></textIdModel>
       <textIdModel id="1276" textId="217"><synonyms/></textIdModel>
       <textIdModel id="1277" textId="218"><synonyms/></textIdModel>
+      <textIdModel id="1301" textId="220"><synonyms/></textIdModel>
+      <textIdModel id="1321" textId="221"><synonyms/></textIdModel>
+      <textIdModel id="1314" textId="222"><synonyms/></textIdModel>
+      <textIdModel id="1315" textId="223"><synonyms/></textIdModel>
+      <textIdModel id="1316" textId="224"><synonyms/></textIdModel>
+      <textIdModel id="1305" textId="225"><synonyms/></textIdModel>
+      <textIdModel id="1322" textId="226"><synonyms/></textIdModel>
+      <textIdModel id="1317" textId="50"><synonyms/></textIdModel>
+      <textIdModel id="1318" textId="51"><synonyms/></textIdModel>
+      <textIdModel id="1319" textId="227"><synonyms/></textIdModel>
+      <textIdModel id="1320" textId="228"><synonyms/></textIdModel>
       <textIdModel id="1281" textId="219"><synonyms/></textIdModel>
       <textIdModel id="1209" textId="205"><synonyms/></textIdModel>
       <textIdModel id="509" textId="120"><synonyms/></textIdModel>
@@ -763,6 +792,23 @@
           <radiobutton action="1093" id="1139" model="1097" text="" textModel="1137"/>
           <radiobutton action="1091" id="1101" model="1095" text="" textModel="1099"/>
           <radiobutton action="1143" id="1165" model="1144" text="" textModel="1166"/>
+          <button action="1299" id="1302" model="1321" text=""/>
+          <button action="1303" id="1306" model="1322" text=""/>
+        </components>
+      </hmiState>
+      <hmiState id="1300" text="Next turn size" textModel="1301">
+        <components>
+          <radiobutton action="1283" id="1307" model="1287" text="" textModel="1314"/>
+          <radiobutton action="1284" id="1308" model="1288" text="" textModel="1315"/>
+          <radiobutton action="1285" id="1309" model="1289" text="" textModel="1316"/>
+        </components>
+      </hmiState>
+      <hmiState id="1304" text="Turn arrow from" textModel="1305">
+        <components>
+          <radiobutton action="1291" id="1310" model="1295" text="" textModel="1317"/>
+          <radiobutton action="1292" id="1311" model="1296" text="" textModel="1318"/>
+          <radiobutton action="1293" id="1312" model="1297" text="" textModel="1319"/>
+          <radiobutton action="1294" id="1313" model="1298" text="" textModel="1320"/>
         </components>
       </hmiState>
       <hmiState id="720" text="Top info" textModel="722">

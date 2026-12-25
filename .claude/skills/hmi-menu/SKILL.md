@@ -18,6 +18,7 @@ Always finish with:
 
 ```bash
 python3 .claude/skills/hmi-menu/check_menu.py     # prints the tree, the ids in use and the first free one; exit 1 on a mismatch
+python3 .claude/skills/hmi-menu/check_menu.py --hud   # after build.sh: the HUD-only menu, the one a G30 gets by default (issue #13)
 ./build.sh && python3 -m unittest discover -s tests
 ```
 
