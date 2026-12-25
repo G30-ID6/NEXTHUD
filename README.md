@@ -6,9 +6,9 @@ BMW G30(NBT EVO, iDrive 6)의 순정 HUD에 iPhone CarPlay 길안내를 그림�
 
 > **주의.** 이 프로젝트는 개인 학습·취미용이다. 본인 소유 차량에서만, 본인 책임으로 사용해야 한다. 헤드유닛, 차량, 보증에 생기는 일과 각 지역 법규를 지키는 책임은 모두 사용자에게 있다. 운전 중에는 절대 조작하지 않는다. 어떤 보증도 하지 않는다([LICENSE](LICENSE) 참고).
 
-현재 버전: **G30-NEXTHUD v1.7.1 beta**
+현재 버전: **G30-NEXTHUD v1.7.2 beta**
 
-> **v1.7.1 beta:** v1.6.1~v1.7 beta에서 **엔진 종류·경고·M 라이트 굵기** 메뉴에 들어갈 수 없던 문제를 고쳤으므로 업데이트를 권한다. 차선과 색이 선명해지고, 다음 회전 크기와 회전 화살표 시작 거리를 고를 수 있다. 자세한 내용은 [CHANGELOG.md](CHANGELOG.md)에 있다.
+> **v1.7.2 beta:** 설치 방식에 따라 **사이드미러 경고**와 **D / S / M 구분**이 작동하지 않던 문제를 고쳤으므로 업데이트를 권한다. 이제 모든 차에 같은 프로그램과 메뉴가 설치된다. 자세한 내용은 [CHANGELOG.md](CHANGELOG.md)에 있다.
 >
 > **Android Auto(NBT-AAD)가 실행되면 충돌할 수 있음 (자동 실행 끄기 권장)**
 
@@ -59,7 +59,7 @@ Media/Radio > **CarPlay 고급 설정**에서 모든 기능을 켜고 끈다. �
 
 ### 나. 처음 설치
 
-1) [Releases](https://github.com/G30-ID6/NEXTHUD/releases/latest)에서 `G30_NEXTHUD_v1.7.1beta_install.zip`을 받는다.
+1) [Releases](https://github.com/G30-ID6/NEXTHUD/releases/latest)에서 `G30_NEXTHUD_v1.7.2beta_install.zip`을 받는다.
 2) G30 HUD Installer 앱에서 이 zip을 골라 설치하거나, 컴퓨터에서 zip을 풀고 그 폴더에서 아래를 실행한다.
 
 ```bash

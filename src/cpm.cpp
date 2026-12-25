@@ -1779,7 +1779,7 @@ void applyAtStart() {
   if (g_options[OPT_HUD].on) {
     routeGuidanceOn();
     hud::enable(true);
-  } else  // the iPhone sends guidance (librghook) + drawing on the HUDTerminal (hud.h)
+  } else if (hud::kombiOnly())  // the iPhone sends guidance (librghook) + drawing on the HUDTerminal (hud.h)
     hud::start();  // v1.7.2: the MOST client alone (nothing drawn): the door mirrors and the lever are read over it
   if (g_options[OPT_FS].on && fsAvailable()) {
     fullscreenOn();  // the link goes away at a reboot: made again for the next HMI start
