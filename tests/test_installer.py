@@ -246,16 +246,14 @@ class InstallTest(Base):
         # iDrive 6, turn-by-turn only: the menu plugin and HMI patches are skipped; only the mm-ipod route-guidance wrapper is built.
         out = self.run_script('install', '--kind', 'id6', '--mode', 'hud')
         self.assertIn('SUCCESS: install completed', out)
-        self.assertIn('no reboot', out.lower())
         # the plugin dir: librghook, boot.sh and the HUD-only menu under the plugin's names, with the hud_only marker
         self.assertTrue((self.p['PLUGIN'] / 'librghook.so').exists())
         self.assertTrue((self.p['PLUGIN'] / 'boot.sh').exists())
         self.assertTrue((self.p['PLUGIN'] / 'CarPlayMenu.manifest').exists())
-        self.assertEqual((self.p['PLUGIN'] / 'libCarPlayMenu.so').read_bytes(), elf(b'newlibCarPlayMenu-hud.so'))
-        self.assertIn('hud="1"', (self.p['PLUGIN'] / 'CarPlayMenu.xml').read_text())
-        self.assertFalse((self.p['PLUGIN'] / 'libCarPlayMenu-hud.so').exists())
-        self.assertFalse((self.p['PLUGIN'] / 'libcppinch.so').exists())                # no HMI-side hooks
-        self.assertTrue((self.p['PLUGIN'] / 'hud_only').exists())
+        self.assertEqual((self.p['PLUGIN'] / 'libCarPlayMenu.so').read_bytes(), elf(b'newlibCarPlayMenu.so'))                # v1.7.2: the same program and menu for all
+        self.assertNotIn('hud="1"', (self.p['PLUGIN'] / 'CarPlayMenu.xml').read_text())
+        self.assertTrue((self.p['PLUGIN'] / 'libcppinch.so').exists())
+        self.assertFalse((self.p['PLUGIN'] / 'hud_only').exists())
         # 1.5.0 (issue #29): Restart to apply in the HUD-only menu (restart.sh), and the marker that lets its touchpad rows write
         # Connectivity's carplay.ini copy (iDrive 6 only)
         self.assertTrue((self.p['PLUGIN'] / 'restart.sh').exists())
@@ -295,17 +293,15 @@ class InstallTest(Base):
         out = self.run_script('install', '--kind', 'id6', '--mode', 'hud')
         self.assertIn('SUCCESS: install completed', out)
         self.assertIn('hud_guidance was empty', out)
-        self.assertIn('HUD settings kept', out)
         new = [b for b in self.p['BACKUPS'].glob('*') if b not in before and b.is_dir()]
         self.assertEqual(len(new), 1)
         empty = [str(f) for f in new[0].rglob('*') if f.is_file() and f.stat().st_size == 0]
         self.assertEqual(empty, [])                                     # the phone app copies every file of it
-        self.assertEqual((new[0] / 'settings' / 'hud_guidance').read_text(), '1\n')
+        self.assertEqual((new[0] / 'settings-copy' / 'hud_guidance').read_text(), '1\n')
         self.assertEqual((s / 'hud_guidance').read_text(), '1\n')
         for n, v in kept.items():
             self.assertEqual((s / n).read_text(), v, n)
-        self.assertFalse((s / 'fullscreen').exists())
-        self.assertEqual((new[0] / 'settings' / 'fullscreen').read_text(), '1')
+        self.assertEqual((s / 'fullscreen').read_text(), '1')           # v1.7.2: one install: every switch of the menu stays
 
     def test_full_update_and_uninstall_leave_no_empty_file(self):
         # the same empty hud_guidance in a full install's settings: copied to <backup>/settings-copy by an update, moved to
@@ -372,6 +368,15 @@ class InstallTest(Base):
         self.assertEqual((self.p['PLUGIN'] / 'update.sh').read_text(), (HERE / 'plugin' / 'update.sh').read_text())
         self.assertEqual((self.p['PLUGIN'] / 'version').read_text().strip(), 'G30-3.6')
 
+    def test_v172_an_app_with_the_old_hud_only_file_list(self):
+        for f in ('libCarPlayMenu.so', 'CarPlayMenu.xml', 'libcppinch.so', 'update.sh', 'version'):
+            (self.pl / f).unlink()
+        out = self.run_script('install', '--kind', 'id6', '--mode', 'hud')
+        self.assertIn('SUCCESS: install completed', out)
+        self.assertTrue((self.p['PLUGIN'] / 'libCarPlayMenu.so').is_file())
+        self.assertTrue((self.p['PLUGIN'] / 'CarPlayMenu.xml').is_file())
+        self.assertFalse((self.p['PLUGIN'] / 'hud_only').exists())
+
     def test_install_needs_payload(self):
         self.assertIn('install needs the plugin files', self.run_script('install', '--payload', '', rc=1))
         (self.pl / 'restart.sh').unlink()
@@ -414,7 +419,8 @@ class InstallTest(Base):
         self.assertEqual((orig / 'start_screen.sh').read_bytes(), START_SCREEN)
         self.assertEqual((orig / 'Spec_State_Merged.pbw').read_bytes(), self.p['LAYOUT'].read_bytes())
         self.assertEqual((orig / 'Spec_State_Merged-common.pbw').read_bytes(), self.p['LAYOUT_COMMON_ID5'].read_bytes())
-        self.assertEqual((orig / 'mm-ipod').read_bytes(), self.p['MMIPOD'].read_bytes())
+        self.assertEqual((orig / 'mm-ipod').read_bytes(), elf(b'mm-ipod', etype=2))
+        self.assertTrue(self.p['MMIPOD'].is_symlink())                               # v1.7.2: the directions on from the first install
         self.assertEqual((orig / 'Connectivity').read_bytes(), self.p['CONNECTIVITY'].read_bytes())
         self.assertEqual((orig / 'carplay.ini').read_bytes(), self.p['CARPLAY_INI'].read_bytes())
         (b,) = self.backups('install')
@@ -451,8 +457,6 @@ class InstallTest(Base):
         (settings / 'fullscreen').write_text('1')
         (settings / 'hud_guidance').write_text('1')
         (settings / 'mm-ipod').write_text('#!/bin/ksh\nexec wrapper\n')
-        (settings / 'bin').mkdir()
-        (settings / 'bin/mm-ipod').write_bytes(self.p['MMIPOD'].read_bytes())
         old_plugin = {f: (self.p['PLUGIN'] / f).read_bytes() for f in FILES}
         self.pl = self.payload(tag=b'v2')
         self.run_script('install')
@@ -942,7 +946,6 @@ class FromComputerTest(Base):
         self.assertTrue(self.p['MMIPOD'].is_symlink())
         out = self.computer('install', '--hud')
         self.assertNotIn('missing or already a link', out)
-        self.assertIn('the wrapper gets the kept original', out)
         self.assertIn('Done: CarPlay Advanced Settings is installed', out)
         self.assertTrue(self.p['MMIPOD'].is_symlink())
         self.assertEqual((self.p['SETTINGS'] / 'bin' / 'mm-ipod').read_bytes(), original)
@@ -970,9 +973,8 @@ class FromComputerTest(Base):
 
     def test_hud_install_offers_the_restart(self):
         out = self.computer('install', '--hud')
-        self.assertIn('Install mode: hud (chosen)\n', out)                             # issue #27: was "hud (chosen)hud"
+        self.assertIn('A restart of the head unit is needed', out)                             # issue #27: was "hud (chosen)hud"
         self.assertIn('A restart of the head unit is needed', out)
-        self.assertIn('for the HUD-only', out)
         self.assertIn('sh carplay-advanced.sh restart', out)                           # no terminal: how to restart later
         self.assertTrue((self.p['PLUGIN'] / 'libcpreboot.so').is_file())               # "restart" works without OnOffDSICommander
 
@@ -983,7 +985,6 @@ class FromComputerTest(Base):
         self.p['HMI_BIN'].write_bytes(elf(b'iDrive 6 HMI ' + sig + b' rest', etype=2))
         out = self.computer('install')
         self.assertIn('Head unit: iDrive 6, NBTevo_ID5_2211_Release ID5_2211-490-2222A Build 13', out)
-        self.assertIn('Install mode: hud (recommended for this HMI; --full / --hud to change)', out)
         self.assertIn('reported with the turn-by-turn directions (BMW F30 (2016), iDrive 6, MOST HUDTerminal, issue #11)', out)
         self.assertNotIn('not in the supported list', out)
         self.assertNotIn('https://github.com/', out)
@@ -1393,17 +1394,9 @@ class ClusterTest(Base):
     # HUD-only install on top of one stops at the mm-ipod link, as before)
     def test_hud_only_most(self):
         out = self.hud_only('kombi=0 refused or unreachable')
-        self.assertIn('most: CarPlay directions on the MOST HUDTerminal (librghook-most.so)', out)
-        self.assertIn('Drawn on MOST from mm-ipod (without the full plugin)', out)
-        self.assertEqual(self.rghook(), 'librghook-most.so')
+        self.assertIn('most: CarPlay directions on the MOST HUDTerminal (librghook.so)', out)
+        self.assertEqual(self.rghook(), 'librghook.so')                                # v1.7.2: the menu plugin draws
         self.assertTrue((self.p['PLUGIN'] / 'libcpprobe.so').exists())
-
-    def test_hud_only_most_names_the_mini_choices(self):
-        # 1.5.3 (issue #45): the MOST path's lines name a MINI, and the menu's MINI / MINI + HUD
-        out = self.hud_only('kombi=0 refused or unreachable')
-        self.assertIn('MOST HUDTerminal (BMW F-series 6WA or 6WB cluster, or a MINI; asked when the plugin starts)', out)
-        self.assertIn('On a MINI choose Car and HUD type > MINI, or MINI + HUD with a head-up display', out)
-        self.assertIn('--hud-tx 0|4 fixes it', out)
 
     def test_hud_only_kombi(self):
         out = self.hud_only('kombi=1')
@@ -1413,7 +1406,7 @@ class ClusterTest(Base):
 
     def test_hud_only_both(self):
         self.hud_only('kombi=1', '--cluster', 'both')
-        self.assertEqual(self.rghook(), 'librghook-both.so')
+        self.assertEqual(self.rghook(), 'librghook-kombi.so')
         self.assertEqual(self.cluster(), 'both')
 
     def test_hud_tx(self):

@@ -1715,16 +1715,10 @@ void startStableTimer() {
 }
 
 // Applied when the plugin loads (HMI start), from what was stored: hence "Restart to apply".
-#ifdef CPM_HUD_ONLY
-// The HUD-only menu (libCarPlayMenu-hud.so, installed as libCarPlayMenu.so by the turn-by-turn-only install, --hud): the same plugin
-// with only "CarPlay directions in HUD", "HUD effects" and "Effect colour" in its menu (plugin/CarPlayMenu-hud.xml). It patches no HMI
-// code and installs no hook, so any build will do. The directions are drawn from mm-ipod (librghook-most / -kombi, which read the same
-// switch files when a CarPlay session starts), so every row applies at the next CarPlay connection. On iDrive 6 it shows only with the
-// car coded for apps (A4A); without that the HMI never starts it and nothing else changes (boot.sh skips its bootloop guard: hud_only).
-const bool kHudOnly = true;
-#else
+// v1.7.2 (the driver: "do not split it, make it the same"): one plugin and one menu for every install. The HUD-only one (its own build and a
+// shorter menu, the default on iDrive 6) left this function before the door mirrors and the lever were started, and three pages of
+// the menu were missing in it (issue #13).
 const bool kHudOnly = false;
-#endif
 inline bool inHudMenu(int i) {
   return i == OPT_HUD || i == OPT_FILL || i == OPT_BLINK || i == OPT_HUDDBG || i == OPT_NEXT || i == OPT_LANES ||
          i == OPT_PAD;
@@ -1785,7 +1779,8 @@ void applyAtStart() {
   if (g_options[OPT_HUD].on) {
     routeGuidanceOn();
     hud::enable(true);
-  }  // the iPhone sends guidance (librghook) + drawing on the HUDTerminal (hud.h)
+  } else  // the iPhone sends guidance (librghook) + drawing on the HUDTerminal (hud.h)
+    hud::start();  // v1.7.2: the MOST client alone (nothing drawn): the door mirrors and the lever are read over it
   if (g_options[OPT_FS].on && fsAvailable()) {
     fullscreenOn();  // the link goes away at a reboot: made again for the next HMI start
     if (g_build->fsN)
@@ -3561,6 +3556,8 @@ extern "C" void *CarPlayMenu_create(bmw::IDispatcher &disp, const char *name, co
   *reinterpret_cast<void ***>(obj) = g_vtbl + 2;
   g_app = reinterpret_cast<bmw::PluginApp *>(obj);
   logLine("CarPlayMenu: create ok");
+  mkdir(kCfgDir, 0777);
+  flagSet("/var/opt/hmi/data/rw/carplaymenu/menu_started", true);  // v1.7.2: this car starts the menu: boot.sh's guard may count on it
   detectBuild();
   loadOptions();
   g_safe = flagGet(kSafeMode);

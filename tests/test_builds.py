@@ -189,33 +189,6 @@ class TiltTables(unittest.TestCase):
         self.assertNotIn(('ID5_1807-490-1809H_Build_29', 'libconn_carplay.so'), rows)   # not reported yet
         self.assertNotIn(('ID5_1807-490-1809H_Build_29', 'fullscreen'), rows)
 
-    def test_hud_only_note_for_a_supported_build(self):
-        # 1.3.9, st1ng issue #25: an app with its own list chose HUD-only on 1807; the script's log now says the build is supported
-        import subprocess
-        src = (ROOT / 'carplay-advanced.sh').read_text()
-        lines = src.splitlines()
-        a = lines.index('if [ "$ACTION" = install ] && [ "$MODE" = hud ] && [ "$KIND" != id6 ]; then')
-        b = lines.index('fi', a)
-        funcs = re.search(r'^supported_table\(\) \{.*?^\}\n', src, re.S | re.M).group(0) + \
-            re.search(r'^is_software_name\(\) \{.*?^\}\n', src, re.S | re.M).group(0)
-        def run(mode, kind, build):
-            sh = 'say() { echo "$*"; }\n' + funcs + f'ACTION=install MODE={mode} KIND={kind}\nhmi_build="{build}"\n' + \
-                '\n'.join(lines[a:b + 1]) + '\n'
-            return subprocess.run(['sh', '-c', sh], capture_output=True, text=True, check=True).stdout
-        b1807 = 'NBTevo_ID5_1807_Release ID5_1807-490-1809H Build 29'
-        out = run('hud', 'id5', b1807)
-        self.assertIn('install --mode full --kind id5 --hmi ID5_1807-490-1809H_Build_29', out)
-        self.assertEqual(run('full', 'id5', b1807), '')
-        self.assertEqual(run('hud', 'id6', b1807), '')
-        self.assertEqual(run('hud', 'id5', 'NBTevo_ID5_2007_Release ID5_2007-510-2013A Build 26'), '')
-        self.assertEqual(run('hud', 'id5', ''), '')
-
-    def test_hud_only_end_message_by_kind(self):
-        src = (ROOT / 'carplay-advanced.sh').read_text()
-        i = src.index("say 'where the car is coded for apps (A4A). Fullscreen, knob tilts and the touchpad are native on iDrive 6.'")
-        self.assertIn('if [ "$KIND" = id6 ]; then', src[i - 200:i])
-        self.assertIn('need the full install (--full)', src[i:i + 300])
-
     def test_installer_lists_1607(self):
         s = (ROOT / 'carplay-advanced.sh').read_text()
         table = s[s.index('supported_table() {'):]

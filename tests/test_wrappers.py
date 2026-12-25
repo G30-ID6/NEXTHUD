@@ -37,7 +37,7 @@ def plugin_wrapper(label, preload, pre, bin_, sys_):
 
 def installer_wrapper():
     s = (ROOT / 'carplay-advanced.sh').read_text()
-    body = s[s.index('cat > "$BACKUP/staged-settings/mm-ipod" <<\'WRAP\'\n'):]
+    body = s[s.index('cat > "$BACKUP/staged-wrapper/mm-ipod" <<\'WRAP\'\n'):]
     body = body[body.index('\n') + 1:]
     return body[:body.index('\nWRAP\n') + 1]
 

@@ -19,6 +19,9 @@ libCarPlayMenu-hud.so malloc
 libCarPlayMenu-hud.so memcpy
 libCarPlayMenu-hud.so memset
 libCarPlayMenu-hud.so mkdir
+libCarPlayMenu-hud.so mmap
+libCarPlayMenu-hud.so msync
+libCarPlayMenu-hud.so munmap
 libCarPlayMenu-hud.so open
 libCarPlayMenu-hud.so pathmgr_symlink
 libCarPlayMenu-hud.so pathmgr_unlink

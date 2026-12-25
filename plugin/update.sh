@@ -21,7 +21,6 @@ BACKUPS=/var/opt/carplay-advanced-backups
 LOG=/dev/shmem/carplaymenu.log
 RUNNING=/dev/shmem/carplaymenu-updating
 FILES_FULL='CarPlayMenu.manifest CarPlayMenu.xml CarPlayMenu_ALL_Texts.zip libCarPlayMenu.so librghook.so librghook-kombi.so librghook-most.so librghook-both.so libcppinch.so libcpreboot.so libcpprobe.so boot.sh restart.sh update.sh version'
-FILES_HUD='CarPlayMenu.manifest CarPlayMenu-hud.xml CarPlayMenu_ALL_Texts.zip libCarPlayMenu-hud.so librghook.so librghook-kombi.so librghook-most.so librghook-both.so libcpprobe.so libcpreboot.so boot.sh restart.sh update.sh version'
 ULOG=$D/update.log  # v3.28: on the disk too (the /dev/shmem log is gone after a restart or a power cut)
 log() { echo "CarPlayMenu: update.sh: $*" >> $LOG; [ -n "$OPLOG" ] && echo "$*" >> "$OPLOG"
   echo "$(date '+%m-%d %H:%M:%S' 2>/dev/null) update.sh: $*" >> "$ULOG" 2>/dev/null; return 0; }
@@ -236,7 +235,7 @@ if [ "$ACTION" = usb ]; then
   new=$(cat "$SRC/version" 2>/dev/null)
   HUDWHY="버전 파일이 없는 패치"
   case "$new" in G30-*) ;; *) fail "the patch on the stick has no G30 version file (version): not one of these G30 patches" ;; esac
-  if [ -f "$P/hud_only" ]; then FILES=$FILES_HUD; else FILES=$FILES_FULL; fi
+  FILES=$FILES_FULL  # v1.7.2: one program, one menu (an earlier HUD-only install gets it too)
   HUDWHY="USB의 패치 파일이 빠짐 ($cur 유지)"
   for f in $FILES; do
     [ -s "$SRC/$f" ] || fail "$f missing or empty on the stick: the stick's copy is incomplete"
@@ -288,21 +287,14 @@ for f in $FILES; do
   diff "$SRC/$f" "$STAGE/$f" > /dev/null 2>&1 || fail "the copy of $f differs"
 done
 if [ "$ACTION" = usb ]; then
-  # as the installer: the route guidance for this car's cluster as librghook.so, the HUD-only menu under the plugin's names
+  # as the installer: the route guidance for this car's cluster as librghook.so
   cl=$(cat "$D/cluster" 2>/dev/null)
-  if [ -f "$P/hud_only" ]; then
-    case "$cl" in most) RG=librghook-most.so ;; both) RG=librghook-both.so ;; *) RG=librghook-kombi.so ;; esac
-  else
-    case "$cl" in kombi|both) RG=librghook-kombi.so ;; *) RG=librghook.so ;; esac
-  fi
+  if [ -z "$cl" ] && [ -f "$P/hud_only" ]; then cl=kombi; echo kombi > "$D/cluster"; fi  # what an earlier HUD-only install took then
+  case "$cl" in kombi|both) RG=librghook-kombi.so ;; *) RG=librghook.so ;; esac
   if [ "$RG" != librghook.so ]; then
     cp "$SRC/$RG" "$STAGE/librghook.so" 2>/dev/null && diff "$SRC/$RG" "$STAGE/librghook.so" > /dev/null 2>&1 || fail "cannot stage $RG"
   fi
   log "cluster ${cl:-most}: $RG as librghook.so"
-  if [ -f "$P/hud_only" ]; then
-    mv "$STAGE/libCarPlayMenu-hud.so" "$STAGE/libCarPlayMenu.so" && mv "$STAGE/CarPlayMenu-hud.xml" "$STAGE/CarPlayMenu.xml" \
-      && echo 1 > "$STAGE/hud_only" || fail "cannot stage the HUD-only menu"
-  fi
   [ -f "$P/build.tab" ] && { cp "$P/build.tab" "$STAGE/build.tab" || fail "cannot keep build.tab"; }
 fi
 ksh -n "$STAGE/boot.sh" > /dev/null 2>&1 || fail "the new boot.sh does not parse"

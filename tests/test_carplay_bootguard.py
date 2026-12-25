@@ -22,6 +22,7 @@ class BootGuard(unittest.TestCase):
         self.pl.mkdir(parents=True)
         (self.pl / 'CarPlayMenu.manifest').write_text('m')
         self.log = self.tmp / 'log'
+        (self.d / 'menu_started').write_text('1')           # v1.7.2: this car's HMI has started the menu before
 
     def tearDown(self):
         shutil.rmtree(self.tmp)
@@ -48,6 +49,15 @@ class BootGuard(unittest.TestCase):
 
     def enabled(self):
         return (self.pl / 'CarPlayMenu.manifest').exists()
+
+    def test_a_car_that_never_starts_the_menu_has_no_guard(self):
+        (self.d / 'menu_started').unlink()
+        (self.pl / 'hud_only').write_text('1')              # as an update.sh up to v1.7.1 leaves it
+        for _ in range(8):
+            self.boot()
+        self.assertFalse(self.safe())
+        self.assertTrue(self.enabled())
+        self.assertFalse((self.pl / 'hud_only').exists())
 
     def test_good_boots_never_trip(self):
         for _ in range(5):
@@ -104,15 +114,6 @@ class BootGuard(unittest.TestCase):
         self.assertIn('not a boot', self.log.read_text())
         self.boot(good=True)
         self.assertEqual(self.strikes(), 0)
-
-    def test_hud_only_never_guards(self):
-        # the HUD-only menu (turn-by-turn-only install) may never be started (a car not coded for apps): no strikes, no safe mode
-        (self.pl / 'hud_only').write_text('1')
-        for _ in range(8):
-            self.boot()
-        self.assertFalse((self.d / 'boot_pending').exists())
-        self.assertFalse(self.safe())
-        self.assertTrue(self.enabled())
 
     def test_garbage_count(self):
         (self.d / 'boot_strikes').write_text('x\n')

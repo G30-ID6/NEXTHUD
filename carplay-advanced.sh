@@ -26,7 +26,7 @@ LC_ALL=C
 export LC_ALL
 umask 022
 
-VERSION=G30-NEXTHUD-v1.7.1-beta
+VERSION=G30-NEXTHUD-v1.7.2-test1
 REMOTE_NODE=/net/hu-omap
 STAGE=/fs/sda1/opt/carplay-advanced-upload            # upload folder on hu-omap (runs from a computer), removed afterwards
 SSH_HOST=root@169.254.199.99                          # the head unit over ENET (sshd on hu-jacinto)
@@ -67,33 +67,29 @@ SYNC_CMD=sync                                         # the filesystem flush; hu
 # The file set depends on the HMI generation (KIND, set by hash/signature of HmiMain3D; see detect_kind / supported software):
 #   id5  the full plugin: menu, HMI patches, fullscreen, knob/touchpad, HUD route guidance.
 #   id6  turn-by-turn HUD only. On iDrive 6 the HMI does fullscreen, knob tilts and the touchpad itself (variant 0x9c71,
-#        coded on the car), so the route-guidance hook (librghook in mm-ipod) and the HUD-only menu are added, no HMI patch. The
+#        coded on the car), so the route-guidance hook (librghook in mm-ipod) and the menu are added. The
 #        directions need no reboot (mm-ipod is re-spawned per CarPlay session: the next phone connection); the menu shows after a
 #        restart, on cars coded for apps.
 # KIND is the HMI generation (id5 / id6), found by the computer from HmiMain3D. MODE is what to install and is independent of it:
-#   full  the whole plugin (menu, HMI patches, fullscreen, knob/touchpad, HUD). On id6 the menu needs the car coded for apps and the
-#         HMI patches apply only to builds the plugin knows; the rest comes from the HMI itself (variant 0x9c71).
-#   hud   turn-by-turn route guidance (librghook in mm-ipod; from the next CarPlay connection, no reboot) and the HUD-only menu
-#         (after a restart, on cars coded for apps) -- no HMI patch.
-# The default follows the generation (id5 -> full, id6 -> hud); --full / --hud choose the other. Both work on both generations.
+#   v1.7.2: one program and one menu for every car. full: on iDrive 5 the HMI build must be known (by hash); hud (the default on
+#   iDrive 6, --hud, and what the phone app passes): the same install without that question.
 KIND=id5
 MODE=
 MODE_REQ=
 RGHOOKS='librghook.so librghook-kombi.so librghook-most.so librghook-both.so'   # one goes in as librghook.so (see "the cluster")
 FILES_FULL="CarPlayMenu.manifest CarPlayMenu.xml CarPlayMenu_ALL_Texts.zip libCarPlayMenu.so $RGHOOKS libcppinch.so libcpreboot.so libcpprobe.so boot.sh restart.sh update.sh version"   # G30-3.0: update.sh (Update from USB, Go back), version
 LIBS_FULL="libCarPlayMenu.so $RGHOOKS libcppinch.so libcpreboot.so libcpprobe.so"
-# HUD-only: the route guidance, and the HUD-only menu (libCarPlayMenu-hud.so / CarPlayMenu-hud.xml, installed as libCarPlayMenu.so /
-# CarPlayMenu.xml; the HMI shows it where the car is coded for apps). The mm-ipod wrapper is built on the unit.
-FILES_HUD="$RGHOOKS libcpprobe.so libcpreboot.so boot.sh restart.sh update.sh version CarPlayMenu.manifest CarPlayMenu-hud.xml CarPlayMenu_ALL_Texts.zip libCarPlayMenu-hud.so"
-LIBS_HUD="$RGHOOKS libcpprobe.so libcpreboot.so libCarPlayMenu-hud.so"     # libcpreboot.so: "restart" where there is no OnOffDSICommander
 FILES=$FILES_FULL
 LIBS=$LIBS_FULL
-apply_mode() {    # set FILES/LIBS from $MODE (default full)
-    if [ "$MODE" = hud ]; then FILES=$FILES_HUD; LIBS=$LIBS_HUD; else FILES=$FILES_FULL; LIBS=$LIBS_FULL; fi
+# v1.7.2 (the driver: "do not split it, make it the same"): every install is the same program and the same menu. "--hud" / "--mode hud" (the
+# phone app passes it, and iDrive 6 used to get it by itself) no longer choose a smaller one; PLAIN=1 keeps the one thing that was
+# right about it: no known HMI build is asked for (the menu's rows that patch the HMI do nothing on a build they do not know).
+PLAIN=0
+apply_mode() {
+    [ "$MODE" != hud ] || PLAIN=1
+    MODE=full
 }
-default_mode() {  # the recommended mode for the detected generation
-    if [ "$KIND" = id6 ]; then echo hud; else echo full; fi
-}
+default_mode() { if [ "$KIND" = id6 ]; then echo hud; else echo full; fi; }
 MARK='CarPlayMenu boot hook'
 SPACE_MARGIN_KB=2048
 SHELL_TMP=/tmp
@@ -1064,7 +1060,7 @@ Generation: $gen
 HmiMain3D sha256: $hash_hmi
 libconn_carplay.so sha256: $hash_conn
 mm-ipod sha256: $hash_mmipod
-Installer: $VERSION ($MODE)
+Installer: $VERSION ($([ "$PLAIN" -eq 1 ] && echo hud || echo full))
 Car and cluster: (e.g. BMW F30 2016, 6WA / 6WB / KOMBI as the installer found it)
 Result: (what the cluster / HUD shows: arrow, distance, street, lanes)"
         say "  $ISSUES_URL?title=$(urlencode "$title")&body=$(urlencode "$body")"
@@ -1077,12 +1073,9 @@ Result: (what the cluster / HUD shows: arrow, distance, street, lanes)"
         # one read over SSH; the hash, the iDrive 6 check and the scan all use this copy
         omap "/bin/cat $hmi_path" < /dev/null > "$WORK/HmiMain3D" && [ -s "$WORK/HmiMain3D" ] || die "Cannot read $hmi_path on hu-omap."
         if is_id6 "$WORK/HmiMain3D"; then KIND=id6; else KIND=id5; fi
-        MODE=${MODE_REQ:-$(default_mode)}; apply_mode
+        PLAIN=0; MODE=${MODE_REQ:-$(default_mode)}; apply_mode
         gen=$([ "$KIND" = id6 ] && echo 'iDrive 6' || echo 'iDrive 5')
         ok "Head unit: $gen, ${hmi_version:-unknown}"
-        # (until 1.5.0 the second expansion was ${MODE_REQ:-...}, which printed the chosen mode again: "hud (chosen)hud", issue #27)
-        if [ -n "$MODE_REQ" ]; then mode_why=' (chosen)'; else mode_why=' (recommended for this HMI; --full / --hud to change)'; fi
-        [ "$ACTION" = check ] || ok "Install mode: $MODE$mode_why"
         # mm-ipod, in every mode: with the directions installed it is a link to the wrapper, so its kept original copy is hashed
         mm_path=$MMIPOD
         if omap "/bin/ksh -c '[ -L $MMIPOD ] && [ -f $MMIPOD_BIN ]'" < /dev/null; then mm_path=$MMIPOD_BIN; fi
@@ -1098,7 +1091,7 @@ Result: (what the cluster / HUD shows: arrow, distance, street, lanes)"
         if [ "$ACTION" = check ]; then check_report; exit 0; fi
         # The full plugin patches HmiMain3D at fixed addresses, so on iDrive 5 the build must be known (by hash). On iDrive 6 the plugin
         # does not patch (it is an unknown build to it; the native features come from the HMI), so no hash is needed. HUD never patches.
-        if [ "$MODE" = full ] && [ "$KIND" = id5 ]; then
+        if [ "$PLAIN" -eq 0 ] && [ "$KIND" = id5 ]; then
             # shellcheck disable=SC2086
             hash_hmi=$($SHA256 < "$WORK/HmiMain3D") || die "Cannot hash $WORK/HmiMain3D."
             hash_hmi=${hash_hmi%% *}
@@ -1143,16 +1136,12 @@ Result: (what the cluster / HUD shows: arrow, distance, street, lanes)"
             else
                 report_unsupported
                 say "The HMI scan did not find everything the plugin needs ($(cat "$WORK/scan.err" 2>/dev/null || :))."
-                say 'The full plugin needs a known build. You can still install the directions and the HUD-only menu with --hud (no HMI patch).'
+                say 'The full plugin needs a known build. You can still install it with --hud (without the rows that patch the HMI).'
                 if [ "$ACTION" = install ]; then say 'Nothing was installed.'; exit 1; fi
             fi
-        elif [ "$MODE" = full ] && [ "$KIND" = id6 ]; then
-            say 'Note: on iDrive 6 the menu appears only if the car is coded for apps (CarPlay fullscreen variant 0x9c71); the full'
-            say "plugin's HMI patches apply only to builds it knows, so here it adds the menu and the HUD and leaves fullscreen/tilts/touchpad to the HMI."
-            hud_build_note
         else
-            say 'Turn-by-turn directions and the HUD-only menu, no HMI patch. The directions apply on the next CarPlay connection (no'
-            say 'reboot); the HUD-only menu shows after a restart, where the car is coded for apps (A4A).'
+            say 'The menu shows after a restart, where the car is coded for apps (A4A). Its rows that patch the HMI (full-screen CarPlay)'
+            say 'work only on HMI builds the plugin knows; NEXTHUD and the directions need none.'
             hud_build_note
         fi
     fi
@@ -1160,11 +1149,7 @@ Result: (what the cluster / HUD shows: arrow, distance, street, lanes)"
     # -------- the plan, confirmed: on a terminal, nothing is uploaded or changed before a yes (--yes, a dry run or no terminal: no question)
     if [ "$ACTION" = install ] && [ "$DRY_RUN" -eq 0 ] && [ "$ASSUME_YES" -eq 0 ] && [ -t 0 ] && [ -r /dev/tty ]; then
         step 'Ready to install'
-        if [ "$MODE" = full ]; then
-            row 'What' 'the full plugin: menu, HMI patches, full-screen CarPlay, knob and touchpad, HUD directions'
-        else
-            row 'What' 'turn-by-turn directions (route guidance in mm-ipod) and the HUD-only menu: no HMI patch'
-        fi
+        row 'What' 'NEXTHUD, the CarPlay directions and the menu'
         row 'Where' "$gen, ${hmi_version:-unknown} at $SSH_HOST"
         row 'Backup' 'every file it replaces is backed up first; "uninstall" puts it all back'
         printf '\n  Proceed with the installation? [Y/n] '
@@ -1189,8 +1174,8 @@ Result: (what the cluster / HUD shows: arrow, distance, street, lanes)"
         for item in $FILES; do send "$SRC/$item" "$STAGE/CarPlayMenu/$item"; done
         [ "$SOFTWARE" != scanned ] || send "$WORK/build.tab" "$STAGE/CarPlayMenu/build.tab"
         ok "Uploaded plugin/ to $STAGE on hu-omap and compared every file."
-        args="$args --payload $STAGE/CarPlayMenu --kind $KIND --mode $MODE"
-        { [ "$MODE" = full ] && [ "$KIND" = id5 ]; } && args="$args --hmi $SOFTWARE" || :
+        args="$args --payload $STAGE/CarPlayMenu --kind $KIND --mode $([ "$PLAIN" -eq 1 ] && echo hud || echo full)"
+        { [ "$PLAIN" -eq 0 ] && [ "$KIND" = id5 ]; } && args="$args --hmi $SOFTWARE" || :
     fi
     [ "$DRY_RUN" -eq 0 ] || args="$args --dry-run"
     [ "$KEEP_CONFIG" -eq 0 ] || args="$args --keep-config"
@@ -1252,13 +1237,9 @@ Result: (what the cluster / HUD shows: arrow, distance, street, lanes)"
                 *) sw_label=' (supported, checked by hash)' ;;
             esac
             row 'Head unit' "$gen, ${hmi_version:-unknown}$sw_label"
-            if [ "$MODE" = full ]; then
-                row 'Installed' "the full plugin: menu, HMI patches, full-screen CarPlay, knob and touchpad, HUD directions"
-            else
-                row 'Installed' 'turn-by-turn directions (route guidance in mm-ipod) and the HUD-only menu: no HMI patch'
-            fi
+            row 'Installed' "NEXTHUD, the CarPlay directions and the menu"
             row 'Plugin' "$PLUGIN ($(echo $FILES | wc -w | tr -d ' ') files)"
-            [ "$MODE" != full ] || row 'Boot hook' "$START_SCREEN (one line, removed again by uninstall)"
+            row 'Boot hook' "$START_SCREEN (one line, removed again by uninstall)"
             [ -z "$cluster_line" ] || row 'Directions' "$cluster_line"
             row 'Settings' "$SETTINGS (kept as they were; new options start off)"
         else
@@ -1274,10 +1255,7 @@ Result: (what the cluster / HUD shows: arrow, distance, street, lanes)"
             report_scanned
         fi
         if [ "$RESTART" -eq 0 ]; then
-            if [ "$ACTION" = install ] && [ "$MODE" = hud ]; then
-                printf '\n  The directions apply on the next CarPlay connection. %sA restart of the head unit is needed%s for the HUD-only\n' "$C_B" "$C_N"
-                printf '  menu (Media/Radio > CarPlay Advanced Settings, on cars coded for apps).\n'
-            elif [ "$ACTION" = install ]; then
+            if [ "$ACTION" = install ]; then
                 printf '\n  %sA restart of the head unit is needed%s to load the plugin. Then: Media/Radio > CarPlay Advanced Settings.\n' "$C_B" "$C_N"
             else
                 printf '\n  %sA restart of the head unit is needed%s: the running HMI keeps the plugin until then.\n' "$C_B" "$C_N"
@@ -1658,7 +1636,7 @@ fi
 
 # Support is decided by the hashes of HmiMain3D and libconn_carplay.so (supported_table). The head unit has no hash tool: the computer
 # hashes them and passes the software it found.
-if [ "$ACTION" = install ] && [ "$MODE" = full ] && [ "$KIND" = id5 ]; then
+if [ "$ACTION" = install ] && [ "$PLAIN" -eq 0 ] && [ "$KIND" = id5 ]; then
     [ -n "$SOFTWARE" ] || die 'the full plugin on iDrive 5 checks the head unit software by hash, which needs a computer: run this script there (it passes --hmi), or install the HUD only with --hud.'
     if [ "$SOFTWARE" = scanned ]; then
         # the computer's HMI scan (hmi_scan) for a build that is not in supported_table: build.tab must name this HMI build
@@ -1685,6 +1663,18 @@ if [ "$ACTION" = install ]; then
     [ -n "$PAYLOAD" ] || die 'install needs the plugin files: run this script from a computer (it uploads plugin/), or pass --payload <folder>.'
     PAYLOAD=${PAYLOAD%/}
     [ -d "$PAYLOAD" ] && [ ! -L "$PAYLOAD" ] || die "Not a real directory: $PAYLOAD"
+    # v1.7.2: an installer app that knows the old HUD-only file list sends the program and the menu under those names (the package has them
+    # there as copies), without libcppinch.so (knob directions and zoom alone need it)
+    if [ ! -s "$PAYLOAD/libCarPlayMenu.so" ] && [ -s "$PAYLOAD/libCarPlayMenu-hud.so" ]; then
+        cp "$PAYLOAD/libCarPlayMenu-hud.so" "$PAYLOAD/libCarPlayMenu.so" || die "Cannot write libCarPlayMenu.so into $PAYLOAD."
+    fi
+    if [ ! -s "$PAYLOAD/CarPlayMenu.xml" ] && [ -s "$PAYLOAD/CarPlayMenu-hud.xml" ]; then
+        cp "$PAYLOAD/CarPlayMenu-hud.xml" "$PAYLOAD/CarPlayMenu.xml" || die "Cannot write CarPlayMenu.xml into $PAYLOAD."
+    fi
+    if [ "$PLAIN" -eq 1 ] && [ ! -s "$PAYLOAD/libcppinch.so" ]; then
+        list=; for item in $FILES; do [ "$item" = libcppinch.so ] || list="$list $item"; done; FILES=$list
+        list=; for item in $LIBS; do [ "$item" = libcppinch.so ] || list="$list $item"; done; LIBS=$list
+    fi
     # G30-3.2: G30 HUD Installer uploads a fixed list of plugin files, without update.sh and version (G30-3.1: "No complete plugin",
     # nothing changed). When the upload lacks them, they are written here from this script's own copy (the same text as
     # plugin/update.sh; tests/test_installer.py compares the two) and VERSION.
@@ -1713,7 +1703,6 @@ BACKUPS=/var/opt/carplay-advanced-backups
 LOG=/dev/shmem/carplaymenu.log
 RUNNING=/dev/shmem/carplaymenu-updating
 FILES_FULL='CarPlayMenu.manifest CarPlayMenu.xml CarPlayMenu_ALL_Texts.zip libCarPlayMenu.so librghook.so librghook-kombi.so librghook-most.so librghook-both.so libcppinch.so libcpreboot.so libcpprobe.so boot.sh restart.sh update.sh version'
-FILES_HUD='CarPlayMenu.manifest CarPlayMenu-hud.xml CarPlayMenu_ALL_Texts.zip libCarPlayMenu-hud.so librghook.so librghook-kombi.so librghook-most.so librghook-both.so libcpprobe.so libcpreboot.so boot.sh restart.sh update.sh version'
 ULOG=$D/update.log  # v3.28: on the disk too (the /dev/shmem log is gone after a restart or a power cut)
 log() { echo "CarPlayMenu: update.sh: $*" >> $LOG; [ -n "$OPLOG" ] && echo "$*" >> "$OPLOG"
   echo "$(date '+%m-%d %H:%M:%S' 2>/dev/null) update.sh: $*" >> "$ULOG" 2>/dev/null; return 0; }
@@ -1928,7 +1917,7 @@ if [ "$ACTION" = usb ]; then
   new=$(cat "$SRC/version" 2>/dev/null)
   HUDWHY="버전 파일이 없는 패치"
   case "$new" in G30-*) ;; *) fail "the patch on the stick has no G30 version file (version): not one of these G30 patches" ;; esac
-  if [ -f "$P/hud_only" ]; then FILES=$FILES_HUD; else FILES=$FILES_FULL; fi
+  FILES=$FILES_FULL  # v1.7.2: one program, one menu (an earlier HUD-only install gets it too)
   HUDWHY="USB의 패치 파일이 빠짐 ($cur 유지)"
   for f in $FILES; do
     [ -s "$SRC/$f" ] || fail "$f missing or empty on the stick: the stick's copy is incomplete"
@@ -1980,21 +1969,14 @@ for f in $FILES; do
   diff "$SRC/$f" "$STAGE/$f" > /dev/null 2>&1 || fail "the copy of $f differs"
 done
 if [ "$ACTION" = usb ]; then
-  # as the installer: the route guidance for this car's cluster as librghook.so, the HUD-only menu under the plugin's names
+  # as the installer: the route guidance for this car's cluster as librghook.so
   cl=$(cat "$D/cluster" 2>/dev/null)
-  if [ -f "$P/hud_only" ]; then
-    case "$cl" in most) RG=librghook-most.so ;; both) RG=librghook-both.so ;; *) RG=librghook-kombi.so ;; esac
-  else
-    case "$cl" in kombi|both) RG=librghook-kombi.so ;; *) RG=librghook.so ;; esac
-  fi
+  if [ -z "$cl" ] && [ -f "$P/hud_only" ]; then cl=kombi; echo kombi > "$D/cluster"; fi  # what an earlier HUD-only install took then
+  case "$cl" in kombi|both) RG=librghook-kombi.so ;; *) RG=librghook.so ;; esac
   if [ "$RG" != librghook.so ]; then
     cp "$SRC/$RG" "$STAGE/librghook.so" 2>/dev/null && diff "$SRC/$RG" "$STAGE/librghook.so" > /dev/null 2>&1 || fail "cannot stage $RG"
   fi
   log "cluster ${cl:-most}: $RG as librghook.so"
-  if [ -f "$P/hud_only" ]; then
-    mv "$STAGE/libCarPlayMenu-hud.so" "$STAGE/libCarPlayMenu.so" && mv "$STAGE/CarPlayMenu-hud.xml" "$STAGE/CarPlayMenu.xml" \
-      && echo 1 > "$STAGE/hud_only" || fail "cannot stage the HUD-only menu"
-  fi
   [ -f "$P/build.tab" ] && { cp "$P/build.tab" "$STAGE/build.tab" || fail "cannot keep build.tab"; }
 fi
 ksh -n "$STAGE/boot.sh" > /dev/null 2>&1 || fail "the new boot.sh does not parse"
@@ -2076,12 +2058,12 @@ validate_payload() (
     for item in $LIBS; do check_elf "$PAYLOAD/$item"; done
     check_zip "$PAYLOAD/CarPlayMenu_ALL_Texts.zip"
     grep '<name>CarPlayMenu</name>' "$PAYLOAD/CarPlayMenu.manifest" >/dev/null 2>&1 || die 'CarPlayMenu.manifest does not name the CarPlayMenu plugin.'
-    menu_xml=CarPlayMenu.xml; [ "$MODE" = hud ] && menu_xml=CarPlayMenu-hud.xml
+    menu_xml=CarPlayMenu.xml
     grep 'pluginApp' "$PAYLOAD/$menu_xml" >/dev/null 2>&1 || die "$menu_xml is not an RHMI plugin description."
     for item in boot.sh; do
         ksh -n "$PAYLOAD/$item" >/dev/null 2>&1 || die "$item does not parse with ksh -n."
     done
-    [ "$MODE" = full ] && { ksh -n "$PAYLOAD/restart.sh" >/dev/null 2>&1 || die 'restart.sh does not parse with ksh -n.'; } || :
+    ksh -n "$PAYLOAD/restart.sh" >/dev/null 2>&1 || die 'restart.sh does not parse with ksh -n.' 
 )
 
 if [ "$ACTION" = install ]; then
@@ -2092,13 +2074,8 @@ fi
 # ---------------------------------------------------------------------------------------------------------------- the plan
 ORIG=$BACKUPS/originals
 # name:system path of every file the plugin shadows; the original is kept once in $ORIG.
-# id6 shadows only mm-ipod (route guidance); fullscreen layout, Connectivity and carplay.ini are iDrive 5 / MINI features.
-if [ "$MODE" = hud ]; then
-    SHADOWED="mm-ipod:$MMIPOD"
-else
-    SHADOWED="Spec_State_Merged.pbw:$LAYOUT_PATH Spec_State_Merged-common.pbw:$LAYOUT_COMMON_PATH mm-ipod:$MMIPOD"
-    SHADOWED="$SHADOWED Connectivity:$CONNECTIVITY carplay.ini:$CARPLAY_INI"
-fi
+SHADOWED="Spec_State_Merged.pbw:$LAYOUT_PATH Spec_State_Merged-common.pbw:$LAYOUT_COMMON_PATH mm-ipod:$MMIPOD"
+SHADOWED="$SHADOWED Connectivity:$CONNECTIVITY carplay.ini:$CARPLAY_INI"
 
 # The filesystem flush after a change. 1.5.3 (ghackt/Carplay-advanced-installer issue #45): hu-omap has no sync command ("Note: sync is
 # not installed; no explicit filesystem flush will be requested"), and the phone app resets the unit right after an install. There
@@ -2137,18 +2114,6 @@ if [ "$ACTION" = uninstall ] && ! exists "$PLUGIN" && ! exists "$SETTINGS" && [ 
 fi
 say "Action: $ACTION; plugin source: ${PAYLOAD:-not needed}"
 say "HMI: $hmi_build${SOFTWARE:+ (supported software $SOFTWARE, checked by hash)}"
-# 1.3.9 (st1ng issue #25): a phone app with its own list of supported builds (ghackt's Carplay-advanced-installer) chose the HUD-only
-# install on ID5_1807-490-1809H Build 29 after this script supported it ("This software is not in the supported list"). The app decides
-# the mode before this script runs; this only says so in its log, with the command that installs the full plugin.
-if [ "$ACTION" = install ] && [ "$MODE" = hud ] && [ "$KIND" != id6 ]; then
-    hmi_label=
-    case "$hmi_build" in *' '*) for w in ${hmi_build#* }; do hmi_label=${hmi_label:+${hmi_label}_}$w; done ;; esac
-    if [ -n "$hmi_label" ] && is_software_name "$hmi_label"; then
-        say "Note: $hmi_label is a supported build for the full plugin in this script (supported_table), but the HUD-only install"
-        say "  was asked for. If an app chose it, the app's own list of supported builds does not have this build yet: update the app,"
-        say "  or run the full install: install --mode full --kind id5 --hmi $hmi_label (or this script from a computer with --full)."
-    fi
-fi
 say 'Backups first (nothing is changed before its backup is written and compared):'
 say "  $START_SCREEN -> <backup>/start_screen.sh"
 add_need "$START_SCREEN"
@@ -2179,12 +2144,7 @@ if [ -f "$SETTINGS/hud_guidance" ] && [ ! -L "$SETTINGS/hud_guidance" ] && [ ! -
     say "  $SETTINGS/hud_guidance: empty (the installer up to 1.3.2 wrote it so): first written as 1, as the menu writes its switches (same meaning; an empty file stops the phone app's copy of the backup)"
 fi
 if [ -d "$SETTINGS" ]; then
-    if [ "$ACTION" = install ] && [ "$MODE" = hud ]; then
-        # the turn-by-turn install starts the folder anew (an earlier full install's layouts, carplay.ini and Connectivity wrapper
-        # would otherwise still be linked by boot.sh); until 1.3.3 this line said the switches stay, and the HUD ones were lost
-        say "  $SETTINGS -> <backup>/settings (moved: the turn-by-turn install starts it anew; its HUD settings, hud_*, kombi_* and debug_log, go into the new one)"
-        for f in "$SETTINGS"/*; do if [ -f "$f" ] && [ ! -L "$f" ]; then add_need "$f"; fi; done
-    elif [ "$ACTION" = install ]; then
+    if [ "$ACTION" = install ]; then
         say "  $SETTINGS: switches stay in place; a copy of its files goes to <backup>/settings-copy"
         for f in "$SETTINGS"/*; do if [ -f "$f" ] && [ ! -L "$f" ]; then add_need "$f"; fi; done
     elif [ "$KEEP_CONFIG" -eq 1 ]; then
@@ -2197,9 +2157,9 @@ say 'Changes:'
 if [ "$ACTION" = install ]; then
     for item in $FILES; do add_need "$PAYLOAD/$item"; done
     if [ -d "$PLUGIN" ]; then say "  update $PLUGIN from $PAYLOAD"; else say "  install $PLUGIN from $PAYLOAD"; fi
-    if [ "$MODE" = hud ]; then
-        add_need "$MMIPOD"
-        say "  build the route-guidance wrapper in $SETTINGS (a copy of mm-ipod + the librghook preload); hud_guidance switch on"
+    if [ ! -f "$SETTINGS/bin/mm-ipod" ] || [ ! -f "$SETTINGS/mm-ipod" ]; then
+        [ ! -f "$MMIPOD" ] || add_need "$MMIPOD"
+        say "  build the route-guidance wrapper in $SETTINGS (a copy of mm-ipod + the librghook preload)"
     fi
     if [ "$HOOK_OLD" -eq 1 ]; then say "  $START_SCREEN: replace the older boot-hook line with the current one"
     elif [ "$HOOKS" -eq 1 ]; then say "  $START_SCREEN: boot hook already present, left as it is"; else say "  $START_SCREEN: add the boot-hook line after the shebang"; fi
@@ -2229,25 +2189,15 @@ if [ "$ACTION" = install ]; then
         CLUSTER_KIND=most
         say '  A car with an Ethernet KOMBI (G-series, J29): run install again with --cluster kombi (or both).'
     fi
-    case "$MODE:$CLUSTER_KIND" in
-        full:most) RGHOOK=librghook.so ;;
-        hud:most)  RGHOOK=librghook-most.so ;;
-        hud:both)  RGHOOK=librghook-both.so ;;
-        *)         RGHOOK=librghook-kombi.so ;;
+    case "$CLUSTER_KIND" in
+        most) RGHOOK=librghook.so ;;
+        *)    RGHOOK=librghook-kombi.so ;;
     esac
     case "$CLUSTER_KIND" in
         kombi) say "  kombi: CarPlay directions to the KOMBI over SOME/IP from mm-ipod ($RGHOOK; not car-verified with CarPlay yet)." ;;
         both)  say "  both: the KOMBI over SOME/IP and the MOST HUDTerminal ($RGHOOK)." ;;
         *)     say "  most: CarPlay directions on the MOST HUDTerminal ($RGHOOK)." ;;
     esac
-    if [ "$MODE" = hud ] && [ "$CLUSTER_KIND" != kombi ]; then
-        say '  Drawn on MOST from mm-ipod (without the full plugin): seen working on 6WA clusters (BMW F25 X3, F31) and a 6WB with HUD (F11).'
-        say '  On a MINI choose Car and HUD type > MINI, or MINI + HUD with a head-up display (1.5.3), then Restart to apply. The HUD finds'
-        say '  its MOST transmission type itself (0, or 4 on the MINI F56 of issue #41); --hud-tx 0|4 fixes it.'
-        say '  The HUD-only menu learns the BMW navigation'"'"'s HUD set-up when the HMI starts (1.4.9): after this install, restart the'
-        say '  head unit once (or wait for the next start of the car) before judging the cluster and the HUD.'
-        say '  If nothing shows: /var/iap/rghook.log after a CarPlay route (menu HUD effects > HUD debug log on), or the hud-probe action.'
-    fi
     say "  Shown in the cluster, and in the HUD if one is fitted. Recorded in $SETTINGS/cluster."
 fi
 
@@ -2323,9 +2273,7 @@ rollback() {
     fi
     # Inspect completed renames instead of flags: a signal can arrive between a rename and the next assignment.
     recover_directory "$PLUGIN" "$BACKUP/plugin" "$BACKUP/staged-plugin" "$BACKUP/failed-plugin"
-    # id6 stages $SETTINGS too (the route-guidance wrapper); on id5 install it is left in place, so there is no staged copy.
-    settings_staged=''; [ "$MODE" = hud ] && [ "$ACTION" = install ] && settings_staged=$BACKUP/staged-settings
-    recover_directory "$SETTINGS" "$BACKUP/settings" "$settings_staged" "$BACKUP/failed-settings"
+    recover_directory "$SETTINGS" "$BACKUP/settings" "" "$BACKUP/failed-settings"
     restore_start_screen
     if [ "$rollback_failed" -eq 0 ]; then
         echo 'Previous files restored.' > "$BACKUP/ROLLED_BACK" || :
@@ -2443,35 +2391,24 @@ if [ "$ACTION" = install ]; then
     fi
     chmod 755 "$BACKUP/staged-plugin"
     for item in $LIBS; do chmod 755 "$BACKUP/staged-plugin/$item"; done
-    if [ "$MODE" = hud ]; then
-        # the HUD-only menu under the plugin's names; hud_only: boot.sh skips its bootloop guard (the HMI may never start this menu,
-        # on a car not coded for apps, and it patches nothing)
-        mv "$BACKUP/staged-plugin/libCarPlayMenu-hud.so" "$BACKUP/staged-plugin/libCarPlayMenu.so" || die 'Cannot stage the HUD-only menu.'
-        mv "$BACKUP/staged-plugin/CarPlayMenu-hud.xml" "$BACKUP/staged-plugin/CarPlayMenu.xml" || die 'Cannot stage the HUD-only menu.'
-        echo 1 > "$BACKUP/staged-plugin/hud_only" || die 'Cannot stage the HUD-only marker.'
-    fi
     say 'Plugin files staged and compared with the originals.'
 fi
 
-# HUD-only (the default on iDrive 6): the route-guidance wrapper the menu plugin would build at runtime (the HUD-only menu does not).
-# The original mm-ipod is copied in so the wrapper can exec it (the shadow link would otherwise point at the wrapper itself); the
-# switch turns boot.sh's relink on. Staged like the plugin so the same transaction / rollback covers it (staged-settings -> $SETTINGS
-# on commit).
-if [ "$ACTION" = install ] && [ "$MODE" = hud ]; then
-    # A second --hud install on top of one (issue #9: "missing or already a link"): mm-ipod is then the plugin's own link to the
-    # wrapper, and the original is the one kept in $ORIG when the first install made that link (compared when it was kept).
+# The route-guidance wrapper (mm-ipod with librghook.so). The menu makes it by itself, but only where the HMI starts the menu (a car coded
+# for apps) and one restart later: so the installer makes it too where it is not there yet. Staged here, put in place after the
+# commit (nothing but new files). The original mm-ipod is copied in, as the link would otherwise point at the wrapper itself.
+FIRST=0
+[ -d "$SETTINGS" ] || FIRST=1
+WRAPPER=0
+if [ "$ACTION" = install ] && { [ ! -f "$SETTINGS/bin/mm-ipod" ] || [ ! -f "$SETTINGS/mm-ipod" ]; }; then
     MM_SRC=$MMIPOD
-    if [ -L "$MMIPOD" ] && [ -f "$ORIG/mm-ipod" ] && [ ! -L "$ORIG/mm-ipod" ]; then
-        MM_SRC=$ORIG/mm-ipod
-        say "$MMIPOD is the link of an earlier install: the wrapper gets the kept original ($ORIG/mm-ipod)."
-    fi
-    [ -f "$MM_SRC" ] && [ ! -L "$MM_SRC" ] || die "$MMIPOD is missing or already a link: cannot copy the original mm-ipod for the wrapper."
-    mkdir -p "$BACKUP/staged-settings/bin"
-    copy_verified "$MM_SRC" "$BACKUP/staged-settings/bin/mm-ipod"
-    chmod 755 "$BACKUP/staged-settings/bin/mm-ipod"
-    cat > "$BACKUP/staged-settings/mm-ipod" <<'WRAP'
+    if { [ -L "$MMIPOD" ] || [ ! -f "$MMIPOD" ]; } && [ -f "$ORIG/mm-ipod" ] && [ ! -L "$ORIG/mm-ipod" ]; then MM_SRC=$ORIG/mm-ipod; fi
+    if [ -f "$MM_SRC" ] && [ ! -L "$MM_SRC" ]; then
+        mkdir "$BACKUP/staged-wrapper"
+        copy_verified "$MM_SRC" "$BACKUP/staged-wrapper/mm-ipod.bin"
+        cat > "$BACKUP/staged-wrapper/mm-ipod" <<'WRAP'
 #!/bin/ksh
-# CarPlayMenu: route guidance: mm-ipod with librghook.so (installed by carplay-advanced.sh, HUD-only)
+# CarPlayMenu: route guidance: mm-ipod with librghook.so (installed by carplay-advanced.sh)
 R=/var/opt/hmi/data/rw; [ -d $R ] || R=/fs/sda1/opt/hmi/data/ID5
 [ -d /var/iap ] || mkdir -p /var/iap
 L=$R/Plugins/CarPlayMenu/librghook.so
@@ -2480,30 +2417,13 @@ B=$R/carplaymenu/bin/mm-ipod
 [ -f $L ] && export LD_PRELOAD=$L${LD_PRELOAD:+:$LD_PRELOAD}
 exec $B "$@"
 WRAP
-    ksh -n "$BACKUP/staged-settings/mm-ipod" >/dev/null 2>&1 || die 'The generated mm-ipod wrapper does not parse with ksh -n.'
-    chmod 755 "$BACKUP/staged-settings/mm-ipod"
-    echo 1 > "$BACKUP/staged-settings/hud_guidance" || die 'Cannot stage the hud_guidance switch.'     # not empty: see "1. backups"
-    # 1.5.0 (issue #29): the HUD-only menu's touchpad rows write Connectivity's carplay.ini copy only on iDrive 6, whose HMI passes the
-    # touchpad to CarPlay itself (iDrive 5 needs the full plugin's hook); the plugin cannot tell the two apart, the installer can
-    if [ "$KIND" = id6 ]; then echo 1 > "$BACKUP/staged-settings/idrive6" || die 'Cannot stage the iDrive 6 marker.'; fi
-    # The earlier folder's HUD settings go into the new one (1.3.3): the menu's HUD effects, colour and debug log, the HUD tuning and
-    # the handle maps the plugin learnt (hud_*), the KOMBI street's width (kombi_*, 1.3.5), and debug_log. The rest of it stays in the
-    # backup only: an earlier full install's layouts, carplay.ini and Connectivity wrapper must not be linked by boot.sh in a
-    # turn-by-turn install.
-    kept=
-    if [ -d "$SETTINGS" ]; then
-        for f in "$SETTINGS"/hud_* "$SETTINGS"/kombi_* "$SETTINGS"/debug_log "$SETTINGS"/remap_touchpad "$SETTINGS"/touchpad_mm; do
-            n=${f##*/}
-            [ "$n" != hud_guidance ] || continue
-            if [ -f "$f" ] && [ ! -L "$f" ]; then
-                copy_verified "$f" "$BACKUP/staged-settings/$n"
-                kept="$kept $n"
-            fi
-        done
+        ksh -n "$BACKUP/staged-wrapper/mm-ipod" >/dev/null 2>&1 || die 'The generated mm-ipod wrapper does not parse with ksh -n.'
+        chmod 755 "$BACKUP/staged-wrapper/mm-ipod" "$BACKUP/staged-wrapper/mm-ipod.bin"
+        WRAPPER=1
+        say 'Route-guidance wrapper (mm-ipod + librghook) staged.'
+    else
+        say "Note: $MMIPOD is missing or already a link: the menu makes the route-guidance wrapper itself at its start."
     fi
-    chmod 755 "$BACKUP/staged-settings"
-    say 'Route-guidance wrapper (mm-ipod + librghook) staged (the turn-by-turn install).'
-    [ -z "$kept" ] || say "HUD settings kept from the earlier $SETTINGS:$kept"
 fi
 
 NEW_SS=
@@ -2572,12 +2492,6 @@ if exists "$PLUGIN"; then mv "$PLUGIN" "$BACKUP/plugin"; fi
 if [ "$ACTION" = install ]; then
     make_dirs "${PLUGIN%/*}"
     mv "$BACKUP/staged-plugin" "$PLUGIN"
-    # id6: put the staged route-guidance wrapper in place ($SETTINGS). Any earlier $SETTINGS is moved to the backup (rollback restores it).
-    if [ "$MODE" = hud ]; then
-        if exists "$SETTINGS"; then mv "$SETTINGS" "$BACKUP/settings"; fi
-        make_dirs "${SETTINGS%/*}"
-        mv "$BACKUP/staged-settings" "$SETTINGS"
-    fi
 elif [ "$KEEP_CONFIG" -eq 0 ] && exists "$SETTINGS"; then
     mv "$SETTINGS" "$BACKUP/settings"
 fi
@@ -2603,6 +2517,14 @@ ACTIVE=0
 
 # 4. after the commit ---------------------------------------------------------------------------------------------
 if [ "$ACTION" = install ]; then
+    if [ "$WRAPPER" -eq 1 ]; then
+        if make_dirs "$SETTINGS/bin" && mv "$BACKUP/staged-wrapper/mm-ipod.bin" "$SETTINGS/bin/mm-ipod" \
+            && mv "$BACKUP/staged-wrapper/mm-ipod" "$SETTINGS/mm-ipod"; then say "Route-guidance wrapper in $SETTINGS."
+        else say 'Note: the route-guidance wrapper is not in place: the menu makes it itself at its start.'; fi
+    fi
+    # the first install: the directions on (an earlier choice in the menu stays); iDrive 6 marked for the menu's touchpad rows
+    if [ "$FIRST" -eq 1 ]; then { make_dirs "$SETTINGS" && echo 1 > "$SETTINGS/hud_guidance"; } || say "Note: $SETTINGS/hud_guidance not written."; fi
+    if [ "$KIND" = id6 ] && [ -d "$SETTINGS" ]; then echo 1 > "$SETTINGS/idrive6" || say "Note: $SETTINGS/idrive6 not written."; fi
     relink
     say 'Links for the switched-on options made with the new boot.sh.'
     { make_dirs "$SETTINGS" && echo "$CLUSTER_KIND" > "$SETTINGS/cluster"; } \
@@ -2631,15 +2553,7 @@ for b in $pl; do
 done
 if [ $pg -gt 0 ]; then say "Old backups removed: $pg (the newest 2 kept)."; fi
 say "SUCCESS: $ACTION completed. Previous files: $BACKUP ; system originals: $ORIG"
-if [ "$ACTION" = install ] && [ "$MODE" = hud ]; then
-    say 'Turn-by-turn HUD route guidance installed. It loads into mm-ipod, which is started per CarPlay session: reconnect the phone'
-    say '(or restart the head unit) to apply. The HUD-only menu (directions, HUD effects, colour) appears in Media/Radio after a restart'
-    if [ "$KIND" = id6 ]; then
-        say 'where the car is coded for apps (A4A). Fullscreen, knob tilts and the touchpad are native on iDrive 6.'
-    else
-        say 'where the car is coded for apps (A4A). Fullscreen, knob tilts and the touchpad need the full install (--full).'
-    fi
-elif [ "$ACTION" = install ]; then
+if [ "$ACTION" = install ]; then
     say 'The new plugin is loaded when the HMI starts: restart the head unit, then Media/Radio -> CarPlay Advanced Settings.'
 else
     say 'Running processes keep the plugin until the head unit restarts.'
@@ -2647,8 +2561,6 @@ fi
 
 if [ "$RESTART" -eq 1 ]; then
     restart_unit
-elif [ "$MODE" = hud ]; then
-    say 'Reconnect CarPlay for the directions (no reboot needed for them); restart the head unit for the HUD-only menu (--restart-hmi).'
 else
     say 'Restart the head unit to apply (or run again with --restart-hmi).'
 fi

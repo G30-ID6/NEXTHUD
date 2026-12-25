@@ -493,8 +493,10 @@ guard() {
   rm -f $D/boot_pending
   [ -f $PL/CarPlayMenu.manifest ] && echo 1 > $D/boot_pending
 }
-if [ -f $PL/hud_only ]; then
-  # the HUD-only menu (turn-by-turn-only install) patches nothing and may never be started (a car not coded for apps): no guard
+# v1.7.2: no HUD-only install any more (one menu for all); its marker, set by an earlier update.sh, goes
+[ -f $PL/hud_only ] && rm -f $PL/hud_only && log "an earlier HUD-only install: the whole menu now"
+if [ ! -f $D/menu_started ]; then
+  # the HMI has not started the menu yet (a car not coded for apps never does): no guard, or it would end in safe mode
   rm -f $D/boot_pending $D/boot_strikes
 elif running HmiMain3D; then
   log "HMI running: not a boot, bootloop guard left as it is"
