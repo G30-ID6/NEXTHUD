@@ -2227,7 +2227,16 @@ alignas(8) const int kInvN[9] = { 0, 4096, 2048, 1365, 1024, 819, 683, 585, 512 
 // (its edges and a dashed middle), and our road beyond the junction only as dim edges (a crossroad, not lanes to follow)
 // v3.3: a line on the ground, grey
 void roadLine(int ua, int za, int ub, int zb, int hw, u32 a16) {
-  gQuad(ua - hw, za, ub + hw, za, ub + hw, zb, ua - hw, zb, kRoad, a16);
+  // v1.7.1 (the driver: "I would like it fainter far off"): in steps, less with the distance
+  alignas(8) static const short kZ[6] = { 380, 480, 620, 820, 1200, 4000 };
+  alignas(8) static const u8 kA[6] = { 16, 13, 10, 7, 5, 3 };
+  for (int k = 0, z = za; k < 6 && z < zb; k++) {
+    if (z >= kZ[k])
+      continue;
+    int e = kZ[k] < zb ? kZ[k] : zb;
+    gQuad(ua - hw, z, ub + hw, z, ub + hw, e, ua - hw, e, kRoad, a16 * kA[k] >> 4);
+    z = e;
+  }
 }
 alignas(8) int g_yelEnd = 2000;  // where the centre line opens for a U-turn
 alignas(8) bool g_cardRoad = false;  // test7: the cards' small road: the centre line yellow and double on the left, no line at the right edge
@@ -2345,7 +2354,7 @@ void drawArrow(int u0, int zTurn, int turn, bool uturn, int hw, u32 now, int zSt
         int len = g.len + (i + 1 < g_nseg ? hw / 4 : 0), o = (j - 1) * hw * 2 / 3;
         gStrokeA(g.u + (hud::icos(g.deg) * o >> 10), g.z - (hud::isin(g.deg) * o >> 10), g.deg, len, hw / 3 + 1, kRouteM[j], 16);
       }
-      layerEnd(kRouteM[j], 232, 96);
+      layerEnd(kRouteM[j], 232, 32);
     }
   for (int pass = mc ? 1 : 0; pass < 3; pass++) {
     if (mc) {  // the edges: the left one light blue, the right one red
@@ -2356,7 +2365,7 @@ void drawArrow(int u0, int zTurn, int turn, bool uturn, int hw, u32 now, int zSt
           int len = g.len + (i + 1 < g_nseg ? hw / 4 : 0), ew = 2 + (pass == 1 ? hw >> 2 : hw * 26 >> 8);
           gStrokeA(g.u + k * (hud::icos(g.deg) * hw >> 10), g.z - k * (hud::isin(g.deg) * hw >> 10), g.deg, len, ew, kRouteM[k + 1], 16);
         }
-        layerEnd(kRouteM[k + 1], pass == 1 ? 60 : 250, pass == 1 ? 14 : 130);
+        layerEnd(kRouteM[k + 1], pass == 1 ? 60 : 250, pass == 1 ? 10 : 64);
       }
       continue;
     }
@@ -2376,7 +2385,7 @@ void drawArrow(int u0, int zTurn, int turn, bool uturn, int hw, u32 now, int zSt
       for (int k = -1; k <= 1; k += 2)
         gStrokeA(g.u + k * eu, g.z + k * ez, g.deg, len, ew, g_arrowCol, 16);
     }
-    layerEnd(g_arrowCol, pass == 0 ? 176 : pass == 1 ? 60 : 250, pass == 0 ? 60 : pass == 1 ? 14 : 130);  // the carpet, its soft and its bright edges
+    layerEnd(g_arrowCol, pass == 0 ? 176 : pass == 1 ? 60 : 250, pass == 0 ? 20 : pass == 1 ? 10 : 64);  // the carpet, its soft and its bright edges
   }
   // the chevrons, every 3 hw along the shaft, moving on a quarter of that every frame. v3.7: on the straight shaft only (before
   // the bend; a straight road: all of it), under the head (they lay over the bend and the head)
@@ -2448,12 +2457,12 @@ void drawArrow(int u0, int zTurn, int turn, bool uturn, int hw, u32 now, int zSt
       P8 a = at(j), b = at(j + 1), t3[3] = { b, tri[1], a };
       layerBegin();
       fillConvexA(t3, 3, kRouteM[j], 16);
-      layerEnd(kRouteM[j], 232, 96);
+      layerEnd(kRouteM[j], 232, 32);
     }
   else {
     layerBegin();
     fillConvexA(tri, 3, g_arrowCol, 16);
-    layerEnd(g_arrowCol, 176, 60);
+    layerEnd(g_arrowCol, 176, 20);
   }
   if (!mc)
     layerBegin();
@@ -2478,10 +2487,10 @@ void drawArrow(int u0, int zTurn, int turn, bool uturn, int hw, u32 now, int zSt
       layerBegin();
     fillConvexA(q, 4, mc ? kRouteM[k ? 0 : 2] : g_arrowCol, 16);
     if (mc)
-      layerEnd(kRouteM[k ? 0 : 2], 250, 130);
+      layerEnd(kRouteM[k ? 0 : 2], 250, 64);
   }
   if (!mc)
-    layerEnd(g_arrowCol, 250, 130);
+    layerEnd(g_arrowCol, 250, 64);
 }
 
 // how the maneuver turns: degrees (right positive), U-turn; false: not a turn this drawing knows (roundabouts, arrival, ferry)
