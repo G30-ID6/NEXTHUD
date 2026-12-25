@@ -2169,8 +2169,8 @@ const Tune kTunes[kTuneN] = {
   { "nexthud_mbeam", 0, 1226, 1230, { 0, 1, 2, 3 }, 0, "NEXTHUD: M light width" },
   // the engine: 0 petrol, 2 diesel (the gauges' engine speeds, nexthud.h rpmEq); two radios, the other ids unused
   { "nexthud_engine", 0, 1253, 1257, { 0, 2, 3, 4 }, 0, "NEXTHUD: engine" },
-  // v1.7.1 (issue #12): the next turn's arrow and distance: 0 small, 1 normal (none), 2 large; the fourth ids unused
-  { "nexthud_next_size", 0, 1283, 1287, { 0, 1, 2, 3 }, 1, "NEXTHUD: next turn size" },
+  // v1.7.1 (issue #12): the next turn's arrow and distance: 0 small (none), 1 normal, 2 large; the fourth ids unused
+  { "nexthud_next_size", 0, 1283, 1287, { 0, 1, 2, 3 }, 0, "NEXTHUD: next turn size" },
   // from where the route's arrow turns: 0 300 m, 1 500 m, 2 1 km, 3 always
   { "nexthud_turn_from", 0, 1291, 1295, { 0, 1, 2, 3 }, 0, "NEXTHUD: turn arrow from" },
 };

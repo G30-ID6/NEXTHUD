@@ -2951,7 +2951,7 @@ const char *nextLabel(const State &st) {
   bool k = turnOf(st, t, u);
   return (k && (t != 0 || u)) || st.type == 4 || st.type == 18 || st.type == 26 ? "다음 회전" : "다음 안내";
 }
-alignas(8) u32 g_nextBig = 1;  // v1.7.1 (issue #12): the next turn's arrow and distance: 0 small (to v1.7), 1 x 1.5, 2 x 2 (nexthud_next_size)
+alignas(8) u32 g_nextBig = 0;  // v1.7.1 (issue #12): the next turn's arrow and distance: 0 small (to v1.7), 1 x 1.5, 2 x 2 (nexthud_next_size)
 // v1.9: farther, a turn is shown as straight on (v3.38, the driver: within 300 m only); v1.7.1 (issue #12): 300, 500, 1000 m or
 // always (nexthud_turn_from)
 alignas(8) int g_farTurnM = 300;
@@ -5511,7 +5511,7 @@ void run() {
       in.wheels = in.side;  // v2.7: the side view always rolls its wheels
       in.gearLine = (u8)cfgNum("nexthud_gear_line", 0, 3);
       in.gauges = cfgHas("nexthud_gauges");
-      g_nextBig = cfgNum("nexthud_next_size", 1, 2);
+      g_nextBig = cfgNum("nexthud_next_size", 0, 2);
       {
         alignas(8) static const int kFrom[4] = { 300, 500, 1000, 100000000 };
         g_farTurnM = kFrom[cfgNum("nexthud_turn_from", 0, 3)];
