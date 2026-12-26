@@ -43,6 +43,9 @@ jobs:
       - name: 8바이트 정렬 점검 (tools/check_align.py)
         run: python3 tools/check_align.py
 
+      - name: 헤드유닛에 없는 함수 점검 (tools/check_imports.py)
+        run: python3 tools/check_imports.py
+
       - name: 설치 zip 만들기
         id: zip
         run: |

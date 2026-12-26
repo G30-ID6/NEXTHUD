@@ -8,7 +8,7 @@ BMW G30(NBT EVO, iDrive 6)의 순정 HUD에 iPhone CarPlay 길안내를 그림�
 
 현재 버전: **G30-NEXTHUD v1.7.4 beta**
 
-> **v1.7.4 beta:** 길안내 중 아랫줄에 스포츠 게이지, 회전수 막대, M TrackView를 넣을 수 있다. 자세한 내용은 [CHANGELOG.md](CHANGELOG.md)에 있다.
+> **v1.7.4 beta:** 길안내 중 아랫줄에 스포츠 게이지, 회전수 막대, M TrackView를 넣을 수 있다. 선택적 업데이트이다. 자세한 내용은 [CHANGELOG.md](CHANGELOG.md)에 있다.
 >
 > **Android Auto(NBT-AAD)가 실행되면 충돌할 수 있음 (자동 실행 끄기 권장)**
 
