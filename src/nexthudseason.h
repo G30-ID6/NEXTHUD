@@ -1,6 +1,6 @@
-// v1.7: the season's opening instead of the theme's intro: 20 .. 25 December "Merry Christmas" (a tree of light, snow), 26 December ..
-// 15 January "Happy New Year" (fireworks), every year by the head unit's date; no date yet: the theme's intro. 10 s (the driver's choice), by the clock, then
-// the usual screen. "Show the intro" off: neither. Whole numbers only; the pictures and the ways: tools/season_assets.py.
+// v1.7: the season's opening instead of the theme's intro: 20 .. 25 December "Merry Christmas" (a tree of light, snow), every year by the head
+// unit's date; no date yet: the theme's intro. 10 s (the driver's choice), by the clock, then the usual screen. "Show the intro" off: none.
+// v1.7.3 (the driver): 26 December .. 5 January "Happy New Year" (fireworks) for 5 s, then the theme's own opening. Whole numbers only; the pictures and the ways: tools/season_assets.py.
 #pragma once
 #include "nexthudseasonart.h"
 const u32 kSeaMs = 10000;
@@ -8,7 +8,7 @@ const u32 kSeaMs = 10000;
 int seasonOf(u32 m, u32 d) {
   if (m == 12)
     return d >= 20 && d <= 25 ? 1 : d >= 26 ? 2 : 0;
-  return m == 1 && d <= 15 ? 2 : 0;
+  return m == 1 && d <= 5 ? 2 : 0;
 }
 int seasonNow() {
   u32 y, m, d;
@@ -179,24 +179,25 @@ void seaNewYear(int t) {
   seaWord(w, true, k, 4096);
 }
 // ten seconds must not hide what the driver needs: reverse, the car moving, a warning: the opening ends at once
-const char *seaStop(u32 now) {
+const char *seaStop(u32 now, bool moving = true) {
   alignas(8) static State s;
   extern int g_carSpeed;
   cdsTurnState(now);  // reads the car's values
   if (g_gear == 'R')
     return "reverse";
-  if (g_carSpeed > 0)
+  if (moving && g_carSpeed > 0)
     return "the car moves";
   if (readState(s) && s.warn)
     return "a warning";
   return 0;
 }
 void playSeason(u32 &seq, int which) {
+  const u32 ms = which == 1 ? kSeaMs : 5000;
   u32 t0 = nowMs(), t = 0, worst = 0, look = 0;
   const char *stop = 0;
   int shown = 0;
   bool ok = true;
-  while (ok && t < kSeaMs) {
+  while (ok && t < ms) {
     if (t >= look) {
       look = t + 200;
       if ((stop = seaStop(nowMs())))
@@ -207,8 +208,8 @@ void playSeason(u32 &seq, int which) {
       seaChristmas((int)t);
     else
       seaNewYear((int)t);
-    if (t > kSeaMs - 500) {  // out
-      int f = 256 - (seaE(seaU((int)kSeaMs - 500, (int)kSeaMs - 40, (int)t)) >> 2);
+    if (t > ms - 500) {  // out
+      int f = 256 - (seaE(seaU((int)ms - 500, (int)ms - 40, (int)t)) >> 2);
       for (u32 i = 0; i < (u32)(W * H * 4); i += 4) {
         g_hud[i] = (u8)(g_hud[i] * f >> 8);
         g_hud[i + 1] = (u8)(g_hud[i + 1] * f >> 8);

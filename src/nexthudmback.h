@@ -1,6 +1,6 @@
 // The M light theme (menu HUD 테마 > M 라이트; nexthud_theme 10). Included from nexthud.h (inside namespace nexthud) after nexthudmtv.h.
 // Idle: three beams or stripes of light (light blue, blue, red) fill one after another with the engine speed; over the limit all three
-// turn red (mtvOverStep); the brake a red line under them. Intro: up one after another, then down to the engine speed.
+// turn red (mtvOverStep); the brake a red line under them. Its opening: nexthudintro.h.
 // Integer only, no division by a variable; the light's maps are made beforehand (nexthudmbeam.h).
 alignas(8) static const Rgb kMbCol[3] = { { 52, 168, 255 }, { 44, 66, 255 }, { 255, 34, 44 } };
 // ---- the beams alone (nexthud_theme 10): the engine speed in three parts, one after another: light blue, blue, red
@@ -150,28 +150,4 @@ void mbeamIdle(const State &st, u32 now) {
   int lv = 206 + (st.speed > 0 ? (st.speed > 1200 ? 1200 : st.speed) * 50 / 1200 : 0);
   lv = g_mtvOver ? lv + ((g_mtvOverLv - lv) * g_mtvOver >> 8) : lv;
   (g_mbBar > 1 ? mbStripes : mbBeams)(len, on, amber, lv, g_mtvOver, (int)g_brakeE);
-}
-void playMbeamIntro(u32 &seq) {
-  extern int g_rpm;
-  int end[3];
-  g_mbRpm = g_rpm > 0 ? g_rpm > 9999 ? 9999 : g_rpm : 750;
-  mbParts(g_mbRpm, end);
-  bool ok = true;
-  for (int f = 0; f < 52 && ok; f++) {
-    clear();
-    int len[3], on[3], amber[3] = { 0, 0, 0 };
-    for (int i = 0; i < 3; i++) {
-      int k = f - 2 - i * 7;  // up one after another, held, then down to the engine speed
-      on[i] = k < 0 ? 0 : k > 6 ? 256 : k * 42;
-      int u = k < 0 ? 0 : k > 13 ? 256 : 256 - (13 - k) * (13 - k) * 256 / 169;
-      int t = f < 34 ? 0 : (f - 33) * 15;
-      t = t > 256 ? 256 : t;
-      t = 256 - ((256 - t) * (256 - t) >> 8);
-      len[i] = u + ((end[i] - u) * t >> 8);
-    }
-    (g_mbBar > 1 ? mbStripes : mbBeams)(len, on, amber, 220, 0, 0);
-    ok = g_out.presentRaw(g_hud, ++seq);
-    alive(nowMs());
-    sleepMs(40);
-  }
 }

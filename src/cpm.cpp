@@ -2120,7 +2120,7 @@ struct Tune {
 inline int tuneCount(int t);
 inline unsigned tuneAction(int t, int k);
 inline unsigned tuneModel(int t, int k);
-const int kTuneN = 25, kLaneTuneN = 4;  // v1.3 beta: +nexthud_mtv_gauge  // v1.1 beta: +nexthud_near  // v3.14: +nexthud_route_style  // v3.3: +nexthud_theme  // the first kLaneTuneN: Lane row tuning (its "Recommended settings" resets these only)  // v2.7: +nexthud_greet  // v2.9: +nexthud_gear_line
+const int kTuneN = 28, kLaneTuneN = 4;  // v1.3 beta: +nexthud_mtv_gauge  // v1.1 beta: +nexthud_near  // v3.14: +nexthud_route_style  // v3.3: +nexthud_theme  // the first kLaneTuneN: Lane row tuning (its "Recommended settings" resets these only)  // v2.7: +nexthud_greet  // v2.9: +nexthud_gear_line
 const Tune kTunes[kTuneN] = {
   // info15: a fifth choice, 1 = always and every junction's lanes, as TMAP shows them (rgkombi.cpp readTuning) (action 364, model 366)
   { "kombi_lanes_within", 0, 205, 213, { 300, 500, 800, 0, 1 }, 2, "Lane row from", 364, 366 },
@@ -2164,10 +2164,16 @@ const Tune kTunes[kTuneN] = {
   { "nexthud_mbeam", 0, 1226, 1230, { 0, 1, 2, 3 }, 0, "NEXTHUD: M light width" },
   // the engine: 0 petrol, 2 diesel (the gauges' engine speeds, nexthud.h rpmEq); two radios, the other ids unused
   { "nexthud_engine", 0, 1253, 1257, { 0, 2, 3, 4 }, 0, "NEXTHUD: engine" },
-  // v1.7.1 (issue #12): the next turn's arrow and distance: 0 small (none), 1 normal, 2 large; the fourth ids unused
+  // v1.7.1 (issue #12): the next turn's arrow and distance: 0 normal (none; "small" to v1.7.2), 1 large; the other ids unused
   { "nexthud_next_size", 0, 1283, 1287, { 0, 1, 2, 3 }, 0, "NEXTHUD: next turn size" },
   // from where the route's arrow turns: 0 300 m, 1 500 m, 2 1 km, 3 always
   { "nexthud_turn_from", 0, 1291, 1295, { 0, 1, 2, 3 }, 0, "NEXTHUD: turn arrow from" },
+  // v1.7.3 (issue #16): the info lines' letters (the song, the date, the trip, the street): 0 normal (none), 1 large; the others unused
+  { "nexthud_info_size", 0, 1333, 1337, { 0, 1, 2, 3 }, 0, "NEXTHUD: info text size" },
+  // v1.7.3 (issue #15): the blind spot's warning: 0 the mirror lamp's triangle (none), 1 a car, 2 the light at the edge (v1.7); the fourth unused
+  { "nexthud_blind_pic", 0, 1350, 1354, { 0, 1, 2, 3 }, 0, "NEXTHUD: blind spot warning" },
+  // v1.7.3: the junction's and the place's names: 0 with the distance (none), 1 normal, 2 large; the fourth unused
+  { "nexthud_name_size", 0, 1369, 1373, { 0, 1, 2, 3 }, 0, "NEXTHUD: name text size" },
 };
 const int kTuneRedraw = 8;
 inline int tuneCount(int t) {
@@ -2285,6 +2291,8 @@ int tuneLevel(int t) {
   u32 v = flagNum(p, 0xffffffffu, 0, 100000);
   if (t == kTuneMtvGauge && v == 2)  // a kept 2 (v1.5-test's second bottom one): the bottom one
     v = 1;
+  if (kTunes[t].action0 == 1283 && v == 2)  // a kept 2 (v1.7.1's x 2): large
+    v = 1;
   if (kTunes[t].action0 == 1253 && v == 1)  // a kept 1 (v1.7's tests: petrol beside "automatic"): petrol
     v = 0;
   for (int k = 0; k < tuneCount(t); k++)
@@ -2336,6 +2344,21 @@ void pokeNexthud() {
   int fd = open("/dev/shmem/nexthud_cfg_now", O_WRONLY | O_CREAT | O_TRUNC, 0666);
   if (fd >= 0)
     close(fd);
+}
+// v1.7.3-test4: the gear row at the top or the bottom (nexthud_gear_line 1, 2) is now chosen in each bottom line's own page (2 there):
+// the old choice carried over once
+void gearCarry() {
+  char p[128];
+  cfgPath("nexthud_gear_line", p, sizeof p);
+  if (!flagGet(p))
+    return;
+  const u32 v = flagNum(p, 0, 0, 100000);
+  if (v != 1 && v != 2)
+    return;
+  writeNum("nexthud_bot_mode", 2);
+  writeNum("nexthud_rbot_mode", 2);
+  writeNum("nexthud_gear_line", 0);
+  logLine("CarPlayMenu: the gear row's old place carried over to the bottom lines' pages");
 }
 bool setTune(int t, int k) {
   alignas(8) char p[128];
@@ -2513,6 +2536,18 @@ TUNE_STUB(24, 0)
 TUNE_STUB(24, 1)
 TUNE_STUB(24, 2)
 TUNE_STUB(24, 3)
+TUNE_STUB(25, 0)
+TUNE_STUB(25, 1)
+TUNE_STUB(25, 2)
+TUNE_STUB(25, 3)
+TUNE_STUB(26, 0)
+TUNE_STUB(26, 1)
+TUNE_STUB(26, 2)
+TUNE_STUB(26, 3)
+TUNE_STUB(27, 0)
+TUNE_STUB(27, 1)
+TUNE_STUB(27, 2)
+TUNE_STUB(27, 3)
 TUNE_STUB(19, 0)  // v1.1 beta: the distance screen
 TUNE_STUB(19, 1)
 TUNE_STUB(19, 2)
@@ -3440,7 +3475,10 @@ bool appOnInit(bmw::PluginApp *self) {
                                            { onTune210, onTune211, onTune212, onTune213 },
                                            { onTune220, onTune221, onTune222, onTune223 },
                                            { onTune230, onTune231, onTune232, onTune233 },
-                                           { onTune240, onTune241, onTune242, onTune243 } };
+                                           { onTune240, onTune241, onTune242, onTune243 },
+                                           { onTune250, onTune251, onTune252, onTune253 },
+                                           { onTune260, onTune261, onTune262, onTune263 },
+                                           { onTune270, onTune271, onTune272, onTune273 } };
     for (int t = 0; t < kTuneN; t++)
       for (int k = 0; k < tuneCount(t); k++) {
         if (!tunes[t][k])
@@ -3518,6 +3556,7 @@ bool appOnInit(bmw::PluginApp *self) {
   int ct = carLevel();
   for (int k = 0; k < kCarN; k++)
     self->updateModel(kCars[k].model, k == ct);
+  gearCarry();
   for (int t = 0; t < kTuneN; t++) {  // 1.6.5-lanes7
     int tl = tuneLevel(t);
     for (int k = 0; k < tuneCount(t); k++)
