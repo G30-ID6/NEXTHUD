@@ -1547,6 +1547,7 @@ struct Warn {
   bool on, red;
   bool over;  // v1.5: the car itself says "speeding" ("과속주의", no number: see warnPick)
   bool avg;  // test9: the average speed in a section check
+  bool car;  // v1.7.5: the car's own warning (its distance g_warnDist)
   int lim;   // a camera's limit (0: the car's warning, its number read from its text)
   char text[96];
   char shortT[48];  // v1.1 beta: the same in fewer letters ("80km/h 단속", "30km/h 보호"), where the line is narrow
@@ -1922,7 +1923,7 @@ void secStep(const State &st, u32 now) {
     s.cand = best, s.candF = bf;
 }
 void warnPick(const State &st, const Info &in) {
-  g_w.on = g_w.red = g_w.over = g_w.avg = false;
+  g_w.on = g_w.red = g_w.over = g_w.avg = g_w.car = false;
   g_w.lim = 0;
   g_w.text[0] = 0;
   g_w.shortT[0] = 0;
@@ -1942,7 +1943,7 @@ void warnPick(const State &st, const Info &in) {
   if (car) {
     // v3.43 (the driver: "not red unless I'm speeding"; "red for a long time after the camera": a 30 km/h zone's warning lasts the
     // zone): red (blinking) only over the limit in its text; else amber and steady
-    g_w.on = true;
+    g_w.on = g_w.car = true;
     g_w.lim = warnLimOf(st.warnS);
     g_w.red = g_w.lim > 0 && st.speed >= 0 && st.speed > g_w.lim * 10;
     if (g_w.lim > 0) {
@@ -2019,6 +2020,16 @@ bool warnLine(int x, int w, int y) {
 }
 // the warning's text for a line cw px wide: the long form when it fits, else the short one
 const char *warnText(int cw) {
+  // v1.7.5 (the driver: "the distance too, during a route"): the car's warning with how far it is: "80km/h 400m", "과속주의 400m"
+  alignas(8) static char d[64];
+  if (g_w.car && !g_w.avg && g_warnDist > 0) {
+    if (g_w.lim > 0)
+      snprintf(d, sizeof d, "%dkm/h %dm", g_w.lim, g_warnDist);
+    else
+      snprintf(d, sizeof d, "%s %dm", g_w.shortT, g_warnDist);
+    if (textWidth(kSmall, d) <= cw)
+      return d;
+  }
   return g_w.shortT[0] && textWidth(kSmall, g_w.text) > cw ? g_w.shortT : g_w.text;
 }
 
