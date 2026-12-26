@@ -5119,7 +5119,7 @@ void sportStrip(u32 now, int y0) {
   const int n = bw < 180 ? 24 : 36, y1 = y0 + (y0 < 110 ? 7 : 8);
   const int fill = rr2(g_rpmShown) * n * 16 / 6000, pk = rr2(g_rpmPeak) * n / 6000;
   for (int i = 0; i < n; i++) {
-    const int a = bx * 8 + bw * 8 * i / n, b = a + bw * 8 / n - 12;
+    const int a = bx * 8 + (int)hud::udiv((u32)(bw * 8 * i), (u32)n), b = a + (int)hud::udiv((u32)(bw * 8), (u32)n) - 12;  // udiv: the head unit has no __aeabi_idiv
     const int f = fill - i * 16;
     const u32 a16 = f <= 0 ? 0u : f >= 16 ? 16u : (u32)f;
     Rgb c = sgZone(hud::udiv((u32)(i * 6000 + 3000), (u32)n));
