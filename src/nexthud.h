@@ -521,7 +521,7 @@ int tzY(int y, int tz) { return y - ((tz - 16) * 5 >> 2); }
 // clear of it: rowBox narrows a line's box about its own middle
 enum { kBlLight, kBlCorner, kBlRoute, kBlBeside, kBlGap, kBlMtv, kBlMtvLow };  // the light at the edge; the picture's places
 alignas(8) int g_blSides = 0, g_blKind = kBlLight;
-alignas(8) u32 g_blTri = 1, g_blLight = 0;  // the mirror lamp's triangle (else the car); or the light alone (nexthud_blind_pic)
+alignas(8) u32 g_blTri = 0, g_blLight = 0;  // the mirror lamp's triangle (else the car); or the light alone (nexthud_blind_pic)
 void rowBox(int &x, int &w, int y) {
   if (!g_blSides || y < 80 || (g_blKind != kBlCorner && g_blKind != kBlRoute && g_blKind != kBlMtv))
     return;
@@ -5653,7 +5653,7 @@ void run() {
       in.gauges = cfgHas("nexthud_gauges");
       g_infoBig = cfgNum("nexthud_info_size", 0, 1);
       {
-        const u32 bp = cfgNum("nexthud_blind_pic", 0, 2);
+        const u32 bp = cfgNum("nexthud_blind_pic", 1, 2);
         g_blTri = bp == 0, g_blLight = bp == 2;
       }
       g_nameBig = cfgNum("nexthud_name_size", 0, 2);

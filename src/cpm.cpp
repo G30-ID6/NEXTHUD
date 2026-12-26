@@ -2170,8 +2170,8 @@ const Tune kTunes[kTuneN] = {
   { "nexthud_turn_from", 0, 1291, 1295, { 0, 1, 2, 3 }, 0, "NEXTHUD: turn arrow from" },
   // v1.7.3 (issue #16): the info lines' letters (the song, the date, the trip, the street): 0 normal (none), 1 large; the others unused
   { "nexthud_info_size", 0, 1333, 1337, { 0, 1, 2, 3 }, 0, "NEXTHUD: info text size" },
-  // v1.7.3 (issue #15): the blind spot's warning: 0 the mirror lamp's triangle (none), 1 a car, 2 the light at the edge (v1.7); the fourth unused
-  { "nexthud_blind_pic", 0, 1350, 1354, { 0, 1, 2, 3 }, 0, "NEXTHUD: blind spot warning" },
+  // v1.7.3 (issue #15): the blind spot's warning: 0 the mirror lamp's triangle, 1 a car (none), 2 the light at the edge (v1.7); the fourth unused
+  { "nexthud_blind_pic", 0, 1350, 1354, { 0, 1, 2, 3 }, 1, "NEXTHUD: blind spot warning" },
   // v1.7.3: the junction's and the place's names: 0 with the distance (none), 1 normal, 2 large; the fourth unused
   { "nexthud_name_size", 0, 1369, 1373, { 0, 1, 2, 3 }, 0, "NEXTHUD: name text size" },
 };
