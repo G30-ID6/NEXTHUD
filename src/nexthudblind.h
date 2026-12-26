@@ -18,15 +18,16 @@ int blindLamp(int s, u32 now) { return now - g_lampBeatMs < 2000 ? g_lamp[s] : 0
 // (the lines there made narrower); with the sport gauges beside the car, or between them where the car fills the width; M TrackView between
 // its gauge and its turn signal. The cards, the arrival and a warning's own screen: the light at the edge as before
 void blindPlace(const Info &in, bool route, bool none, bool light, u32 now) {
+  g_rg = route && g_routeArrow != 2 ? in.rg : 0;
   g_blSides = none ? 0 : (blindLamp(0, now) ? 1 : 0) | (blindLamp(1, now) ? 2 : 0);
-  g_blKind = g_blLight ? kBlLight : route ? kBlRoute : light ? kBlLight : g_mtv ? (in.mtvBottom ? kBlMtvLow : kBlMtv) : !gaugesOn(in) ? kBlCorner : g_mbLight || g_closeOn ? kBlGap : kBlBeside;
+  g_blKind = g_blLight ? kBlLight : route ? (g_rg == kRgSport ? kBlSgA : g_rg == kRgMtv ? kBlSgC : kBlRoute) : light ? kBlLight : g_mtv ? (in.mtvBottom ? kBlMtvLow : kBlMtv) : !gaugesOn(in) ? kBlCorner : g_mbLight || g_closeOn ? kBlGap : kBlBeside;
 }
 // v1.7.3-test3 (the driver's photo, 2026-12-26: the picture's outer lower part missing): the car's own speed line covers our corners
 // slantwise: at x 11 to row 135 is seen, at 23 to 143, from about 35 all the way down (the right side alike). So in the corners not under row 127, and
-// in the bottom row 36 px in from the side
+// in the bottom row 36 px in from the side. v1.7.4: with a route's gauges: in the ring's place on that side, or beside the small band
 void blindPicture(int s, int k) {  // k: its light / 256
-  alignas(8) static const short kAt[7][2] = { { 0, 0 }, { 9, 96 }, { 36, 118 }, { 18, 47 }, { 71, 103 }, { 9, 87 }, { 9, 38 } };  // x from the side, y
-  alignas(8) static const short kAtT[7][2] = { { 0, 0 }, { 13, 103 }, { 38, 125 }, { 24, 52 }, { 74, 108 }, { 12, 94 }, { 12, 43 } };  // the triangle's
+  alignas(8) static const short kAt[9][2] = { { 0, 0 }, { 9, 96 }, { 36, 118 }, { 18, 47 }, { 71, 103 }, { 9, 87 }, { 9, 38 }, { 32, 109 }, { 9, 98 } };  // x from the side, y
+  alignas(8) static const short kAtT[9][2] = { { 0, 0 }, { 13, 103 }, { 38, 125 }, { 24, 52 }, { 74, 108 }, { 12, 94 }, { 12, 43 }, { 35, 114 }, { 13, 104 } };  // the triangle's
   const short *at = g_blTri ? kAtT[g_blKind] : kAt[g_blKind];
   const BlindPic &p = g_blTri ? kBlindTri : kBlindPic;
   const Rgb amber = { 255, 158, 20 };

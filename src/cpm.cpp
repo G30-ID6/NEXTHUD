@@ -2120,7 +2120,7 @@ struct Tune {
 inline int tuneCount(int t);
 inline unsigned tuneAction(int t, int k);
 inline unsigned tuneModel(int t, int k);
-const int kTuneN = 28, kLaneTuneN = 4;  // v1.3 beta: +nexthud_mtv_gauge  // v1.1 beta: +nexthud_near  // v3.14: +nexthud_route_style  // v3.3: +nexthud_theme  // the first kLaneTuneN: Lane row tuning (its "Recommended settings" resets these only)  // v2.7: +nexthud_greet  // v2.9: +nexthud_gear_line
+const int kTuneN = 29, kLaneTuneN = 4;  // v1.3 beta: +nexthud_mtv_gauge  // v1.1 beta: +nexthud_near  // v3.14: +nexthud_route_style  // v3.3: +nexthud_theme  // the first kLaneTuneN: Lane row tuning (its "Recommended settings" resets these only)  // v2.7: +nexthud_greet  // v2.9: +nexthud_gear_line
 const Tune kTunes[kTuneN] = {
   // info15: a fifth choice, 1 = always and every junction's lanes, as TMAP shows them (rgkombi.cpp readTuning) (action 364, model 366)
   { "kombi_lanes_within", 0, 205, 213, { 300, 500, 800, 0, 1 }, 2, "Lane row from", 364, 366 },
@@ -2174,6 +2174,8 @@ const Tune kTunes[kTuneN] = {
   { "nexthud_blind_pic", 0, 1350, 1354, { 0, 1, 2, 3 }, 1, "NEXTHUD: blind spot warning" },
   // v1.7.3: the junction's and the place's names: 0 with the distance (none), 1 normal, 2 large; the fourth unused
   { "nexthud_name_size", 0, 1369, 1373, { 0, 1, 2, 3 }, 0, "NEXTHUD: name text size" },
+  // v1.7.4: a route's gauge in its bottom line: 0 none, 1 the gear alone, 2 the sport gauges, 3 the engine speed's bar and the items, 4 M TrackView
+  { "nexthud_route_gauge", 0, 1391, 1396, { 0, 1, 2, 3, 4 }, 0, "NEXTHUD: route gauge", 1395, 1400 },
 };
 const int kTuneRedraw = 8;
 inline int tuneCount(int t) {
@@ -2347,18 +2349,24 @@ void pokeNexthud() {
 }
 // v1.7.3-test4: the gear row at the top or the bottom (nexthud_gear_line 1, 2) is now chosen in each bottom line's own page (2 there):
 // the old choice carried over once
+// v1.7.4: a route's gear is in its gauge page (nexthud_route_gauge 1): v1.7.3's own choice (nexthud_rbot_mode 2) too
 void gearCarry() {
   char p[128];
   cfgPath("nexthud_gear_line", p, sizeof p);
-  if (!flagGet(p))
-    return;
-  const u32 v = flagNum(p, 0, 0, 100000);
-  if (v != 1 && v != 2)
-    return;
-  writeNum("nexthud_bot_mode", 2);
-  writeNum("nexthud_rbot_mode", 2);
-  writeNum("nexthud_gear_line", 0);
-  logLine("CarPlayMenu: the gear row's old place carried over to the bottom lines' pages");
+  const u32 v = flagGet(p) ? flagNum(p, 0, 0, 100000) : 0;
+  const bool old = v == 1 || v == 2;
+  if (old) {
+    writeNum("nexthud_bot_mode", 2);
+    writeNum("nexthud_gear_line", 0);
+  }
+  cfgPath("nexthud_rbot_mode", p, sizeof p);
+  const bool own = flagGet(p) && flagNum(p, 0, 0, 100000) == 2;
+  if (own)
+    writeNum("nexthud_rbot_mode", 1);
+  if (old || own) {
+    writeNum("nexthud_route_gauge", 1);
+    logLine("CarPlayMenu: the gear row's old place carried over to the bottom lines' pages");
+  }
 }
 bool setTune(int t, int k) {
   alignas(8) char p[128];
@@ -2548,6 +2556,11 @@ TUNE_STUB(27, 0)
 TUNE_STUB(27, 1)
 TUNE_STUB(27, 2)
 TUNE_STUB(27, 3)
+TUNE_STUB(28, 0)
+TUNE_STUB(28, 1)
+TUNE_STUB(28, 2)
+TUNE_STUB(28, 3)
+TUNE_STUB(28, 4)
 TUNE_STUB(19, 0)  // v1.1 beta: the distance screen
 TUNE_STUB(19, 1)
 TUNE_STUB(19, 2)
@@ -3478,7 +3491,8 @@ bool appOnInit(bmw::PluginApp *self) {
                                            { onTune240, onTune241, onTune242, onTune243 },
                                            { onTune250, onTune251, onTune252, onTune253 },
                                            { onTune260, onTune261, onTune262, onTune263 },
-                                           { onTune270, onTune271, onTune272, onTune273 } };
+                                           { onTune270, onTune271, onTune272, onTune273 },
+                                           { onTune280, onTune281, onTune282, onTune283, onTune284 } };
     for (int t = 0; t < kTuneN; t++)
       for (int k = 0; k < tuneCount(t); k++) {
         if (!tunes[t][k])

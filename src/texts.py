@@ -205,6 +205,10 @@ TEXTS = {
     242: '› Junction and place size',
     243: 'As the distance',
     244: 'Gear only',
+    245: 'Gauge',
+    246: '› Gauge',
+    247: 'Gear',
+    248: 'Rpm bar and info',
     219: 'Voice without a route (testing)',  # v1.7: voice.h
     205: 'Car data: gear, lamps, rpm (after a restart)',
     # v1.5.1 beta: the whole patch off (two pages ask first)
@@ -451,6 +455,10 @@ KO = {
     242: '› 교차로·현재 위치 크기',
     243: '거리와 같이',
     244: '기어만 표시',
+    245: '게이지',
+    246: '› 게이지',
+    247: '기어만',
+    248: '회전수 막대 + 정보',
     219: '안심주행 적용(테스트중)',  # v1.7: voice.h
     205: '차량 데이터 받기 (재부팅 후 적용)',
     206: '패치 완전 삭제',

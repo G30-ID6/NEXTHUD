@@ -519,8 +519,12 @@ int guideTz() { return g_nameBig ? 20 : 16; }
 int tzY(int y, int tz) { return y - ((tz - 16) * 5 >> 2); }
 // v1.7.3 (issue #15): the blind spot's picture: which sides show it (1 left, 2 right) and how (nexthudblind.h). The lines at its rows keep
 // clear of it: rowBox narrows a line's box about its own middle
-enum { kBlLight, kBlCorner, kBlRoute, kBlBeside, kBlGap, kBlMtv, kBlMtvLow };  // the light at the edge; the picture's places
+enum { kBlLight, kBlCorner, kBlRoute, kBlBeside, kBlGap, kBlMtv, kBlMtvLow, kBlSgA, kBlSgC };  // the light at the edge; the picture's places
 alignas(8) int g_blSides = 0, g_blKind = kBlLight;
+// v1.7.4 (the driver: "the gauges in the route's bottom line"): a route's gauge (nexthud_route_gauge): the gear alone, the sport gauges, the
+// engine speed's bar over the line's items, M TrackView's band made small. Not on the cards' screen (no room)
+enum { kRgOff, kRgGear, kRgSport, kRgBar, kRgMtv };
+alignas(8) u32 g_rg = 0;
 alignas(8) u32 g_blTri = 0, g_blLight = 0;  // the mirror lamp's triangle (else the car); or the light alone (nexthud_blind_pic)
 void rowBox(int &x, int &w, int y) {
   if (!g_blSides || y < 80 || (g_blKind != kBlCorner && g_blKind != kBlRoute && g_blKind != kBlMtv))
@@ -748,6 +752,7 @@ struct Info {
   u8 rline[9];
   u8 rmode[2];
   u8 gearR;  // v1.7.3-test4: gearLine for a route: its own bottom line the gear alone (2)
+  u8 rg;     // v1.7.4: a route's gauge (kRg*)
   u8 speedSrc;  // v2.1: the speed warning from 0 the car (its own warning box, read), 1 the police's cameras, 2 the car's, else the cameras
   bool learn;   // v2.1: where the car's warnings come, kept (nexthud_learned) and used with the cameras
   bool mback;  // the M light theme
@@ -1421,6 +1426,7 @@ void closeCar(u32 now) {
   drawClose(g_closeK, now);
 }
 void sportPanel(u32 now);               // v3.21: below
+
 bool warnOn();                          // v1.5: below
 bool warnLine(int x, int w, int y);
 // test7: how far right the front car stands: only while the gear column is beside it (not over the sport panel)
@@ -4112,7 +4118,23 @@ void screenRoute(const State &st, const Info &in, u32 now) {
   if (nlShow > 0)
     g_roadHalf = nlShow >= 5 ? 112 : nlShow >= 4 ? 128 : 150;  // v1.5: the lane marks: the whole road on screen (v3.23: narrower: the outer lanes' marks and the edges inside x 10 .. 266)
   bool bottomUsed = false;
-  if (in.gearR == 2) {  // v3.3: the gear row in the bottom line's place
+  int turn = 0;
+  bool uturn = false;
+  bool known = turnOf(st, turn, uturn);
+  // v1.7.4: the route's gauge; the arrival's own picture needs its place
+  const u32 rg = nearEnd || (!known && (st.type == 10 || st.type == 12 || st.type == 24 || st.type == 25 || st.type == 27)) ? 0 : g_rg;
+  void sportStrip(u32 now, int y);
+  void sportRoute(u32 now);
+  void sportStripMtv(u32 now);
+  if (rg == kRgMtv) {
+    sportStripMtv(now);
+    g_roadBottom = 96;
+    bottomUsed = true;
+  } else if (rg == kRgSport) {
+    sportRoute(now);
+    g_roadBottom = 98;
+    bottomUsed = true;
+  } else if (in.gearR == 2) {  // v3.3: the gear row in the bottom line's place
     drawGearRow(kSongL, kSongR - kSongL, kSongY);
     g_roadBottom = 118;
     bottomUsed = true;
@@ -4124,9 +4146,6 @@ void screenRoute(const State &st, const Info &in, u32 now) {
       bottomUsed = true;
     }
   }
-  int turn = 0;
-  bool uturn = false;
-  bool known = turnOf(st, turn, uturn);
   // v1.9: a turn more than 1 km ahead is shown as the road straight on (the arrow, no junction); it turns within 1 km. Not the
   // arrival (its flag at the end of the road)
   bool arriveType = st.type == 10 || st.type == 12 || st.type == 24 || st.type == 25 || st.type == 27;
@@ -4176,10 +4195,15 @@ void screenRoute(const State &st, const Info &in, u32 now) {
     g_roadBottom = 118, bottomUsed = true;  // v1.7.3: the blind spot's picture in the bottom corners
   // v1.1 beta: the remaining distance's bar (where 남은 거리 is set to show), not near the end (the arrival takes over): under the
   // road at row 137, or between the road and the bottom line's items at row 119 (the road then ends at row 112)
-  if (in.rline[kRtRem] && remM > 60 && !arrive) {
+  const bool remBar = in.rline[kRtRem] && remM > 60 && !arrive && rg != kRgSport && rg != kRgMtv;
+  if (rg == kRgBar)
+    bottomUsed = true;
+  if (remBar) {
     g_roadBottom = bottomUsed ? 112 : 118;
     drawRemBar(remM, st.remS, unitName(st.remU), bottomUsed ? 119 : 137);
   }
+  if (rg == kRgBar)  // over the remaining distance's bar
+    sportStrip(now, remBar ? 104 : 113), g_roadBottom = remBar ? 98 : 107;
   g_arrX = in.gearR == 3 ? 26 : 0;
   if (arrive || nearEnd) {  // v3.15: the arrival seen from the side (no road in perspective); v3.43: near the end too
     g_blKind = kBlLight;
@@ -4230,8 +4254,13 @@ void screenRoute(const State &st, const Info &in, u32 now) {
   if (!known) {
     if (laneInfo) {
       drawLaneMarks(st, n, 278);
-      shapeBox(st, g_roadX - 50, 42, 100, g_arrowCol);
-    } else
+      if (rg >= kRgSport)  // v1.7.4: the road shorter over a gauge: smaller, clear of the lanes' marks
+        shapeBox(st, g_roadX - 36, 36, 72, g_arrowCol);
+      else
+        shapeBox(st, g_roadX - 50, 42, 100, g_arrowCol);
+    } else if (rg == kRgSport || rg == kRgMtv)  // v1.7.4: over the gauges
+      shapeBox(st, 118, kMidTop, 142, g_arrowCol);
+    else
       shapePicture(st);
     return;
   }
@@ -5018,6 +5047,8 @@ void ringSeg(int cx, int cy, int ri, int ro, int a, int b, Rgb c, u32 a16) {  //
               { cx * 8 + (c2 * ro * 8 >> 10), cy * 8 + (s2 * ro * 8 >> 10) }, { cx * 8 + (c2 * ri * 8 >> 10), cy * 8 + (s2 * ri * 8 >> 10) } };
   fillQuadW(q, c, a16);
 }
+extern bool g_sgCol;  // v1.7.4: below: the ring in one colour, by the engine speed
+Rgb sgColour(int rpm);
 void ringGauge(int cx, int cy, int r, int fill16, int peakSeg, bool rpmColours, bool flash, const ModeLook &ml) {
   // fill16: the lit share in 1/16 segments of 30; rpmColours: green / amber / red by the segment, else the mode's colours
   alignas(8) const Rgb grey = { 70, 76, 86 }, amber = { 255, 190, 40 }, red = { 255, 50, 50 }, green = { 70, 225, 130 };
@@ -5028,7 +5059,7 @@ void ringGauge(int cx, int cy, int r, int fill16, int peakSeg, bool rpmColours, 
     u32 a16 = f <= 0 ? 0u : f >= 16 ? 16u : (u32)f;
     Rgb c;
     if (rpmColours)
-      c = i >= 26 ? red : i >= 21 ? amber : green;  // 6000 / 4800 of 7000
+      c = g_sgCol ? sgColour(rpmEq(g_rpmShown)) : i >= 26 ? red : i >= 21 ? amber : green;  // 6000 / 4800 of 7000
     else {
       u32 k = (u32)i * 256 / N;
       c = { (u8)((ml.b.r * (256 - k) + ml.a.r * k) >> 8), (u8)((ml.b.g * (256 - k) + ml.a.g * k) >> 8), (u8)((ml.b.b * (256 - k) + ml.a.b * k) >> 8) };
@@ -5045,6 +5076,118 @@ void ringGauge(int cx, int cy, int r, int fill16, int peakSeg, bool rpmColours, 
   }
 }
 #include "nexthudmsport.h"  // the M light theme's own
+alignas(8) bool g_sgCol = false;
+// the gauge's one colour now, by the engine speed: sky, green, yellow, orange, red (M light: its sky, indigo, red)
+Rgb sgColour(int rpm) {
+  alignas(8) static const short kR[5] = { 1000, 1600, 2400, 3300, 4300 };
+  alignas(8) static const Rgb kC[5] = { { 70, 190, 255 }, { 70, 230, 130 }, { 255, 225, 60 }, { 255, 140, 30 }, { 255, 45, 40 } };
+  alignas(8) static const short kRM[5] = { 1400, 1600, 2900, 3100, 5000 };
+  alignas(8) static const Rgb kCM[5] = { { 0, 182, 255 }, { 48, 100, 255 }, { 60, 84, 255 }, { 255, 22, 34 }, { 255, 22, 34 } };
+  const short *kr = g_routeM ? kRM : kR;
+  const Rgb *kc = g_routeM ? kCM : kC;
+  if (rpm <= kr[0]) return kc[0];
+  for (int i = 0; i < 4; i++)
+    if (rpm < kr[i + 1]) {
+      const int k = (int)hud::udiv((u32)(rpm - kr[i]) * 256u, (u32)(kr[i + 1] - kr[i]));
+      return { (u8)((kc[i].r * (256 - k) + kc[i + 1].r * k) >> 8), (u8)((kc[i].g * (256 - k) + kc[i + 1].g * k) >> 8), (u8)((kc[i].b * (256 - k) + kc[i + 1].b * k) >> 8) };
+    }
+  return kc[4];
+}
+// a place's own colour on the bar (steps, petrol's engine speed: a diesel's goes through rpmEq, so its zones come at 3/4)
+Rgb sgZone(int rpm) {
+  if (g_routeM)
+    return rpm < 1500 ? kRouteM[0] : rpm < 3000 ? kRouteM[1] : kRouteM[2];
+  alignas(8) static const Rgb kC[5] = { { 70, 190, 255 }, { 70, 230, 130 }, { 255, 225, 60 }, { 255, 140, 30 }, { 255, 45, 40 } };
+  return kC[rpm < 1000 ? 0 : rpm < 1800 ? 1 : rpm < 2700 ? 2 : rpm < 4000 ? 3 : 4];
+}
+// a route's sport gauge: one row under the road: the gear, the engine speed's bar, its number
+void sportStrip(u32 now, int y0) {
+  extern int g_rpm;
+  const ModeLook ml = modeLook();
+  alignas(8) const Rgb grey = { 70, 76, 86 }, amber = { 255, 190, 40 }, red = { 255, 50, 50 }, green = { 70, 225, 130 };
+  int target = g_rpm > 0 ? (g_rpm > 9999 ? 9999 : g_rpm) : 0;
+  g_rpmShown += (target - g_rpmShown) * 96 >> 8;
+  if (target - g_rpmShown < 30 && g_rpmShown - target < 30)
+    g_rpmShown = target;
+  if (g_rpmShown != target)
+    g_fastUntil = now + 400;
+  if (g_rpmShown >= g_rpmPeak || now - g_rpmPeakT > 1000)
+    g_rpmPeak = g_rpmShown, g_rpmPeakT = now;
+  const bool shift = rpmEq(g_rpmShown) >= 5500, flash = shift && ((now / 100) & 1);
+  int bx = 24, bw = W - 48;
+  rowBox(bx, bw, kSongY);
+  const int n = bw < 180 ? 24 : 36, y1 = y0 + (y0 < 110 ? 7 : 8);
+  const int fill = rr2(g_rpmShown) * n * 16 / 6000, pk = rr2(g_rpmPeak) * n / 6000;
+  for (int i = 0; i < n; i++) {
+    const int a = bx * 8 + bw * 8 * i / n, b = a + bw * 8 / n - 12;
+    const int f = fill - i * 16;
+    const u32 a16 = f <= 0 ? 0u : f >= 16 ? 16u : (u32)f;
+    Rgb c = sgZone(hud::udiv((u32)(i * 6000 + 3000), (u32)n));
+    c = flash ? kWhite : c;
+    P8 q[4] = { { a + 16, y0 * 8 }, { b + 16, y0 * 8 }, { b, y1 * 8 }, { a, y1 * 8 } };
+    fillQuadW(q, grey, 7);
+    if (a16 || (i == pk && i))
+      fillQuadW(q, c, a16 ? a16 : 11u);
+  }
+}
+// the route's own size of the sport gauges: 0.8 of the usual, rows 100 .. 147
+void sportRoute(u32 now) {
+  extern int g_rpm, g_torque;
+  extern bool g_torqueOk;
+  ModeLook ml = modeLook();
+  alignas(8) const Rgb grey = { 140, 146, 156 }, red = { 255, 60, 60 };
+  int target = g_rpm > 0 ? (g_rpm > 9999 ? 9999 : g_rpm) : 0;
+  g_rpmShown += (target - g_rpmShown) * 96 >> 8;
+  if (target - g_rpmShown < 30 && g_rpmShown - target < 30)
+    g_rpmShown = target;
+  if (g_rpmShown != target)
+    g_fastUntil = now + 400;
+  if (g_rpmShown >= g_rpmPeak || now - g_rpmPeakT > 1000)
+    g_rpmPeak = g_rpmShown, g_rpmPeakT = now;
+  const bool shift = rpmEq(g_rpmShown) >= 5500, flash = shift && ((now / 100) & 1);
+  const Rgb now1 = sgColour(rpmEq(g_rpmShown));
+  const int ly = 124, lx = 46, rx = W - 46, r = 23, off = g_blKind == kBlSgA ? g_blSides : 0;
+  alignas(8) char b[8];
+  if (g_torqueOk && !(off & 1)) {
+    const int tq = g_torque < 0 ? 0 : g_torque > 500 ? 500 : g_torque;
+    ringGauge(lx, ly, r, tq * 30 * 16 / 500, -1, false, false, ml);
+    snprintf(b, sizeof b, "%d", g_torque > 9999 ? 9999 : g_torque < -999 ? -999 : g_torque);
+    g_tz = g_torque > 99 || g_torque < -9 ? 11 : 13;  // three figures inside the ring, clear of it
+    textCentre(kSmall, lx, ly - (g_tz == 11 ? 11 : 13), b, kWhite, 46);
+    g_tz = 9;
+    textCentre(kSmall, lx, ly + 9, "Nm", grey, 46);
+    g_tz = 16;
+  }
+  if (!(off & 2)) {
+    const int pk = rpmEq(g_rpmPeak) >= 7000 ? 29 : rpmEq(g_rpmPeak) * 30 / 7000;
+    g_sgCol = true;
+    ringGauge(rx, ly, r, rr2(g_rpmShown) * 30 * 16 / 7000, pk, true, flash, ml);
+    g_sgCol = false;
+    if (g_gear != '-') {
+      alignas(8) char gs[4] = { gearLetter(), g_gear >= '1' && g_gear <= '8' ? g_gear : 0, 0, 0 };
+      g_tz = 14;
+      textCentre(kSmall, rx, ly - 14, gs, now1, 46);
+      g_tz = 16;
+    }
+  }
+  if (g_rpm >= 0)
+    snprintf(b, sizeof b, "%d", g_rpmShown);
+  else
+    snprintf(b, sizeof b, "-");
+  g_tz = 13;
+  textCentre(g_rpm >= 0 ? kMid : kSmall, W / 2, 97, b, shift ? (flash ? kWhite : red) : now1, 110);
+  g_tz = 11;
+  textCentre(kSmall, W / 2, 120, "rpm", shift ? red : grey, 60);
+  g_tz = 16;
+  const int half = 38, lit = rr2(g_rpmShown) * half / 7000;
+  for (int x = W / 2 - half; x <= W / 2 + half; x++) {
+    int d = x - W / 2;
+    d = d < 0 ? -d : d;
+    blend(x, 143, d <= lit ? (shift ? red : now1) : grey, d <= lit ? 14u : 3u);
+    if (d <= lit)
+      blend(x, 142, now1, 4), blend(x, 144, now1, 4);
+  }
+}
 void sportPanel(u32 now) {
   extern int g_rpm, g_torque;
   extern bool g_torqueOk;
@@ -5074,7 +5217,9 @@ void sportPanel(u32 now) {
       snprintf(ts, sizeof ts, "%d", g_torque > 9999 ? 9999 : g_torque < -999 ? -999 : g_torque);
     else
       snprintf(ts, sizeof ts, "-");
-    textCentre(kSmall, lx, ly - 27, ts, kWhite, 46);
+    g_tz = ts[0] && ts[1] && ts[2] ? 12 : 16;  // v1.7.4: three figures ran into the ring
+    textCentre(kSmall, lx, g_tz == 12 ? ly - 21 : ly - 27, ts, kWhite, 46);
+    g_tz = 16;
     textCentre(kSmall, lx, ly - 9, "Nm", grey, 46);
   }
   // the rpm ring, the gear in it
@@ -5278,6 +5423,42 @@ void pdcArc(bool front, int zone, int v, u32 now) {
   pdcBand(front, zone, r8 - 18, r8 - 18 + 2 * hw, c, a);
 }
 #include "nexthudmtv.h"  // v1.1 beta: the M TrackView theme
+void sportStripMtv(u32 now) {
+  extern int g_rpm;
+  int target = g_rpm > 0 ? (g_rpm > 9999 ? 9999 : g_rpm) : 0, was = g_mtvRpm;
+  g_mtvRpm += (target - g_mtvRpm) * 96 >> 8;
+  if (target - g_mtvRpm < 20 && g_mtvRpm - target < 20)
+    g_mtvRpm = target;
+  if (g_mtvRpm != was)
+    g_fastUntil = now + 200;
+  // the band drawn full size apart, then 0.72 of it in the middle of the two bottom rows
+  const int kTop = 84, kRows = 64, kX = 45, kY = 101;
+  alignas(8) static u8 keep[kRows * kHudW * 4], full[kRows * kHudW * 4];
+  u8 *at = g_hud + kTop * W * 4;
+  memcpy(keep, at, sizeof keep);
+  memset(at, 0, sizeof keep);
+  g_mtvLow = true;
+  mtvBand(g_mtvRpm, kTop, 256);
+  g_mtvLow = false;
+  memcpy(full, at, sizeof full);
+  memcpy(at, keep, sizeof keep);
+  for (int y = 0; y < 46; y++)
+    for (int x = 0; x < 187; x++) {
+      const int sx = x * 356, sy = y * 356;  // source px x256
+      for (int c = 0; c < 3; c++) {
+        int v = 0;
+        for (int j = 0; j < 3; j++)
+          for (int i = 0; i < 3; i++) {
+            const int xx = 10 + ((sx + i * 119) >> 8), yy = (sy + j * 119) >> 8;
+            v += yy < kRows && xx < W ? full[(yy * W + xx) * 4 + c] : 0;
+          }
+        v = v * 7282 >> 16;  // / 9
+        u8 &o = g_hud[((kY + y) * W + kX + x) * 4 + c];
+        o = (u8)(v > o ? v : o);
+      }
+    }
+  mtvGear(119, kSmall, 220);
+}
 #include "nexthudmback.h"  // the M light theme
 #include "nexthudblind.h"  // v1.7: the door mirrors' lamps as light at the edge
 #include "nexthudseason.h"  // Christmas
@@ -5677,15 +5858,18 @@ void run() {
       if (cfgRead && (in.side != info.side || in.rear != info.rear || in.close != info.close || in.theme != info.theme || in.mtv != info.mtv || in.mback != info.mback) &&
           !cfgHas("nexthud_no_intro"))  // v1.1 beta: "show the intro" off: none on a theme change either  // v2.9: the car picture was changed: its entrance again (v3.38: and the theme, in its own look)
         replayAnim = in.side ? 1 : in.rear ? 3 : 2;
-      changed = changed || in.gearLine != info.gearLine || in.gearR != info.gearR || in.gauges != info.gauges;
+      changed = changed || in.gearLine != info.gearLine || in.gearR != info.gearR || in.rg != info.rg || in.gauges != info.gauges;
       for (int i = 0; i < 9; i++) {  // v2.1: the route's own lines
         in.rline[i] = (u8)cfgNum(kRtFile[i], kRtDef[i], 2);
         changed = changed || in.rline[i] != info.rline[i];
       }
       in.rmode[0] = (u8)cfgNum("nexthud_rtop_mode", 0, 1);
-      in.rmode[1] = (u8)cfgNum("nexthud_rbot_mode", 1, 2);
-      if (in.rmode[1] == 2)
-        in.gearR = in.gearR ? 3 : 2, in.rmode[1] = 1;
+      in.rmode[1] = (u8)cfgNum("nexthud_rbot_mode", 1, 1);
+      in.rg = (u8)cfgNum("nexthud_route_gauge", 0, 4);
+      if (in.rg == kRgGear)
+        in.gearR = in.gearR ? 3 : 2;
+      else if ((in.rg == kRgSport || in.rg == kRgMtv) && cfgNum("nexthud_route_style", 0, 10) != 7)
+        in.gearR = 0;  // the gear is in them
       in.speedSrc = (u8)cfgNum("nexthud_speed_src", 0, 2);
       in.learn = !cfgHas("nexthud_no_learn");
       u32 rs = cfgNum("nexthud_route_style", 0, 10);  // v3.14: route guidance: none or 0 basic, 1 the KOMBI's own arrows
@@ -6392,7 +6576,7 @@ void run() {
     else if (st.have && st.known) {  // v1.4: a route stays a route under the warning (red arrow)
       screenRoute(st, info, now);
       g_heavy = g_routeArrow == 1 || g_routeArrow == 2;  // v1.5
-      if (info.gearLine == 3 && g_routeArrow != 2)  // v3.57: not on the cards' screen (its gear at the bottom left)
+      if (info.gearR == 3 && g_routeArrow != 2)  // v3.57: not on the cards' screen (its gear at the bottom left)
         drawGearCol(12, 41, 18);  // v1.5: 3 up and closer (44, 19): D clear of the song's line
         // v3.3: the gear column at the left edge, under the distance (v3.23: x 12, inside the HUD's sight)
     }
@@ -6467,10 +6651,10 @@ void run() {
       bool cardsRoute = low && (g_routeArrow == 2 || g_routeArrow == 1);
       // v1.7.1 (the driver: "why so low?"): the floating style's at the other styles' height (was 99, beside the slim road); five lanes
       // and more beside the gear column: low as before (the outer lane's darts stand there)
-      const int fby = g_arrOn ? 54 : info.gearLine != 3 ? 58 : (st.laneOwn != 2 ? st.nl : 0) >= 5 ? 99 : 55;
+      const int fby = g_arrOn ? 54 : info.gearR != 3 ? 58 : (st.laneOwn != 2 ? st.nl : 0) >= 5 ? 99 : 55;
       if (cardsRoute && g_routeArrow == 1) {  // v1.5.1 (the driver): the sequential <<< >>> again, beside the slim road, under the darts
         if (turn == 1 || turn == 3)
-          drawBlink(false, true, info.gearLine == 3 ? 26 : 0, fby);
+          drawBlink(false, true, info.gearR == 3 ? 26 : 0, fby);
         if (turn == 2 || turn == 3)
           drawBlink(true, true, 0, fby);
       } else if (cardsRoute) {  // v3.57: edge bars there (the arrows met the way's picture)
@@ -6492,9 +6676,9 @@ void run() {
         if (turn == 2 || turn == 3)
           drawBlink(true, small, ban ? -5 : small || g_carDx ? 0 : 12, by, true);
       } else {
-        const int by = !low ? 0 : info.gearLine == 3 ? 55 : 58;  // v1.7.1: beside the gear column a little up: clear of the road's edge and a left bend's head
+        const int by = !low ? 0 : info.gearR == 3 ? 55 : 58;  // v1.7.1: beside the gear column a little up: clear of the road's edge and a left bend's head
         if (turn == 1 || turn == 3)
-          drawBlink(false, low, low && info.gearLine == 3 ? 26 : 0, by, low && g_routeM);  // v3.22: in from the gear column
+          drawBlink(false, low, low && info.gearR == 3 ? 26 : 0, by, low && g_routeM);  // v3.22: in from the gear column
         if (turn == 2 || turn == 3)
           drawBlink(true, low, 0, by, low && g_routeM);
       }

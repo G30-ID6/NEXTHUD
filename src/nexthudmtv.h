@@ -32,7 +32,10 @@ alignas(8) bool g_mtvBottom = false;  // v1.3 beta: the gauge at the bottom (the
 alignas(8) int g_mtvColMode = 2;  // v1.2 beta: the driver chose the zones (B)
 alignas(8) static const short kMtvColRpm[5] = { 0, 3000, 5000, 6000, 6800 };
 alignas(8) static const u8 kMtvCol[5][3] = { { 150, 200, 255 }, { 255, 255, 255 }, { 255, 222, 80 }, { 255, 140, 30 }, { 255, 45, 30 } };
+alignas(8) bool g_mtvLow = false;  // the route's small band: its colours sooner
+alignas(8) static const short kMtvColLow[5] = { 0, 1500, 2500, 3500, 4500 };
 void mtvTint(int rpm, int *c) {
+  const short *kMtvColRpm = g_mtvLow ? kMtvColLow : nexthud::kMtvColRpm;
   int k = 0;
   while (k < 3 && rpm >= kMtvColRpm[k + 1])
     k++;
@@ -81,10 +84,10 @@ void mtvBand(int rpm, int y0, u32 a256) {
     mtvTint(rpmEq(rpm), tw);
   alignas(8) static int zone[256][3];  // mode 2: the colour of each map value (x 31.25 rpm)
   alignas(8) static int zoneOk = 0;  // made for: 1 petrol, 2 diesel (its colours come sooner)
-  if (g_mtvColMode == 2 && zoneOk != 1 + (int)g_diesel) {
+  if (g_mtvColMode == 2 && zoneOk != 1 + (int)g_diesel + (g_mtvLow ? 2 : 0)) {
     for (int v = 0; v < 256; v++)
       mtvTint(rpmEq(v * 125 >> 2), zone[v]);
-    zoneOk = 1 + (int)g_diesel;
+    zoneOk = 1 + (int)g_diesel + (g_mtvLow ? 2 : 0);
   }
   for (int dy = 0; dy < (int)b.h; dy++) {
     int y = y0 + dy;
