@@ -12,7 +12,71 @@ BMW G30(NBT EVO, iDrive 6)의 순정 HUD에 iPhone CarPlay 길안내를 그림�
 >
 > **Android Auto(NBT-AAD)가 실행되면 충돌할 수 있음 (자동 실행 끄기 권장)**
 
-## 1. 무엇을 하는가
+## 1. 작동 모습
+
+실제 프로그램 코드를 HUD 시뮬레이터에서 돌려 만든 화면이다. 도로 이름과 노래는 예시이다.
+
+### 가. 테마별 시작 화면
+
+CarPlay를 연결하면 테마마다 다른 NEXTHUD 시작 화면이 나온다.
+
+![테마별 시작 화면](docs/img/intro.gif)
+
+### 나. HUD 테마
+
+평상시 화면이다. 깜빡이, 회전수, 기어, 시계·날짜, 노래를 보여 준다.
+
+![HUD 테마](docs/img/themes.gif)
+
+### 다. 길안내 방식
+
+네 가지 가운데 고른다. 300 m 안에 들어오면 회전 화살표로 바뀐다(거리는 바꿀 수 있다).
+
+![길안내 방식](docs/img/route.gif)
+
+### 라. 차로·유턴·회전교차로·도착
+
+가야 할 차로를 색으로 표시하고, 도착할 때는 차가 목적지로 다가간다.
+
+![차로·유턴·회전교차로·도착](docs/img/situations.gif)
+
+### 마. 길안내 중 게이지
+
+길안내 아랫줄에 스포츠 게이지, 회전수 막대, M TrackView를 넣을 수 있다.
+
+![길안내 중 게이지](docs/img/gauge.gif)
+
+### 바. 사이드미러 경고
+
+모양을 세 가지 가운데 고른다. 그쪽으로 깜빡이를 켜면 깜빡인다. **보조 표시로만** 쓴다.
+
+![사이드미러 경고](docs/img/blindspot.gif)
+
+### 사. 후진 화면
+
+뒤쪽에만 물체가 있으면 크게 확대한다.
+
+![후진 화면](docs/img/reverse.gif)
+
+### 아. 과속 경고
+
+평상시와 길안내 중에 제한속도를 빨간색으로 알린다.
+
+![과속 경고](docs/img/warning.gif)
+
+### 자. 스포츠 게이지
+
+스포츠 모드이거나 메뉴에서 켜면 토크, 회전수, 기어를 보여 준다.
+
+![스포츠 게이지](docs/img/sport.gif)
+
+### 차. 기념일 화면
+
+크리스마스와 새해에 시작 화면 대신, 또는 먼저 나온다.
+
+![기념일 화면](docs/img/season.gif)
+
+## 2. 무엇을 하는가
 
 ### 가. HUD 그림 표시
 
@@ -38,7 +102,7 @@ Media/Radio > **CarPlay 고급 설정**에서 모든 기능을 켜고 끈다. �
 1) 차량 메뉴의 **USB에서 설치 후 재시작**으로, PC나 인스톨러 없이 USB 메모리만으로 새 버전을 설치한다.
 2) USB 메모리 맨 위에 `NEXTHUD_LOG` 폴더를 만들어 꽂아 두면, 주행 로그를 그 폴더에 계속 기록한다(v1.1 beta부터 프로세스 메모리 `mem.txt`와 헤드유닛의 충돌 기록 `dumps/`도). 문제를 알릴 때 이 로그가 필요하다. 로그의 `sloginfo`에는 CarPlay Wi-Fi 비밀번호가 들어 있으니 공개된 곳에 그대로 올리지 말 것.
 
-## 2. 지원 차량
+## 3. 지원 차량
 
 | 차량 | 헤드유닛 | 상태 |
 |---|---|---|
@@ -46,7 +110,7 @@ Media/Radio > **CarPlay 고급 설정**에서 모든 기능을 켜고 끈다. �
 
 다른 차종이나 소프트웨어에서는 확인하지 않았다. 원본이 지원하는 차종과 빌드는 [원본 저장소](https://github.com/st1ng/nbtevo-carplay-advanced)를 참고한다.
 
-## 3. 설치
+## 4. 설치
 
 ### 가. 준비물
 
@@ -86,7 +150,7 @@ iDrive 6에서는 길안내(HUD) 설치가 기본값이다.
 4) 같은 폴더를 쓰는 원본 CarPlay Advanced도 함께 지워진다. 순정 파일이 처음 설치할 때의 원본과 다르면 원본 백업은 지우지 않는다.
 5) 삭제한 뒤 다시 쓰려면 처음 설치부터 해야 한다.
 
-## 4. 빌드
+## 5. 빌드
 
 > **고치기 전에 [AGENTS.md](AGENTS.md) 맨 위의 8바이트 정렬 규칙을 꼭 읽을 것.** 이 규칙을 어기면 헤드유닛이 초기화될 수 있다.
 
@@ -106,7 +170,7 @@ python3 -m unittest discover -s tests         # 테스트 (macOS / Linux, clang 
 
 변경 내역은 [CHANGELOG.md](CHANGELOG.md), 내부 동작은 [AGENTS.md](AGENTS.md)에 있다.
 
-## 5. 출처와 감사
+## 6. 출처와 감사
 
 1) **[nbtevo-carplay-advanced](https://github.com/st1ng/nbtevo-carplay-advanced)**: 이 프로젝트의 바탕. HMI 플러그인, CarPlay 길안내 해석, 설치 프로그램, 메뉴 구조를 그대로 이어받았다. 원본 기여자들에게 감사한다.
 2) **[NBT-AAD](https://github.com/Sq00ky/Supra-iDrive6-Android-Auto)** (nanaisu): HMI 플러그인 인터페이스, MOST/DSI, Ethernet KOMBI 길안내 구조(`src/kombi.h`, `src/kombitemplate.h`), 재부팅 원인 분석(PR #370)
@@ -118,7 +182,7 @@ python3 -m unittest discover -s tests         # 테스트 (macOS / Linux, clang 
 8) **[Pretendard](https://github.com/orioncactus/pretendard)** (SIL OFL 1.1): HUD 글꼴
    - 시작 화면 글꼴: **[Great Vibes](https://github.com/googlefonts/great-vibes)**, **[Montserrat](https://github.com/JulietaUla/Montserrat)**, **[Michroma](https://github.com/googlefonts/Michroma-font)** (SIL OFL 1.1), **[Syncopate](https://fonts.google.com/specimen/Syncopate)** (Apache 2.0)
 
-## 6. 라이선스
+## 7. 라이선스
 
 [PolyForm Noncommercial 1.0.0](LICENSE). 개인·취미·연구·교육 목적으로는 자유롭게 쓸 수 있으나, 판매하거나 상업 제품·서비스에 쓸 수 없다. 예외(Mapbox 그림, NBT-AAD 파일 등)와 필수 고지는 [NOTICE](NOTICE)에 있다.
 
