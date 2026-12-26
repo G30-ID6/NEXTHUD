@@ -17,8 +17,6 @@ SHORT = VERSION.replace('G30-NEXTHUD-', '').replace('-', ' ')  # "v1.6.1 beta" (
 TEXTS = {
     1: 'CarPlay Advanced Settings',
     # rows, in menu order (submenus indented)
-    2: 'Full-screen CarPlay',
-    5: 'CarPlay directions in HUD',
     18: 'HUD effects',
     19: 'Fill toward the turn',
     20: 'Blink near the turn',
@@ -253,8 +251,6 @@ LANGS = ['de', 'en-UK', 'en-US', 'es-ES', 'es-US', 'fr-CA', 'fr-FR', 'it', 'nl-N
 ZH_HANS = {
     100000: '中文',
     1: 'CarPlay 高级设置',
-    2: '全屏 CarPlay',
-    5: '在仪表和 HUD 显示 CarPlay 导航',
     18: 'HUD 效果',
     19: '临近转弯填充',
     20: '接近转弯闪烁',
@@ -289,8 +285,6 @@ ZH_HANS = {
 ZH_HANT = {
     100000: '繁體中文',
     1: 'CarPlay 進階設定',
-    2: '全螢幕 CarPlay',
-    5: '在儀表和 HUD 顯示 CarPlay 導航',
     18: 'HUD 效果',
     19: '接近轉彎時填充',
     20: '接近轉彎時閃爍',
@@ -327,8 +321,6 @@ ZH_HANT = {
 KO = {
     100000: '한국어',
     1: 'CarPlay 고급 설정',
-    2: 'CarPlay 전체 화면',
-    5: 'HUD에 CarPlay 길안내',
     6: '재시작해서 적용',
     25: 'HUD 디버그 로그',
     41: '› 차로 표시 시작 거리',

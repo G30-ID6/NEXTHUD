@@ -201,8 +201,8 @@ boot.sh (from /bin/start_screen.sh): path-manager links for the layout, carplay.
 
 | Menu row (state) | Action / model | Switch file | Applies |
 |---|---|---|---|
-| Full-screen CarPlay (20) | 5 / 12 | `fullscreen` | after Restart to apply |
-| CarPlay directions in HUD | 8 / 19 | `hud_guidance` | drawing at once; the iPhone's guidance from mm-ipod's next start |
+| (gone in v1.7.6: Full-screen CarPlay) | 5 / 12 | `fullscreen` | always off: boot.sh removes the file |
+| (gone in v1.7.6: CarPlay directions in HUD) | 8 / 19 | `hud_guidance` | always on: written by boot.sh and loadOptions; NEXTHUD on / off is `nexthud_off` |
 | HUD effects > (81) Fill toward the turn | 84 / 85 | `hud_fill` | after restart (read when the HUD starts); KOMBI (1.6.4): the red distance bar, from the next CarPlay route |
 | ... > Blink near the turn | 88 / 89 | `hud_blink` | after restart |
 | ... > Show the next turn | 151 / 152 | `hud_next` | after restart (HUD-only: the next CarPlay session); 1.5.4 |

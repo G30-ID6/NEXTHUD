@@ -23,21 +23,23 @@ void blindPlace(const Info &in, bool route, bool none, bool light, u32 now) {
   g_blKind = g_blLight ? kBlLight : route ? (g_rg == kRgSport ? kBlSgA : g_rg == kRgMtv ? kBlSgC : kBlRoute) : light ? kBlLight : g_mtv ? (in.mtvBottom ? kBlMtvLow : kBlMtv) : !gaugesOn(in) ? kBlCorner : g_mbLight || g_closeOn ? kBlGap : kBlBeside;
 }
 // v1.7.3-test3 (the driver's photo, 2026-12-26: the picture's outer lower part missing): the car's own speed line covers our corners
-// slantwise: at x 11 to row 135 is seen, at 23 to 143, from about 35 all the way down (the right side alike). So in the corners not under row 127, and
-// in the bottom row 36 px in from the side. v1.7.4: with a route's gauges: in the ring's place on that side, or beside the small band
+// slantwise: at x 11 to row 135 is seen, at 23 to 143, from about 35 all the way down (the right side alike). So in the corners not under
+// row 127, and in the bottom row 36 px in from the side. v1.7.4: with a route's gauges: in the ring's place on that side, or beside the
+// small band. v1.7.6 (the driver: "too near the edge the HUD covers it"): never nearer the side than 18 px: the turn signal's tip was not
+// seen at 11 and is at 17 (v3.60), a unit ending at 270 was cut and is whole at 256 (v3.35); it stood at 9 in four of the places
 void blindPicture(int s, int k) {  // k: its light / 256
-  alignas(8) static const short kAt[9][2] = { { 0, 0 }, { 9, 96 }, { 36, 118 }, { 18, 47 }, { 71, 103 }, { 9, 87 }, { 9, 38 }, { 32, 109 }, { 9, 98 } };  // x from the side, y
-  alignas(8) static const short kAtT[9][2] = { { 0, 0 }, { 13, 103 }, { 38, 125 }, { 24, 52 }, { 74, 108 }, { 12, 94 }, { 12, 43 }, { 35, 114 }, { 13, 104 } };  // the triangle's
+  alignas(8) static const short kAt[9][2] = { { 0, 0 }, { 18, 96 }, { 36, 118 }, { 18, 47 }, { 71, 103 }, { 18, 87 }, { 18, 38 }, { 32, 109 }, { 18, 98 } };  // x from the side, y
+  alignas(8) static const short kAtT[9][2] = { { 0, 0 }, { 21, 103 }, { 38, 125 }, { 24, 52 }, { 74, 108 }, { 21, 94 }, { 21, 43 }, { 35, 114 }, { 21, 104 } };  // the triangle's
   const short *at = g_blTri ? kAtT[g_blKind] : kAt[g_blKind];
   const BlindPic &p = g_blTri ? kBlindTri : kBlindPic;
   const Rgb amber = { 255, 158, 20 };
-  const int x0 = s ? 277 - at[0] - p.w : at[0];
+  const int x0 = s ? 277 - at[0] - p.w : at[0], y0 = at[1] + (g_blKind == kBlRoute ? 1 : 0);  // v1.7.6: a row off the road's end
   for (int y = 0; y < p.h; y++)
     for (int x = 0; x < p.w; x++) {
       const int i = y * p.w + (s ? p.w - 1 - x : x);
       const u32 a = p.px[i >> 1] >> (i & 1 ? 0 : 4) & 15;
       if (a)
-        blend256(x0 + x, at[1] + y, amber, a * 17 * (u32)k >> 8);
+        blend256(x0 + x, y0 + y, amber, a * 17 * (u32)k >> 8);
     }
 }
 void drawBlind(u32 now) {

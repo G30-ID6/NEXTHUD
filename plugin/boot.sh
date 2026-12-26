@@ -477,6 +477,29 @@ fi
 #     CarPlayMenu.manifest.disabled. Rename it back to enable it again.
 # One failed boot alone changes nothing (before, it disabled the plugin at once).
 # Only at boot: run while HmiMain3D is up (the installer's relink) it leaves the count and boot_pending alone.
+# v1.7.6 (issue #22): the picture in front of the menu row: $IMG, put out by libcpprobe.so (CPM_ICON: see src/probe.cpp). Without it the
+# manifest and the menu must not name it: noicon takes those lines out (no sed on every unit: line by line), until the next update.
+IMG=$PL/CarPlayMenu_ALL_Images.zip
+noicon() {
+  grep ImageDBFile $PL/CarPlayMenu.manifest > /dev/null 2>&1 || return 0
+  for f in CarPlayMenu.xml CarPlayMenu.manifest; do
+    while IFS= read -r l; do
+      case "$l" in
+        *'<ImageDBFile>'*|*'<imageIdModel id="478"'*) ;;
+        *'<entryButton '*' imageModel="478"'*) echo '    <entryButton action="2" id="1" model="10" text="CarPlay Advanced Settings"/>' ;;
+        *) echo "$l" ;;
+      esac
+    done < $PL/$f > $PL/$f.new
+    if [ -s $PL/$f.new ]; then mv $PL/$f.new $PL/$f; else rm -f $PL/$f.new; fi
+  done
+  log "the menu row without its picture: $1"
+}
+icon() {
+  grep ImageDBFile $PL/CarPlayMenu.manifest > /dev/null 2>&1 || return 0
+  [ -s $IMG ] && return 0
+  [ -f $PL/libcpprobe.so ] && CPM_ICON=$IMG LD_PRELOAD=$PL/libcpprobe.so /bin/cat < /dev/null > /dev/null 2>&1
+  if [ -s $IMG ]; then log "the menu row's picture put out"; else noicon "its file could not be written"; fi
+}
 guard() {
   n=0; [ -f $D/boot_strikes ] && read n < $D/boot_strikes
   case "$n" in [0-9]|[0-9][0-9]) ;; *) n=0 ;; esac
@@ -489,6 +512,7 @@ guard() {
     fi
     n=0
   fi
+  [ $n -ge 2 ] && noicon "$n failed boots in a row"  # v1.7.6: the newest thing the HMI loads goes first
   echo $n > $D/boot_strikes
   rm -f $D/boot_pending
   [ -f $PL/CarPlayMenu.manifest ] && echo 1 > $D/boot_pending
@@ -503,6 +527,7 @@ elif running HmiMain3D; then
 else
   guard
 fi
+icon
 # G30-3.9: NEXTHUD (src/nexthud.h, libcpprobe.so with NEXTHUD_RUN=1): our pictures in the G30 HUD through the picture-in-picture,
 # while CarPlay runs and the menu's "NEXTHUD on" is ticked (the loop reads the switches itself and stays idle otherwise). One loop
 # at a time (its pid file); not in safe mode. If it stops, the KOMBI worker's CarPlay arrows come back by themselves (rgkombi.cpp
@@ -541,6 +566,11 @@ relink() {
   [ -L "$2" ] && rm -f "$2"          # only an earlier path-manager link, never the real file
   [ -f "$D/$3" ] && [ -f "$D/$1" ] && ln -sP "$D/$1" "$2" && log "linked $2 -> $D/$1"
 }
+
+# v1.7.6: "Full-screen CarPlay" and "CarPlay directions in HUD" are gone from the menu (iDrive 6 has no use for the first; the second is
+# what NEXTHUD gets its route by, so it stays on: NEXTHUD's own switch is nexthud_off)
+[ -f $D/fullscreen ] && { rm -f $D/fullscreen $D/Spec_State_Merged.pbw $D/Spec_State_Merged-common.pbw; log "fullscreen: off (v1.7.6: no longer in the menu)"; }
+[ -d $D ] && [ ! -f $D/hud_guidance ] && echo 1 > $D/hud_guidance && log "hud_guidance: on (v1.7.6: always)"
 
 # Enable fullscreen: the MINI iDrive 5 layout with the wide CarPlay slot (written by the plugin, src/pbwpatch.h)
 # The HMI reads it as /opt/hmi/data/ro/... (-ro=, starter.cfg); /opt/hmi/data may not exist yet at boot, so both spellings are linked

@@ -329,6 +329,26 @@ struct Rgb {
 alignas(8) const Rgb kWhite = { 240, 240, 240 }, kCyan = { 40, 224, 255 }, kAmber = { 255, 178, 24 }, kGrey = { 120, 120, 120 },
           kRoad = { 232, 236, 240 }, kRed = { 229, 65, 61 }, kDark = { 20, 20, 20 };
 alignas(8) const Rgb kSkyBlue = { 120, 198, 255 };  // v3.47: eco pro's colour
+// v1.7.6 (another car's ADAPTIVE; the driver chose the flowing colour): its colour is no one colour: sky blue and violet in turn along the
+// columns, moving on slowly (once round in 7 s). kAdapt stands for it (and is its mean, for a light); flowAt gives a column's colour
+alignas(8) const Rgb kAdapt = { 149, 171, 253 };
+alignas(8) bool g_flowOn = false;  // drawn in this frame: the loop looks again every 120 ms
+alignas(8) u32 g_flowMs = 0;
+inline Rgb flowAt(Rgb c, int x) {
+  if (c.r != kAdapt.r || c.g != kAdapt.g || c.b != kAdapt.b)
+    return c;
+  alignas(8) static Rgb tab[210];
+  alignas(8) static bool made = false;
+  if (!made) {
+    for (int i = 0; i < 210; i++) {
+      const int v = 512 + (hud::isin(i * 12 / 7) >> 1);  // 0 .. 1024: sky blue .. violet, a fifth of white in both
+      tab[i] = { (u8)(133 + (52 * v >> 10)), (u8)(202 - (31 * v >> 10)), 253 };
+    }
+    made = true;
+  }
+  g_flowOn = true;
+  return tab[(u32)(x + 420 + (int)(210 - (g_flowMs / 33) % 210)) % 210];
+}
 alignas(8) const Rgb kSportRed = { 236, 96, 112 }, kSportRedDeep = { 196, 70, 88 };  // v3.44 / v3.47: sport's red (the car, its floor light)
 alignas(8) u32 g_arrivedUntil = 0;  // v3.43: the arrival shown after the route ended at its destination
 alignas(8) bool g_routeM = false;  // the carpet in the M colours (nexthud_route_style 10)
@@ -467,7 +487,8 @@ void pictureTint(const Pic &pc, int x0, int y0, Rgb tint) {
         continue;
       }
       u32 v = c[0] > c[1] ? (c[0] > c[2] ? c[0] : c[2]) : (c[1] > c[2] ? c[1] : c[2]);  // its brightness 0..255
-      Rgb rgb = { (u8)(tint.r * v >> 8), (u8)(tint.g * v >> 8), (u8)(tint.b * v >> 8) };
+      const Rgb tc = flowAt(tint, x0 + (int)x);
+      Rgb rgb = { (u8)(tc.r * v >> 8), (u8)(tc.g * v >> 8), (u8)(tc.b * v >> 8) };
       blend(x0 + (int)x, y0 + (int)y, rgb, 16);
     }
 }
@@ -527,9 +548,9 @@ enum { kRgOff, kRgGear, kRgSport, kRgBar, kRgMtv };
 alignas(8) u32 g_rg = 0;
 alignas(8) u32 g_blTri = 0, g_blLight = 0;  // the mirror lamp's triangle (else the car); or the light alone (nexthud_blind_pic)
 void rowBox(int &x, int &w, int y) {
-  if (!g_blSides || y < 80 || (g_blKind != kBlCorner && g_blKind != kBlRoute && g_blKind != kBlMtv))
+  if (!g_blSides || (g_blKind == kBlMtvLow ? y < 31 || y >= 68 : y < 80 || (g_blKind != kBlCorner && g_blKind != kBlRoute && g_blKind != kBlMtv)))
     return;
-  const int e = g_blKind == kBlRoute ? (g_blTri ? 63 : 67) : g_blTri ? 38 : 40, c2 = x * 2 + w;
+  const int e = g_blKind == kBlRoute ? (g_blTri ? 63 : 67) : g_blTri ? 47 : 49, c2 = x * 2 + w;
   int h2 = w;  // twice half the width
   h2 = c2 - 2 * e < h2 ? c2 - 2 * e : h2;
   h2 = 2 * (276 - e) - c2 < h2 ? 2 * (276 - e) - c2 : h2;
@@ -968,6 +989,7 @@ struct ModeLook {
 };
 // v3.34: the drive mode's kind from the car's number: 1 sport (2, 3), 2 eco pro (9), 0 comfort and the rest. v1.7.1: 1 as sport and
 // 7, 8 as eco pro: a guess by their places beside those (never seen in a log; they showed no name at all)
+inline bool modeAdaptive() { return g_driveMode == 6; }
 inline int modeKind(int m) { return m >= 1 && m <= 3 ? 1 : m >= 7 && m <= 9 ? 2 : 0; }
 ModeLook modeLook() {
   int m = g_driveMode;
@@ -1035,6 +1057,7 @@ alignas(8) bool g_swOn = false;
 // sides (1.4 s, eased in and out), its edge a soft 48 px blend with a fine glint of light along it, while the car's halo swells and
 // settles; the old colour stays outside the edge. sx: the pixel's column, R: the reach, v: the line's brightness
 inline Rgb sweepMix(int sx, Rgb nw, Rgb old, int R, u32 v) {
+  nw = flowAt(nw, sx), old = flowAt(old, sx);
   int d = sx - W / 2;
   d = d < 0 ? -d : d;
   int f = R - d;
@@ -1081,7 +1104,7 @@ Rgb closeTint(u32 now) {  // the drive mode's colour, eased
   // v3.38 (the driver: "sport and eco in richer colours, the same tones"): sport a deep ruby red, eco a sapphire blue, drawn as metal
   // (g_metal: the bright lines go towards white, a sheen)
   alignas(8) static const Rgb kCT[3] = { { 238, 242, 248 }, { 236, 96, 112 }, { 120, 198, 255 } };  // v3.44: sport kSportRed; v3.47: softer; eco sky blue (kSkyBlue, the driver: "sky blue, not blue")
-  Rgb t = kCT[modeKind(g_driveMode)];
+  Rgb t = modeAdaptive() ? kAdapt : kCT[modeKind(g_driveMode)];
   Rgb &c = g_closeTint;
   // v3.38 (the driver: "the colour should change elegantly"): a new mode's colour sweeps across the car from the left in 1.2 s, a
   // soft band of light at its edge (pictureScaled's metal: g_sw*), instead of the whole car fading at once
@@ -1466,7 +1489,7 @@ void screenIdle(const State &st, const Info &in, u32 now) {
     // v3.2: the turn signal on the car itself (the driver's drawings: left, right, hazard), lit / not every 350 ms; with the headlights
     // on, the lit car with the amber over it
     const Pic *pc = &kCarOff140;  // v3.56: unlit; its lamps over it (frontLamps)
-    floorGlow(kCarBottom - 1, 90, modeKind(g_driveMode) == 1 ? kSportRedDeep : modeKind(g_driveMode) == 2 ? kSkyBlue : kCyan, 90);  // v3.13 carpet: a soft cyan floor light (v3.44: red in sport)
+    floorGlow(kCarBottom - 1, 90, modeKind(g_driveMode) == 1 ? kSportRedDeep : modeKind(g_driveMode) == 2 ? kSkyBlue : modeAdaptive() ? kAdapt : kCyan, 90);  // v3.13 carpet: a soft cyan floor light (v3.44: red in sport)
     // v3.44: the car red in sport, sky blue in eco pro (v3.47), else its own colour
     bool sport = modeKind(g_driveMode) == 1;
     int cx0 = (W - (int)kCarOff140.w) / 2 + g_carDx;
@@ -1476,7 +1499,8 @@ void screenIdle(const State &st, const Info &in, u32 now) {
     alignas(8) static u32 bt = 0;
     alignas(8) static bool binit = false;
     bool eco = modeKind(g_driveMode) == 2;
-    Rgb want = sport ? kSportRed : eco ? kSkyBlue : white;  // v3.47: eco pro sky blue
+    const bool adapt = modeAdaptive();
+    Rgb want = sport ? kSportRed : eco ? kSkyBlue : adapt ? kAdapt : white;  // v3.47: eco pro sky blue
     if (!binit)
       binit = true, bc = want;
     if (want.r != bc.r || want.g != bc.g || want.b != bc.b)
@@ -1485,8 +1509,8 @@ void screenIdle(const State &st, const Info &in, u32 now) {
     if (el < 1400) {
       pictureSweep(*pc, cx0, kCarY, bc, bo, sweepReach(el));
       g_fastUntil = g_smoothUntil = now + 200;
-    } else if (sport || eco)
-      pictureTint(*pc, cx0, kCarY, sport ? kSportRed : kSkyBlue);
+    } else if (sport || eco || adapt)
+      pictureTint(*pc, cx0, kCarY, want);
     else
       picture(*pc, cx0, kCarY);
     frontLamps(sigPic140(g_turnNow && g_blinkLit ? g_turnNow : 0), (W - (int)kCarOff140.w) / 2 + g_carDx, kCarY, (int)kCarOff140.w, (int)kCarOff140.h, 91);  // v3.56
@@ -2980,8 +3004,8 @@ void drawLaneMarks(const State &st, int n, int zm, u32 skipMask = 0) {  // v3.43
       need = (hi - lo) / 2 * m.s >> 7;
     }
     // THE DRIVER'S RULE (2026-12-25): every lane mark ALWAYS leans along its lane, new ones too; never set one more upright.
-    if (g_markTall != 6) {  // test7: the carpet's wide road: at most 50 degrees (the driver: the turns' marks lean more; was 45, with a turn 30), in sight
-      int most = m.d * 8 * 305 >> 8, off = m.bx - m.vx, half = need < room ? need : room;
+    if (g_markTall != 6) {  // test7: the carpet's wide road: at most 57 degrees (v1.7.6: was 50, less than the lane itself over a route's gauge), in sight
+      int most = m.d * 8 * 400 >> 8, off = m.bx - m.vx, half = need < room ? need : room;
       int l8 = (g_leftIn < 36 ? 10 : 34) * 8 + half, r8 = (W - 12) * 8 - half;
       int bx = m.bx < l8 ? l8 : m.bx > r8 ? r8 : m.bx;
       m.vx += bx - m.bx, m.bx = bx;
@@ -3816,11 +3840,12 @@ void pictureScaled(const Pic &pc, int cx, int bottom, int dw, int tintMode, Rgb 
             u32 v = c[0] > c[1] ? (c[0] > c[2] ? c[0] : c[2]) : (c[1] > c[2] ? c[1] : c[2]);
             if (g_metal) {  // v3.38: metal (the close-up car): its deep colour, the brightest lines with a light sheen
               int sxp = mirror ? x0 + dw - 1 - dx : x0 + dx;
-              Rgb m = g_swOn ? sweepMix(sxp, tint, g_swOld, g_swX, v) : metalTint(tint, v);  // v3.44: from the middle out
+              Rgb m = g_swOn ? sweepMix(sxp, tint, g_swOld, g_swX, v) : metalTint(flowAt(tint, sxp), v);  // v3.44: from the middle out
               r += m.r, g += m.g, b += m.b;
               continue;
             }
-            r += tint.r * v >> 8, g += tint.g * v >> 8, b += tint.b * v >> 8;
+            const Rgb tc = flowAt(tint, mirror ? x0 + dw - 1 - dx : x0 + dx);
+            r += tc.r * v >> 8, g += tc.g * v >> 8, b += tc.b * v >> 8;
           } else
             r += c[2], g += c[1], b += c[0];
         }
@@ -4241,6 +4266,18 @@ void screenRoute(const State &st, const Info &in, u32 now) {
     } else if (have < full && g_roadHalf > 92)
       g_roadHalf = 92;  // clear of the turn signals at both sides
     g_markTall = 6;
+  }
+  if (g_blSides && g_blKind == kBlRoute && g_roadBottom > 117)
+    g_roadBottom = 117;  // v1.7.6: a row between the junction's near line and the blind spot's picture
+  // v1.7.6 (the driver: "the lanes too wide; the marks do not lean as the road does"): the basic and the M light's road narrower, and
+  // narrower still by its rows where a gauge or a line stands under it (its lanes lay at 61 degrees there, their marks at 50 at most)
+  if (g_routeArrow == 0 && !picLanes) {
+    alignas(8) static const u8 kLaneHalf[9] = { 0, 70, 92, 118, 116, 108, 108, 108, 108 };
+    if (laneInfo)
+      g_roadHalf = kLaneHalf[n];
+    const int full = kSafeBottom - kHorizon, have = g_roadBottom - kHorizon;
+    if (have < full)
+      g_roadHalf = g_roadHalf * (96 + ((int)hud::udiv((u32)(have * 256), (u32)full) * 5 >> 3)) >> 8;
   }
   // v3.68 (the driver: "the floating arrows and the route picture overlap: keep the floating ones; the lanes by colour only, not
   // painted"): in the floating style no road and no junction under the darts
@@ -5279,14 +5316,16 @@ void sportPanel(u32 now) {
 alignas(8) static const unsigned char kSweepK[24] = { 153, 152, 149, 144, 137, 129, 119, 109, 98, 87, 76, 66,
                                                        56, 47, 39, 32, 25, 20, 16, 12, 9, 7, 5, 3 };
 const int kNoSweep = -100000;
-void banDraw(const BanPic &b, int x0, int y0, u32 a16, int band, bool dim) {
+#include "nexthudmode.h"  // v1.7.6: ADAPTIVE, COMFORT+
+// tone: v1.7.6: a grey picture (one byte a pixel) in this colour (kAdapt: flowing), 0 a coloured one
+void banDraw(const BanPic &b, int x0, int y0, u32 a16, int band, bool dim, const Rgb *tone = 0) {
   if (!a16)
     return;
   for (int dy = 0; dy < (int)b.h; dy++) {
     int y = y0 + dy;
     if (y < 0 || y > 148)
       continue;
-    const unsigned char *srow = b.rgb + (u32)dy * b.w * 3, *drow = b.dim + (u32)dy * b.w;
+    const unsigned char *srow = b.rgb + (u32)dy * b.w * (tone ? 1 : 3), *drow = b.dim + (u32)dy * b.w;
     int sk = (dy * 5) >> 4;
     for (int dx = 0; dx < (int)b.w; dx++) {
       int x = x0 + dx;
@@ -5298,7 +5337,13 @@ void banDraw(const BanPic &b, int x0, int y0, u32 a16, int band, bool dim) {
         if (dm)
           q[0] = (u8)(q[0] * (256 - dm) >> 8), q[1] = (u8)(q[1] * (256 - dm) >> 8), q[2] = (u8)(q[2] * (256 - dm) >> 8);
       }
-      u32 r = srow[dx * 3], g = srow[dx * 3 + 1], bl = srow[dx * 3 + 2];
+      u32 r, g, bl;
+      if (tone) {
+        const u32 v = srow[dx];
+        const Rgb t = flowAt(*tone, x);
+        r = t.r * v >> 8, g = t.g * v >> 8, bl = t.b * v >> 8;
+      } else
+        r = srow[dx * 3], g = srow[dx * 3 + 1], bl = srow[dx * 3 + 2];
       if (!(r | g | bl))
         continue;
       if (band != kNoSweep) {  // the light sweep: a soft slant band pushing the lit parts towards white
@@ -5320,7 +5365,7 @@ void banDraw(const BanPic &b, int x0, int y0, u32 a16, int band, bool dim) {
 void modeBanner(u32 el, int kind, const ModeLook &ml) {
   (void)ml;
   if (kind == 1) {  // SPORT
-    const BanPic &b = kBanSport;
+    const BanPic &b = g_driveMode == 2 ? kBanSportP : kBanSport;  // v1.7.6: SPORT+ by its own name
     u32 a = 16;
     int off = 0;
     if (el > 2200)
@@ -5344,7 +5389,9 @@ void modeBanner(u32 el, int kind, const ModeLook &ml) {
       band = -30 + (int)(el - 380) * ((int)b.w + 60) / 620;
     banDraw(b, x, y, a, band, true);
   } else {  // COMFORT / ECO PRO
-    const BanPic &b = kind == 2 ? kBanEco : kBanComfort;
+    alignas(8) static const Rgb kCool = { 226, 238, 255 };
+    const Rgb *tone = modeAdaptive() ? &kAdapt : g_driveMode == 5 ? &kCool : 0;  // v1.7.6: their own names (both showed COMFORT)
+    const BanPic &b = kind == 2 ? kBanEco : modeAdaptive() ? kBanAdaptive : g_driveMode == 5 ? kBanComfortP : kBanComfort;
     u32 a = 16;
     int rise = 0;
     if (el < 400) {
@@ -5356,7 +5403,7 @@ void modeBanner(u32 el, int kind, const ModeLook &ml) {
     int band = kNoSweep;
     if (el >= 500 && el < 1200)
       band = -30 + (int)(el - 500) * ((int)b.w + 60) / 700;
-    banDraw(b, x, y, a, band, true);
+    banDraw(b, x, y, a, band, true, tone);
   }
 }
 const int kRevCx = 138, kRevCy = 74;
@@ -5468,6 +5515,7 @@ void sportStripMtv(u32 now) {
         o = (u8)(v > o ? v : o);
       }
     }
+  mtvDigits(g_mtvRpm, 45, 101, 184, 92, 11 * 16, true, 256);
   mtvGear(119, kSmall, 220);
 }
 #include "nexthudmback.h"  // the M light theme
@@ -5804,7 +5852,7 @@ void run() {
       // v3.71 (the driver: "the left's blinking unlike the right's: make it real"): with a signal on, the loop wakes at the lamp's
       // next change (it slept 250 ms between, so on and off came up to 250 ms late, each blink a different length)
       u32 n0 = nowMs();
-      u32 gap = (int)(n0 - g_smoothUntil) < 0 ? 40u : (int)(n0 - g_fastUntil) < 0 ? fastGap() : 250u;
+      u32 gap = (int)(n0 - g_smoothUntil) < 0 ? 40u : (int)(n0 - g_fastUntil) < 0 ? fastGap() : g_flowOn ? 120u : 250u;
       if (g_lampWake && (int)(g_lampWake - n0) > 0 && g_lampWake - n0 < gap)
         gap = g_lampWake - n0 < 10 ? 10u : g_lampWake - n0;
       else if (g_lampWake && (int)(g_lampWake - n0) <= 0 && gap > 10)
@@ -6424,6 +6472,7 @@ void run() {
       tPost = now;
     }
     g_scrolling = false;
+    g_flowOn = false, g_flowMs = now;
     g_roadBottom = kSafeBottom;
     g_roadHalf = kRoadHalf;
     alignas(8) static char testStep[160];
@@ -6687,7 +6736,9 @@ void run() {
         if (turn == 2 || turn == 3)
           drawBlink(true, small, ban ? -5 : small || g_carDx ? 0 : 12, by, true);
       } else {
-        const int by = !low ? 0 : info.gearR == 3 ? 55 : 58;  // v1.7.1: beside the gear column a little up: clear of the road's edge and a left bend's head
+        // v1.7.6: over a route's gauge the road is short and its junction high: up, clear of the crossing road's lines
+        const bool gauge = info.rg == kRgSport || info.rg == kRgBar || info.rg == kRgMtv;
+        const int by = !low ? 0 : gauge ? 47 : info.gearR == 3 ? 53 : 58;  // v1.7.1: beside the gear column a little up: clear of the road's edge and a left bend's head
         if (turn == 1 || turn == 3)
           drawBlink(false, low, low && info.gearR == 3 ? 26 : 0, by, low && g_routeM);  // v3.22: in from the gear column
         if (turn == 2 || turn == 3)
@@ -6701,7 +6752,7 @@ void run() {
       drawTimed(nowMs() - tDraw0, now);  // v3.52: the streams' frames only (the still screens cost next to nothing)
     bool moving = !shown && !(st.have && st.known) && info.side && info.wheels && rolling;  // the side view's wheels turning
     bool marching = !blinkW && st.have && st.known;  // v1.0 AR: the route's chevrons move every 500 ms
-    u32 gap = (int)(now - g_smoothUntil) < 0 ? 40u : (int)(now - g_fastUntil) < 0 ? fastGap() : blinkW || moving || g_scrolling || turn >= 1 || revOn ? 250u : marching ? 500u : 400u;  // v3.20: 80 ms for the AR chevrons' stream  // v3.18: the reverse view's sensors every 250 ms  // v1.2: a scrolling line every 250 ms too  // v1.0: the blink and the wheels every 250 ms, the chevrons 500 ms
+    u32 gap = (int)(now - g_smoothUntil) < 0 ? 40u : (int)(now - g_fastUntil) < 0 ? fastGap() : g_flowOn ? 120u : blinkW || moving || g_scrolling || turn >= 1 || revOn ? 250u : marching ? 500u : 400u;  // v3.20: 80 ms for the AR chevrons' stream  // v3.18: the reverse view's sensors every 250 ms  // v1.2: a scrolling line every 250 ms too  // v1.0: the blink and the wheels every 250 ms, the chevrons 500 ms
     if ((h != lastHash && now - tPost >= gap) || now - tPost >= 5000) {
       if (!g_out.presentRaw(g_hud, ++seq)) {
         if (++postFails < 3) {  // G30-3.10: one refused post is not the end: twice more first

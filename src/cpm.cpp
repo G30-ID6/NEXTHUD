@@ -331,6 +331,17 @@ void loadOptions() {
     optPath(i, p, sizeof p);
     g_options[i].on = flagGet(p);
   }
+  // v1.7.6 (the driver: "not for iDrive 6"): both rows are gone from the menu. Full screen: off for good (boot.sh takes its file and
+  // links away). The directions: on for good, NEXTHUD's own switch (nexthud_off) stays: without this file mm-ipod runs without
+  // librghook.so and the iPhone sends no route at all.
+  g_options[OPT_FS].on = false;
+  if (!g_options[OPT_HUD].on) {
+    g_options[OPT_HUD].on = true;
+    optPath(OPT_HUD, p, sizeof p);
+    mkdir(kCfgDir, 0777);
+    flagSet(p, true);
+    logLine("CarPlayMenu: hud_guidance was off: on (v1.7.6: its row is gone; NEXTHUD on / off is in the NEXTHUD page)");
+  }
   snprintf(p, sizeof p, "%s/media_gestures", kCfgDir);
   g_media = flagGet(p);
   snprintf(p, sizeof p, "%s/touchpad_tilts", kCfgDir);
@@ -3438,6 +3449,8 @@ bool appOnInit(bmw::PluginApp *self) {
   for (int i = 0; i < OPT_N; i++) {
     if (kHudOnly && !inHudMenu(i))
       continue;  // rows the HUD-only menu does not have
+    if (i == OPT_FS || i == OPT_HUD)
+      continue;  // v1.7.6: no rows any more
     bmw::ActionDelegate d;
     d.object = self;
     d.stub = stubs[i];
@@ -3559,7 +3572,7 @@ bool appOnInit(bmw::PluginApp *self) {
   bool ok = self->onInit();  // non-virtual call = the base implementation
   cdsStart(self);  // v3.0: the car data for NEXTHUD (CDS), 1.5 s later on the plugin thread
   for (int i = 0; i < OPT_N; i++)
-    if (!kHudOnly || inHudMenu(i))
+    if (i != OPT_FS && i != OPT_HUD && (!kHudOnly || inHudMenu(i)))
       self->updateModel(g_options[i].model, g_options[i].on);
   int lv = sensLevel(padMm());
   for (int k = 0; k < 3; k++)

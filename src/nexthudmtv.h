@@ -22,6 +22,7 @@ void fadeSides(int x, int w, int y, int h, int fw) {
     }
 }
 void mtvGear(int gy, const Font &f = kBig, int right = 258);
+#include "nexthudmtvnum.h"  // v1.7.6: the figures' masks
 #include "nexthudmtvdart.h"  // the band for a diesel: 0 .. 6
 
 // ---- idle: the rev band and the gear ---------------------------------------------------------------------------------------------
@@ -117,6 +118,68 @@ void mtvBand(int rpm, int y0, u32 a256) {
     }
   }
 }
+// v1.7.6 (issue #21; the driver chose "larger the nearer", in the gauge's own figures): a figure every 1000 rpm, drawn by the program
+// (tools/mtv_digits.py: the masks, and the band's pictures without their figures). The nearer to the engine speed the larger; the
+// nearest in the zone's colour (light blue, yellow, red); those passed brighter than those ahead
+struct MtvAt { short x, y; };  // a figure's middle in the band's picture (at its small size; it grows down from its top)
+alignas(8) static const MtvAt kMtvAtP[9] = { { 18, 55 }, { 38, 38 }, { 60, 24 }, { 90, 20 }, { 118, 20 }, { 149, 20 }, { 180, 20 }, { 211, 20 }, { 242, 20 } };
+alignas(8) static const MtvAt kMtvAtD[7] = { { 18, 55 }, { 38, 38 }, { 60, 24 }, { 103, 20 }, { 150, 20 }, { 197, 20 }, { 243, 20 } };
+// figure d, h16 / 16 px tall, its middle at cx16, its top at ty16 (1/16 px)
+void mtvDigit(int d, int cx16, int ty16, int h16, const int *bgr, u32 a256) {
+  const int gw = kMtvNum[d].w, gh = kMtvNumH;
+  const u8 *px = kMtvNumPx + kMtvNum[d].off;
+  const int inv = (int)hud::udiv((u32)gh << 16, (u32)h16);   // the mask's px for 1/16 px drawn, x 65536
+  const int w16 = (int)hud::udiv((u32)(gw * h16), (u32)gh), x016 = cx16 - (w16 >> 1);
+  for (int y = ty16 >> 4; y <= (ty16 + h16) >> 4; y++)
+    for (int x = x016 >> 4; x <= (x016 + w16) >> 4; x++) {
+      if (x < 7 || x > 269 || y < 0 || y > 148)
+        continue;
+      int v = 0;
+      for (int j = 0; j < 4; j++)
+        for (int i = 0; i < 4; i++) {
+          const int sx = x * 16 + i * 4 + 2 - x016, sy = y * 16 + j * 4 + 2 - ty16;
+          if (sx < 0 || sy < 0)
+            continue;
+          const int mx = sx * inv >> 16, my = sy * inv >> 16;
+          if (mx < gw && my < gh)
+            v += px[my * gw + mx];
+        }
+      v = (v >> 4) * (int)a256 >> 8;
+      v += v >> 7;  // 0 .. 256
+      if (!v)
+        continue;
+      u8 *q = g_hud + (y * W + x) * 4;
+      for (int c = 0; c < 3; c++)
+        q[c] = (u8)(q[c] + ((bgr[c] - (int)q[c]) * v >> 8));
+    }
+}
+// the band's top-left (x0, y0), its scale / 256; the figures' small and large size (1/16 px); low: the route's colours (sooner)
+void mtvDigits(int rpm, int x0, int y0, int scale, int small16, int big16, bool low, u32 a256) {
+  const int n = g_diesel ? 6 : 8, eq = rpmEq(rpm);
+  const MtvAt *at = g_diesel ? kMtvAtD : kMtvAtP;
+  int hi = rpm - (g_diesel ? 4000 : 5700);  // over the gear a little smaller
+  hi = hi < 0 ? 0 : hi > 700 ? 700 : hi;
+  const int big = big16 - hi * (big16 / 5) / 700;
+  alignas(8) static const u8 kHot[3][3] = { { 255, 200, 80 }, { 40, 190, 255 }, { 40, 60, 255 } };  // BGR
+  const u8 *hot = kHot[g_mtvOver > 128 || eq >= (low ? 4000 : 6500) ? 2 : eq >= (low ? 2500 : 5000) ? 1 : 0];
+  for (int k = 0; k <= n; k++) {
+    int d = rpm - k * 1000;
+    d = d < 0 ? -d : d;
+    int t = d < 150 ? 256 : d > 2150 ? 0 : (2150 - d) * 256 / 2000;
+    t = t * (256 + t) >> 9;
+    const int h = small16 + ((big - small16) * t >> 8), grow = h - small16;
+    const int near = d < 420 ? 256 : d > 580 ? 0 : (580 - d) * 256 / 160;
+    const int grey = k * 1000 <= rpm ? 220 : 165;
+    alignas(8) int c[3];
+    for (int i = 0; i < 3; i++)
+      c[i] = grey + ((hot[i] - grey) * near >> 8);
+    int cx = x0 * 16 + (at[k].x * scale >> 4);
+    const int ty = y0 * 16 + (at[k].y * scale >> 4) - (small16 >> 1);
+    // each grows away from its neighbour and from the band's bend
+    cx += k == 2 ? grow * 5 / 8 : k == 3 && !g_diesel ? grow / 2 : k < 2 ? grow / 8 : k == n ? -(grow / 5) : 0;
+    mtvDigit(k, cx, ty, h, c, a256);
+  }
+}
 // the gear under the band's 8, right-aligned at x 258: D (or M, light blue, in manual) and the gear's number as large; P / N alone
 void mtvGear(int gy, const Font &f, int right) {
   alignas(8) char l[2] = { 0, 0 }, g[2] = { 0, 0 };
@@ -149,6 +212,7 @@ void mtvIdle(const State &st, const Info &in, u32 now) {
   if (in.mtvBottom) {  // v1.3 beta (the driver): the gauge at the bottom (ending above row ~140, the HUD's sight there), the info
     // lines at the top (inside the turn signals' arrows, which come to the top corners), the gear small under the gauge's right end
     mtvBand(g_mtvRpm, 78, 256);
+    mtvDigits(g_mtvRpm, 10, 78, 256, 120, 15 * 16, false, 256);
     u32 n;
     if (!warnLine(44, 178, 2)) {
       n = lineItems(st, in, 1, nullptr, nullptr);
@@ -166,6 +230,7 @@ void mtvIdle(const State &st, const Info &in, u32 now) {
     return;
   }
   mtvBand(g_mtvRpm, 20, 256);
+  mtvDigits(g_mtvRpm, 10, 20, 256, 120, 15 * 16, false, 256);
   u32 n;
   if (!warnLine(20, 237, kInfoY)) {  // v1.5: the warning in the top line's place
     n = lineItems(st, in, 1, nullptr, nullptr);

@@ -3,14 +3,14 @@
      (focus ID 8195 of ST_Ent_Selection, state 20) with the HMI's "entry button everywhere": applicationType Custom + insertStateID
      + insertAfterFocusID. Options are checkboxes (raAction + raBoolModel), submenus are buttons with an hmiAction, the sensitivity
      levels radio buttons (raBoolModel, set by the plugin). Texts in CarPlayMenu_ALL_Texts.zip (src/texts.py).
-       G30-3.0 (a G30 menu): 20 CarPlay Advanced Settings: Full-screen CarPlay, CarPlay directions in HUD, Lane row from >,
+       G30-3.0 (a G30 menu): 20 CarPlay Advanced Settings: (v1.7.6: Full-screen CarPlay and CarPlay directions in HUD gone) Lane row from >,
           HUD info without a route >, HUD debug log, Update from USB >, Previous version >, Restart to apply (G30-3.0: Lane row moves
           toward the turn, Lane row under the car's warning, Redraw after a warning and Lane position as before gone: fixed in rgkombi.cpp)
        283, 303, 323, 347  HUD info without a route; 402  Update from USB (install from the USB stick and restart);
        407  Previous version (go back to the version before and restart): update.sh -->
 <pluginApps>
   <pluginApp applicationType="Custom" insertStateID="20" insertAfterFocusID="8195" text="CarPlay Advanced Settings" textModel="10">
-    <entryButton action="2" id="1" model="10" text="CarPlay Advanced Settings"/>
+    <entryButton action="2" id="1" imageModel="478" model="10" text="CarPlay Advanced Settings"/>
     <actions>
       <raAction id="369"/>
       <hmiAction id="400" target="402"/>
@@ -27,8 +27,6 @@
           <hmiAction id="4" target="20"/>
         </actions>
       </combinedAction>
-      <raAction id="5"/>
-      <raAction id="8"/>
       <raAction id="9"/>
       <raAction id="6"/>
       <raAction id="61"/>
@@ -270,12 +268,9 @@
       <textIdModel id="1219" textId="208"><synonyms/></textIdModel>
       <textIdModel id="1220" textId="209"><synonyms/></textIdModel>
       <textIdModel id="1221" textId="210"><synonyms/></textIdModel>
+      <imageIdModel id="478" imageId="56001"/>
       <textIdModel id="10" textId="1"><synonyms/></textIdModel>
-      <textIdModel id="11" textId="2"><synonyms/></textIdModel>
-      <raBoolModel id="12"/>
       <textIdModel id="42" textId="9"><synonyms/></textIdModel>
-      <textIdModel id="15" textId="5"><synonyms/></textIdModel>
-      <raBoolModel id="19"/>
       <textIdModel id="16" textId="6"><synonyms/></textIdModel>
       <textIdModel id="13" textId="3"><synonyms/></textIdModel>
       <raBoolModel id="17"/>
@@ -692,8 +687,6 @@
         <components>
           <button action="414" id="416" model="830" text=""/>
           <button action="1112" id="1113" model="1114" text=""/>
-          <checkbox action="5" id="21" model="12" text="" textModel="11"/>
-          <checkbox action="8" id="24" model="19" text="" textModel="15"/>
           <button action="1364" id="1368" model="1367" text=""/>
           <button action="9" id="25" model="16" text=""/>
         </components>

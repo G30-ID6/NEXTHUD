@@ -17,6 +17,9 @@
 //       reboot, then "synced". The installer's flush on a unit without the sync command. Nothing else runs (no probe, no network).
 //   NEXTHUD_RUN=1 LD_PRELOAD=libcpprobe.so /bin/cat
 //       G30-3.9: NEXTHUD, our pictures in the G30 HUD through the picture-in-picture (src/nexthud.h); started by boot.sh at boot.
+//   CPM_ICON=<path> LD_PRELOAD=libcpprobe.so /bin/cat
+//       v1.7.6 (issue #22): writes the menu row's picture (CarPlayMenu_ALL_Images.zip, from src/menu_icon.png by build.sh) to <path>.
+//       An update.sh of v1.7.5 and before copies only the files it knows, so the picture travels in this library and boot.sh puts it out.
 //   CPM_KOMBI_ADDR=a.b.c.d:port   another KOMBI address (tests)
 #ifdef KOMBI_HOST
 #include <dlfcn.h>
@@ -158,6 +161,27 @@ void clearMost(const char *pid) {
 #endif
 }
 
+#ifndef KOMBI_HOST
+#include "../out/icon.inc"  // kIconZip, aligned (build.sh)
+// CPM_ICON: the picture's file, whole or not at all; 0 = there
+int putIcon(const char *to) {
+  alignas(8) static char path[200];
+  unsigned n = 0;
+  while (to[n] && n + 1 < sizeof path)
+    path[n] = to[n], n++;
+  path[n] = 0;
+  int fd = open(path, 1 | 0x100 | 0x200, 0644);  // QNX: O_WRONLY | O_CREAT | O_TRUNC
+  if (fd < 0)
+    return 1;
+  long w = write(fd, kIconZip, sizeof kIconZip);
+  close(fd);
+  if (w == (long)sizeof kIconZip)
+    return 0;
+  unlink(path);
+  return 1;
+}
+#endif
+
 // v3.27: CPM_DF="path path ..": for each, the free and total space. QNX's struct statvfs64: two unsigned longs (f_bsize, f_frsize),
 // then 64-bit f_blocks, f_bfree, f_bavail; statvfs (32-bit counts) as a fallback. The first 40 bytes go out raw too, in case the
 // layout is another. The buffer 8-aligned (info15/16: SIGBUS on a misaligned buffer handed to the system).
@@ -233,6 +257,11 @@ __attribute__((constructor)) void cpProbe() {
     diskFree(dfp);
     _exit(0);
   }
+#ifndef KOMBI_HOST
+  const char *ic = getenv("CPM_ICON");
+  if (ic && *ic)
+    _exit(putIcon(ic));
+#endif
   const char *pid = getenv("CPM_CLEAR");
   if (pid && *pid) {
     clearKombi(pid);
