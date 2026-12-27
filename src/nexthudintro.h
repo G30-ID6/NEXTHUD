@@ -428,7 +428,7 @@ void ivRev(int t, bool low) {
       }
   }
   if (t > 3700)  // v1.7.6: the band's figures (drawn by the program now), coming in where the screen after it has them
-    mtvDigits(n, 10, y0, 256, 120, 15 * 16, false, (u32)((seaU(3700, 4250, t) >> 2) * (256 - f) >> 8));
+    mtvDigits(n, 10, y0, 256, 120, 15 * 16, (u32)((seaU(3700, 4250, t) >> 2) * (256 - f) >> 8));
   if (t < 3600) {  // the needle
     const int h = hud::udiv(n * 1024, top), a16 = 180 * 16 - (h * 180 >> 6), c = ivSin(a16 + 90 * 16), s = ivSin(a16), k = (256 - (seaU(3000, 3400, t) >> 2)) * on >> 8;
     P8 n0 = { cx * 8 + (c * 272 >> 10), cy * 8 - (s * 272 >> 10) }, n1 = { cx * 8 + (c * 520 >> 10), cy * 8 - (s * 520 >> 10) };

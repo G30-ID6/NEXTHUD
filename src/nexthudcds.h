@@ -81,6 +81,125 @@ alignas(8) int g_rpm = -1, g_torque = -1;  // v3.21: engine.RPMSpeed, engine.tor
 alignas(8) bool g_torqueOk = false;
 alignas(8) u32 g_gtStart = 0;  // v3.50: the gear lever test's start (CLOCK_MONOTONIC ms, the car file's "gtest"), 0 none  // v3.36: the torque came (a value of -1 is a value)
 
+// v1.7.7 (issue #26): what NEXTHUD sees of the car data, on the disk beside CarPlayMenu's own notes (<settings>/nexthud_car.log)
+alignas(8) bool g_carFileOk = false;
+void carStateNote(const char *what) {
+  logLine(what);
+  alignas(8) static u32 n = 0;
+  if (++n > 20)
+    return;
+  alignas(8) char p[128], b[320];
+  snprintf(p, sizeof p, "%s/nexthud_car.log", kCfgDirs[0]);
+  const char *pl = "/var/opt/hmi/data/rw/Plugins/CarPlayMenu/";
+  alignas(8) static char f1[128], f2[128], t[8];
+  snprintf(f1, sizeof f1, "%sCarPlayMenu.manifest", pl);
+  snprintf(f2, sizeof f2, "%slibCarPlayMenu.so", pl);
+  alignas(8) Ts wall = { 0, 0 };
+  const u32 w = g_clock && g_clock(0, &wall) == 0 ? (u32)wall.sec + 9 * 3600 : 0, d = w % 86400u;
+  int l = snprintf(b, sizeof b, "day %u %02u:%02u:%02u up %u s: %s (manifest %s, library %s, safe mode %s, failed starts %s, car data switch %s)\n", w / 86400u, d / 3600,
+                   d / 60 % 60, d % 60, nowMs() / 1000, what, readFile(f1, t, sizeof t) > 0 ? "there" : "MISSING", readFile(f2, t, sizeof t) > 0 ? "there" : "MISSING",
+                   cfgHas("safe_mode") ? "ON" : "off", cfgHas("boot_pending") ? "this one not yet counted good" : "none", cfgHas("nexthud_no_cds") ? "OFF" : "on");
+  if (l <= 0)
+    return;
+  if (l >= (int)sizeof b)
+    l = (int)sizeof b - 1;
+  int fd = open(p, 0x109, 0666);  // O_WRONLY | O_CREAT | O_APPEND
+  if (fd >= 0) {
+    write(fd, b, (u32)l);
+    close(fd);
+  }
+}
+void carMissing(u32 now) {  // every pass: no car file 40 s after our start: the menu's plugin did not start (its values, the lamps: none)
+  alignas(8) static u32 t0 = 0, look = 0;
+  alignas(8) static bool told = false;
+  if (!t0)
+    t0 = now ? now : 1;
+  if (now - look < 2000)
+    return;
+  look = now;
+  if (g_carFileOk) {
+    if (told)
+      carStateNote("NEXTHUD: the car data came after all");
+    told = false;
+  } else if (!told && now - t0 > 40000) {
+    alignas(8) static char b[32];
+    const int n = readFile("/dev/shmem/nexthud.car", b, sizeof b);
+    if (n > 0 && startsWith(b, "nexthud-car 1"))
+      return;
+    told = true;
+    carStateNote(n <= 0 ? "NEXTHUD: no car data file: the menu's plugin does not run or did not get that far" : "NEXTHUD: the car data file cannot be read");
+  }
+}
+void utf8Cut(char *d, u32 cap, const char *s) {  // a copy cut between two characters
+  u32 n = 0;
+  while (s[n] && n + 1 < cap)
+    d[n] = s[n], n++;
+  if (s[n])
+    while (n && ((u8)s[n] & 0xC0) == 0x80)
+      n--;
+  d[n] = 0;
+}
+// v1.7.7 (issue #26): the car's own music, when CarPlay plays none: the song (USB, Bluetooth) or the radio's station in the song's place.
+// It counts only when it changed after CarPlay last played (a station left from before is not what one hears)
+void carMedia(State &st, u32 now) {
+  alignas(8) static u32 tCp = 0, look = 0, t = 0;
+  alignas(8) static int kind = 0;
+  alignas(8) static char song[96], artist[96];
+  if ((st.play == 1 || st.play == 3 || st.play == 4 || st.play == 255) && st.song[0]) {
+    tCp = now ? now : 1;
+    return;
+  }
+  if (now - look >= 700 || !look) {
+    look = now ? now : 1;
+    alignas(8) static char b[700];
+    const int n = readFile("/dev/shmem/nexthud.media", b, sizeof b);
+    if (n > 0 && startsWith(b, "nexthud-media 1")) {
+      const int k = carNum(b, "kind"), f = carNum(b, "freq");
+      u32 tt = 0;
+      bool whole = false;
+      alignas(8) static char v[3][160];
+      v[0][0] = v[1][0] = v[2][0] = 0;
+      for (const char *l = b; *l;) {
+        const int w = startsWith(l, "title ") ? 0 : startsWith(l, "artist ") ? 1 : startsWith(l, "station ") ? 2 : -1;
+        if (startsWith(l, "end"))
+          whole = true;
+        if (startsWith(l, "t "))
+          tt = (u32)toInt(l + 2);
+        if (w >= 0) {
+          const char *q = l + (w == 0 ? 6 : w == 1 ? 7 : 8);
+          u32 i = 0;
+          while (q[i] && q[i] != '\n' && i + 1 < sizeof v[0])
+            v[w][i] = q[i], i++;
+          v[w][i] = 0;
+        }
+        while (*l && *l != '\n')
+          l++;
+        if (*l)
+          l++;
+      }
+      if (whole && (tt != t || k != kind)) {
+        kind = k, t = tt;
+        alignas(8) char hz[24];
+        hz[0] = 0;
+        if (f >= 60000 && f < 200000)  // kHz: FM 87.5 .. 108 MHz, else AM
+          snprintf(hz, sizeof hz, "%d.%d MHz", f / 1000, f / 100 % 10);
+        else if (f >= 100 && f < 30000)
+          snprintf(hz, sizeof hz, "%d kHz", f);
+        utf8Cut(song, sizeof song, kind == 1 ? v[0] : v[2][0] ? v[2] : hz);
+        utf8Cut(artist, sizeof artist, kind == 1 ? v[1] : v[2][0] ? hz : "");
+        alignas(8) char m[260];
+        snprintf(m, sizeof m, "nexthud: the car's own music: %s: %s / %s", kind == 1 ? "a song" : kind == 2 ? "the radio" : "none", song, artist);
+        logLine(m);
+      }
+    }
+  }
+  if (!kind || !song[0] || (tCp && (int)(t - tCp) <= 0))
+    return;
+  memcpy(st.song, song, sizeof st.song);
+  memcpy(st.artist, artist, sizeof st.artist);
+  st.play = 1;
+}
+
 // read the car file (every 100 ms), set g_gear / g_lights, log what changed (the first 60 changes)
 void carRead(u32 now) {
   static u32 nextRead = 0, logged = 0;
@@ -98,6 +217,27 @@ void carRead(u32 now) {
       whole = true;
   if (!whole)
     return;
+  {  // v1.7.7 (issue #26): the beat: CarPlayMenu writes the file every 2 s; standing still for 10 s (that thread gone): nothing known
+    alignas(8) static int beatWas = -1;
+    alignas(8) static u32 tBeat = 0;
+    alignas(8) static bool stale = false;
+    const int bt = carNum(b, "beat");
+    if (bt != beatWas || !tBeat)
+      beatWas = bt, tBeat = now ? now : 1;
+    const bool old = bt >= 0 && now - tBeat > 10000;
+    if (old != stale) {
+      stale = old;
+      carStateNote(old ? "NEXTHUD: the car data stands still (CarPlayMenu no longer writes it)" : "NEXTHUD: the car data goes on");
+    }
+    g_carFileOk = !old;
+    if (old) {
+      g_gear = '-', g_carTurn = 0, g_carTurnOnMs = 0, g_brake = false, g_rpm = -1, g_carSpeed = -1, g_carGear = -1;
+      g_lamp[0] = g_lamp[1] = 0;
+      for (int i = 0; i < 6; i++)
+        g_pdcF[i] = g_pdcR[i] = -1;
+      return;
+    }
+  }
   int t = carNum(b, "turn"), h = carNum(b, "head"), br = carNum(b, "brights"), pk = carNum(b, "parking"), g = carNum(b, "gear");
   {  // v3.50: the gear lever test's start (CarPlayMenu's menu button; 0 none)
     int gs = carNum(b, "gtest");

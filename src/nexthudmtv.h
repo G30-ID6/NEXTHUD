@@ -29,24 +29,9 @@ void mtvGear(int gy, const Font &f = kBig, int right = 258);
 alignas(8) int g_mtvRpm = 0;
 alignas(8) bool g_mtvBottom = false;  // v1.3 beta: the gauge at the bottom (the intro's band sweep ends where the idle screen has it)
 // the light's colour by the engine speed (the driver: "the gauge's colour changing with the rpm"): light blue, white, yellow, orange,
-// red; mode 1: the whole lit part by the engine speed, 2: each part by its own place on the band (zones)
-alignas(8) int g_mtvColMode = 2;  // v1.2 beta: the driver chose the zones (B)
-alignas(8) static const short kMtvColRpm[5] = { 0, 3000, 5000, 6000, 6800 };
-alignas(8) static const u8 kMtvCol[5][3] = { { 150, 200, 255 }, { 255, 255, 255 }, { 255, 222, 80 }, { 255, 140, 30 }, { 255, 45, 30 } };
-alignas(8) bool g_mtvLow = false;  // the route's small band: its colours sooner
-alignas(8) static const short kMtvColLow[5] = { 0, 1500, 2500, 3500, 4500 };
-void mtvTint(int rpm, int *c) {
-  const short *kMtvColRpm = g_mtvLow ? kMtvColLow : nexthud::kMtvColRpm;
-  int k = 0;
-  while (k < 3 && rpm >= kMtvColRpm[k + 1])
-    k++;
-  int span = kMtvColRpm[k + 1] - kMtvColRpm[k];
-  int t = rpm - kMtvColRpm[k];
-  t = t < 0 ? 0 : t > span ? span : t;
-  int f = (int)hud::udiv((u32)t * 256u, (u32)span);  // 0 .. 256
-  for (int i = 0; i < 3; i++)
-    c[i] = kMtvCol[k][i] + ((kMtvCol[k + 1][i] - kMtvCol[k][i]) * f >> 8);
-}
+// red: each part by its own place on the band (v1.2 beta: zones); the colours of each drive mode: kMoodCol
+alignas(8) static const short kMtvColRpm[5] = { 0, 2000, 3500, 4500, 5500 };  // v1.7.7 (the driver): lower, was 3000, 5000, 6000, 6800; a diesel: 1500, 2600, 3400, 4100 (rpmEq)
+alignas(8) bool g_mtvLow = false;  // the route's small band (v1.7.7, issue #25: its colours at the same engine speeds as the large one's)
 // v1.4 (the driver: "the gauge red while speeding"; of the two he saw, the lit part alone): over the limit of a warning (the car's
 // or a camera's, as the menu says; a warning with no limit, or no speed known: its own colours), the lit part turns red in 0.2 s, its brightness
 // breathing every 0.6 s; back to its own colours in 0.25 s. The unlit part, the gear and the lines stay as they are
@@ -76,19 +61,164 @@ void mtvOverStep(bool over, u32 now) {
     g_fastUntil = now + 200;
   }
 }
+// v1.7.7 (another driver's idea; of three the driver chose "the light, the rim and a soft glow"): the gauge in the drive mode's mood:
+// comfort as it was, sport orange to red, eco pro blue to turquoise, adaptive the flowing sky blue and violet; high revs orange and red
+// in every one. A change runs over the band from the left to the right. The small one during a route too
+alignas(8) static const u8 kMoodCol[5][5][3] = {
+  { { 150, 200, 255 }, { 255, 255, 255 }, { 255, 222, 80 }, { 255, 140, 30 }, { 255, 45, 30 } },
+  { { 255, 176, 92 }, { 255, 132, 48 }, { 255, 88, 30 }, { 255, 52, 26 }, { 255, 22, 22 } },
+  { { 40, 160, 255 }, { 50, 205, 255 }, { 110, 240, 225 }, { 255, 200, 60 }, { 255, 90, 30 } },
+  { { 150, 170, 255 }, { 190, 170, 255 }, { 235, 190, 235 }, { 255, 140, 90 }, { 255, 45, 30 } },
+  { { 255, 186, 112 }, { 255, 236, 200 }, { 255, 222, 80 }, { 255, 140, 30 }, { 255, 45, 30 } }  // comfort with the lights on (issue #23): its blues warm
+};
+alignas(8) static const u8 kMoodRim[5][3] = { { 255, 255, 255 }, { 255, 84, 60 }, { 70, 185, 255 }, { 160, 160, 255 }, { 255, 214, 168 } };
+alignas(8) static const int kMoodGlow[5] = { 120, 250, 200, 200, 120 };
+const int kBandW = 252, kBandH = 60;  // the band's picture (both engines)
+alignas(8) int g_moodA = -1, g_moodB = 0;  // from, to: 0 comfort, 1 sport, 2 eco pro, 3 adaptive
+alignas(8) u32 g_moodT = 0;
+int moodKind() { return nightOn() ? 4 : modeAdaptive() ? 3 : modeKind(g_driveMode); }
+void moodStep(u32 now) {
+  const int k = moodKind();
+  if (g_moodA < 0)
+    g_moodA = g_moodB = k, g_moodT = now - 5000u;
+  if (k != g_moodB)
+    g_moodA = g_moodB, g_moodB = k, g_moodT = now;
+}
+int moodReach(int dx, u32 el) {  // 0 the old mood .. 256 the new one
+  if (el >= 1500u)
+    return 256;
+  const int v = (((int)el * 93 >> 8) - dx) * 117 >> 5;  // 400 px in 1.1 s, 70 px soft (no __aeabi_idiv on the head unit)
+  return v < 0 ? 0 : v > 256 ? 256 : v;
+}
+// the light's colour (r, g, b) at an engine speed; flow: how much of adaptive's flowing colour takes its place there
+void moodAt(int kind, int rpm, int *c, int *flow) {
+  const short *at = kMtvColRpm;
+  int k = 0;
+  while (k < 3 && rpm >= at[k + 1])
+    k++;
+  const int span = at[k + 1] - at[k];
+  int t = rpm - at[k];
+  t = t < 0 ? 0 : t > span ? span : t;
+  const int f = (int)hud::udiv((u32)t * 256u, (u32)span);
+  for (int i = 0; i < 3; i++)
+    c[i] = kMoodCol[kind][k][i] + ((kMoodCol[kind][k + 1][i] - kMoodCol[kind][k][i]) * f >> 8);
+  *flow = kind != 3 || rpm > at[2] ? 0 : rpm < at[1] ? 256 : (int)hud::udiv((u32)(at[2] - rpm) * 256u, (u32)(at[2] - at[1]));
+}
+struct MoodZone { int key; int c[256][4]; };  // the colour (and the flow) of each value of the band's map
+const MoodZone &moodZone(int slot, int kind) {
+  alignas(8) static MoodZone z[2];
+  MoodZone &m = z[slot];
+  const int key = 1 + kind + (g_diesel ? 8 : 0);
+  if (m.key != key) {
+    for (int v = 0; v < 256; v++)
+      moodAt(kind, rpmEq(v * 125 >> 2), m.c[v], &m.c[v][3]);
+    m.key = key;
+  }
+  return m;
+}
+// each column's place for the glow: the light's row (its middle, smoothed over the marks) and the map's value there
+struct MoodLine { int made; short row[kBandW], val[kBandW]; };
+const MoodLine &moodLine(const MtvBand &b) {
+  alignas(8) static MoodLine l[2];
+  MoodLine &m = l[g_diesel ? 1 : 0];
+  if (m.made)
+    return m;
+  alignas(8) static int raw[kBandW], mid[kBandW];
+  alignas(8) int a[24];
+  for (int x = 0; x < kBandW; x++) {
+    int top = 60, s = 0, n = 0;
+    for (int y = 0; y < kBandH; y++) {
+      const u8 *q = b.lit + (y * kBandW + x) * 3;
+      const int v = q[0] > q[2] ? q[0] : q[2];
+      top = v > top ? v : top;
+    }
+    for (int y = 0; y < kBandH; y++) {
+      const u8 *q = b.lit + (y * kBandW + x) * 3;
+      if ((q[0] > q[2] ? q[0] : q[2]) * 4 > top * 3)
+        s += y, n++;
+    }
+    raw[x] = n ? (int)hud::udiv((u32)s, (u32)n) : -1;
+  }
+  for (int x = 0; x < kBandW; x++) {  // the middle one of 21
+    int n = 0;
+    for (int k = x - 10; k <= x + 10; k++)
+      if (k >= 0 && k < kBandW && raw[k] >= 0) {
+        int j = n++;
+        for (; j && a[j - 1] > raw[k]; j--)
+          a[j] = a[j - 1];
+        a[j] = raw[k];
+      }
+    mid[x] = n ? a[n >> 1] : 8;
+  }
+  int run = 0;
+  for (int x = 0; x < kBandW; x++) {
+    int s = 0;
+    for (int k = x - 4; k < x + 4; k++)
+      s += mid[k < 0 ? 0 : k >= kBandW ? kBandW - 1 : k];
+    m.row[x] = (short)(s >> 3);
+    const int v = b.rpm[m.row[x] * kBandW + x];
+    run = v > run && v < 250 ? v : run;
+    m.val[x] = (short)run;
+  }
+  m.made = 1;
+  return m;
+}
+// the soft light under (and a little over) the lit part, before the band
+void moodGlow(const MtvBand &b, int r8, int y0, u32 a256, const MoodZone &za, const MoodZone &zb, u32 el) {
+  const MoodLine &l = moodLine(b);
+  const int bottom = g_mtvLow ? y0 + 63 : 148;
+  for (int dx = 1; dx < kBandW; dx++) {
+    const int x = 10 + dx, v = l.val[dx];
+    int lv = (r8 - v) * 12 + 128;
+    lv = lv < 0 ? 0 : lv > 256 ? 256 : lv;
+    lv = dx < 22 ? lv * dx * 93 >> 11 : dx > kBandW - 22 ? lv * (kBandW - dx) * 93 >> 11 : lv;
+    if (!lv || x > 269)
+      continue;
+    const int k = moodReach(dx, el);
+    const Rgb fl = flowAt(g_moodA == 3 || g_moodB == 3 ? kAdapt : kWhite, x);
+    alignas(8) const int fc[3] = { fl.r, fl.g, fl.b };
+    const int amp = (kMoodGlow[g_moodA] + ((kMoodGlow[g_moodB] - kMoodGlow[g_moodA]) * k >> 8)) * lv >> 8;
+    alignas(8) int m[3];
+    for (int c = 0; c < 3; c++) {
+      const int p = za.c[v][c] + ((fc[c] - za.c[v][c]) * za.c[v][3] >> 8), q = zb.c[v][c] + ((fc[c] - zb.c[v][c]) * zb.c[v][3] >> 8);
+      m[c] = (p + ((q - p) * k >> 8)) * (int)a256 >> 8;
+    }
+    for (int d = -14; d <= 38; d++) {
+      const int y = y0 + l.row[dx] + d;
+      if (y < 0 || (g_mtvLow && y < y0) || y >= bottom)
+        continue;
+      int g = d < 0 ? (14 + d) * (14 + d) * amp * 334 >> 16 : (38 - d) * (38 - d) * amp * 45 >> 16;
+      g = bottom - y < 12 ? g * (bottom - y) * 171 >> 11 : g;  // softly out at the screen's foot
+      u8 *q = g_hud + (y * W + x) * 4;
+      for (int c = 0; c < 3; c++) {
+        const int o = q[2 - c] + (m[c] * g >> 8);
+        q[2 - c] = (u8)(o > 255 ? 255 : o);
+      }
+    }
+  }
+}
 // the band lit to rpm (0 .. 9999), faded by a256 (0 .. 256), its top-left at (10, y0)
 void mtvBand(int rpm, int y0, u32 a256) {
   const MtvBand &b = g_diesel ? kMtvBandD : kMtvBand;  // a diesel: 0 .. 6 over the whole band (issue #10)
   int r8 = rpm * 131 >> 12;  // rpm / 31.25: the map's scale (32 = 1000 rpm)
-  alignas(8) int tw[3] = { 256, 256, 256 };
-  if (g_mtvColMode == 1)
-    mtvTint(rpmEq(rpm), tw);
-  alignas(8) static int zone[256][3];  // mode 2: the colour of each map value (x 31.25 rpm)
-  alignas(8) static int zoneOk = 0;  // made for: 1 petrol, 2 diesel (its colours come sooner)
-  if (g_mtvColMode == 2 && zoneOk != 1 + (int)g_diesel + (g_mtvLow ? 2 : 0)) {
-    for (int v = 0; v < 256; v++)
-      mtvTint(rpmEq(v * 125 >> 2), zone[v]);
-    zoneOk = 1 + (int)g_diesel + (g_mtvLow ? 2 : 0);
+  const u32 now = nowMs();
+  moodStep(now);
+  const u32 el = now - g_moodT;
+  if (el < 1500u)
+    g_fastUntil = now + 200;
+  const MoodZone &za = moodZone(0, g_moodA), &zb = moodZone(1, g_moodB);
+  moodGlow(b, r8, y0, a256, za, zb, el);
+  // each column: how far the new mood has come, the flowing colour there, the rim's
+  alignas(8) static int reach[kBandW], flow[kBandW][3], rim[kBandW][3];
+  const bool flows = g_moodA == 3 || g_moodB == 3;
+  for (int dx = 0; dx < kBandW; dx++) {
+    const int k = reach[dx] = moodReach(dx, el);
+    const Rgb fl = flowAt(flows ? kAdapt : kWhite, 10 + dx);
+    flow[dx][0] = fl.r, flow[dx][1] = fl.g, flow[dx][2] = fl.b;
+    for (int c = 0; c < 3; c++) {
+      const int p = g_moodA == 3 ? flow[dx][c] : kMoodRim[g_moodA][c], q = g_moodB == 3 ? flow[dx][c] : kMoodRim[g_moodB][c];
+      rim[dx][c] = p + ((q - p) * k >> 8) + 1;
+    }
   }
   for (int dy = 0; dy < (int)b.h; dy++) {
     int y = y0 + dy;
@@ -102,15 +232,16 @@ void mtvBand(int rpm, int y0, u32 a256) {
       int al = (r8 - (int)rp[dx]) * 57 + 128;  // a soft edge 0.14 of 1000 rpm wide where the light ends
       al = al < 0 ? 0 : al > 256 ? 256 : al;
       u8 *q = g_hud + (y * W + x) * 4;
-      const int *tc = g_mtvColMode == 2 ? zone[rp[dx]] : tw;
+      const int *ca = za.c[rp[dx]], *cb = zb.c[rp[dx]];
       for (int c = 0; c < 3; c++) {
-        int lit = g_mtvColMode ? (int)lp[dx * 3 + c] * (tc[c] > 255 ? 256 : tc[c] + 1) >> 8 : (int)lp[dx * 3 + c];
-        if (g_mtvOver) {  // v1.4: speeding: the lit picture's own light in red
-          alignas(8) static const int kOver[3] = { 256, 26, 18 };
-          int lm = lp[dx * 3] > lp[dx * 3 + 1] ? lp[dx * 3] : lp[dx * 3 + 1];
-          lit += (((lm * kOver[c] >> 8) * g_mtvOverLv >> 8) - lit) * g_mtvOver >> 8;
+        int tc = cb[c] + ((flow[dx][c] - cb[c]) * cb[3] >> 8);
+        if (reach[dx] < 256) {
+          const int o = ca[c] + ((flow[dx][c] - ca[c]) * ca[3] >> 8);
+          tc = o + ((tc - o) * reach[dx] >> 8);
         }
-        int v = bp[dx * 3 + c] + ((lit - (int)bp[dx * 3 + c]) * al >> 8);
+        int lit = (int)lp[dx * 3 + c] * (tc > 255 ? 256 : tc + 1) >> 8;
+        const int bs = bp[dx * 3 + c] * rim[dx][c] >> 8;
+        int v = bs + ((lit - bs) * al >> 8);
         v = v * (int)a256 >> 8;
         u8 &o = q[2 - c];  // BGRA
         o = (u8)(v > o ? v : o);
@@ -153,15 +284,26 @@ void mtvDigit(int d, int cx16, int ty16, int h16, const int *bgr, u32 a256) {
         q[c] = (u8)(q[c] + ((bgr[c] - (int)q[c]) * v >> 8));
     }
 }
-// the band's top-left (x0, y0), its scale / 256; the figures' small and large size (1/16 px); low: the route's colours (sooner)
-void mtvDigits(int rpm, int x0, int y0, int scale, int small16, int big16, bool low, u32 a256) {
+// the band's top-left (x0, y0), its scale / 256; the figures' small and large size (1/16 px)
+void mtvDigits(int rpm, int x0, int y0, int scale, int small16, int big16, u32 a256) {
   const int n = g_diesel ? 6 : 8, eq = rpmEq(rpm);
   const MtvAt *at = g_diesel ? kMtvAtD : kMtvAtP;
   int hi = rpm - (g_diesel ? 4000 : 5700);  // over the gear a little smaller
   hi = hi < 0 ? 0 : hi > 700 ? 700 : hi;
   const int big = big16 - hi * (big16 / 5) / 700;
   alignas(8) static const u8 kHot[3][3] = { { 255, 200, 80 }, { 40, 190, 255 }, { 40, 60, 255 } };  // BGR
-  const u8 *hot = kHot[g_mtvOver > 128 || eq >= (low ? 4000 : 6500) ? 2 : eq >= (low ? 2500 : 5000) ? 1 : 0];
+  alignas(8) u8 mood[4];
+  const int mk = g_moodA >= 0 && moodReach(120, nowMs() - g_moodT) < 128 ? g_moodA : g_moodB;
+  if (mk) {
+    alignas(8) int mc[3];
+    int fw;
+    moodAt(mk, eq, mc, &fw);
+    for (int i = 0; i < 3; i++)
+      mood[2 - i] = (u8)mc[i];
+    if (mk == 4 && eq < 3500)
+      mood[0] = 80, mood[1] = 164, mood[2] = 255;  // amber: the zone is nearly white there
+  }
+  const u8 *hot = mk ? mood : kHot[eq >= 5200 ? 2 : eq >= 3500 ? 1 : 0];
   for (int k = 0; k <= n; k++) {
     int d = rpm - k * 1000;
     d = d < 0 ? -d : d;
@@ -208,41 +350,45 @@ void mtvIdle(const State &st, const Info &in, u32 now) {
     g_mtvRpm = target;
   if (g_mtvRpm != was)
     g_fastUntil = now + 200;  // 40 ms frames while the needle moves
-  mtvOverStep(mtvSpeeding(st.speed), now);  // v1.4: red while speeding
+  // v1.7.7 (the driver): speeding: the gauge keeps its place and its colours, the warning's words in the upper info line blink
   if (in.mtvBottom) {  // v1.3 beta (the driver): the gauge at the bottom (ending above row ~140, the HUD's sight there), the info
     // lines at the top (inside the turn signals' arrows, which come to the top corners), the gear small under the gauge's right end
     mtvBand(g_mtvRpm, 78, 256);
-    mtvDigits(g_mtvRpm, 10, 78, 256, 120, 15 * 16, false, 256);
+    mtvDigits(g_mtvRpm, 10, 78, 256, 120, 15 * 16, 256);
     u32 n;
     if (!warnLine(44, 178, 2)) {
       n = lineItems(st, in, 1, nullptr, nullptr);
       g_noEnds = true;
       drawItems(n, in.mode[0], 44, 178, 2, 0, lineKey(st, in, 1), now);
       g_noEnds = false;
-      fadeSides(44, 178, 2, 30, 16);
+      if (g_itOver)  // v1.7.7: a text at rest whole (its ends were faded: "2026" and "(일)" cut)
+        fadeSides(44, 178, 2, 30, 16);
     }
     n = lineItems(st, in, 2, nullptr, nullptr);
     g_noEnds = true;
     drawItems(n, in.mode[1], 44, 178, 31, 0, lineKey(st, in, 2), now);
     g_noEnds = false;
-    fadeSides(44, 178, 31, 28, 16);
+    if (g_itOver)  // v1.7.7: a text at rest whole (its ends were faded: "2026" and "(일)" cut)
+      fadeSides(44, 178, 31, 28, 16);
     mtvGear(102, kMid);
     return;
   }
   mtvBand(g_mtvRpm, 20, 256);
-  mtvDigits(g_mtvRpm, 10, 20, 256, 120, 15 * 16, false, 256);
+  mtvDigits(g_mtvRpm, 10, 20, 256, 120, 15 * 16, 256);
   u32 n;
-  if (!warnLine(20, 237, kInfoY)) {  // v1.5: the warning in the top line's place
+  if (!warnLine(20, 237, kInfoY)) {
     n = lineItems(st, in, 1, nullptr, nullptr);
     g_noEnds = true;
     drawItems(n, in.mode[0], 20, 242, kInfoY, 0, lineKey(st, in, 1), now);
     g_noEnds = false;
-    fadeSides(20, 242, kInfoY, 30, 16);
+    if (g_itOver)  // v1.7.7: a text at rest whole (its ends were faded: "2026" and "(일)" cut)
+      fadeSides(20, 242, kInfoY, 30, 16);
   }
   n = lineItems(st, in, 2, nullptr, nullptr);
   g_noEnds = true;
   drawItems(n, in.mode[1], 50, 172, kSongY, 0, lineKey(st, in, 2), now);
   g_noEnds = false;
-  fadeSides(50, 172, kSongY, 28, 16);
+  if (g_itOver)  // v1.7.7: a text at rest whole (its ends were faded: "2026" and "(일)" cut)
+    fadeSides(50, 172, kSongY, 28, 16);
   mtvGear(38);
 }

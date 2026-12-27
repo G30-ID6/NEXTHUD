@@ -2131,7 +2131,7 @@ struct Tune {
 inline int tuneCount(int t);
 inline unsigned tuneAction(int t, int k);
 inline unsigned tuneModel(int t, int k);
-const int kTuneN = 29, kLaneTuneN = 4;  // v1.3 beta: +nexthud_mtv_gauge  // v1.1 beta: +nexthud_near  // v3.14: +nexthud_route_style  // v3.3: +nexthud_theme  // the first kLaneTuneN: Lane row tuning (its "Recommended settings" resets these only)  // v2.7: +nexthud_greet  // v2.9: +nexthud_gear_line
+const int kTuneN = 30, kLaneTuneN = 4;  // v1.3 beta: +nexthud_mtv_gauge  // v1.1 beta: +nexthud_near  // v3.14: +nexthud_route_style  // v3.3: +nexthud_theme  // the first kLaneTuneN: Lane row tuning (its "Recommended settings" resets these only)  // v2.7: +nexthud_greet  // v2.9: +nexthud_gear_line
 const Tune kTunes[kTuneN] = {
   // info15: a fifth choice, 1 = always and every junction's lanes, as TMAP shows them (rgkombi.cpp readTuning) (action 364, model 366)
   { "kombi_lanes_within", 0, 205, 213, { 300, 500, 800, 0, 1 }, 2, "Lane row from", 364, 366 },
@@ -2166,7 +2166,7 @@ const Tune kTunes[kTuneN] = {
   // v3.14: a route: 1 the KOMBI's own arrows (NEXTHUD closed during a route); two radios, the other ids unused
   // v1.1 beta: a fifth choice 9 = not shown (the usual screen stays during a route) (action 1143, model 1144)
   { "nexthud_route_style", 0, 1090, 1094, { 5, 1, 6, 7, 9, 10 }, 0, "NEXTHUD: route guidance", 1143, 1144, 1234, 1235 },  // v3.37: 5 basic (the carpet), 1 KOMBI, 6 floating, 7 cards; none / 0: basic
-  // v1.1 beta: the distance screen from the parking sensors: 0 automatic, 1 in R only, 2 off (three radios; the fourth id unused)
+  // v1.1 beta: the distance screen from the parking sensors: 0 automatic, 1 in R only, 2 off (three radios; the fourth id unused); v1.7.7: automatic also while driving forward
   { "nexthud_near", 0, 1145, 1149, { 0, 1, 2, 3 }, 0, "NEXTHUD: distance screen" },
   // v1.3 beta: M TrackView's gauge: 0 at the top (the info lines below), 1 at the bottom (the info above, the gear small under the
   // gauge's right end); two radios, the other ids unused
@@ -2187,6 +2187,8 @@ const Tune kTunes[kTuneN] = {
   { "nexthud_name_size", 0, 1369, 1373, { 0, 1, 2, 3 }, 0, "NEXTHUD: name text size" },
   // v1.7.4: a route's gauge in its bottom line: 0 none, 1 the gear alone, 2 the sport gauges, 3 the engine speed's bar and the items, 4 M TrackView
   { "nexthud_route_gauge", 0, 1391, 1396, { 0, 1, 2, 3, 4 }, 0, "NEXTHUD: route gauge", 1395, 1400 },
+  // v1.7.7: the colours with the lights on: 1 automatic (as the car's own HUD), 0 as by day; two radios, the other ids unused
+  { "nexthud_night", 0, 1416, 1420, { 1, 0, 2, 3 }, 0, "NEXTHUD: colours with the lights on" },
 };
 const int kTuneRedraw = 8;
 inline int tuneCount(int t) {
@@ -2572,6 +2574,8 @@ TUNE_STUB(28, 1)
 TUNE_STUB(28, 2)
 TUNE_STUB(28, 3)
 TUNE_STUB(28, 4)
+TUNE_STUB(29, 0)  // v1.7.7: the colours with the lights on: automatic / off
+TUNE_STUB(29, 1)
 TUNE_STUB(19, 0)  // v1.1 beta: the distance screen
 TUNE_STUB(19, 1)
 TUNE_STUB(19, 2)
@@ -2791,7 +2795,7 @@ void *coreThread(void *) {
 // are looked up at run time (dlsym): a firmware without them only logs it, and the plugin still loads (a missing symbol would make
 // the HMI refuse the whole plugin). The values go to /dev/shmem/nexthud.car, which NEXTHUD (in mm-ipod) reads. File
 // nexthud_no_cds in the settings folder turns it off.
-alignas(8) const char *const kCdsProps[17] = { "controls.turnSignal", "controls.headlights", "controls.lights", "driving.gear",
+alignas(8) const char *const kCdsProps[24] = { "controls.turnSignal", "controls.headlights", "controls.lights", "driving.gear",
                                             "driving.brakeContact", "driving.mode",
                                             // v3.18: the parking sensors (the reverse view): each side's six zones, and their status
                                             "sensors.PDCRangeFront", "sensors.PDCRangeRear", "sensors.PDCStatus",
@@ -2806,15 +2810,21 @@ alignas(8) const char *const kCdsProps[17] = { "controls.turnSignal", "controls.
                                             "driving.drivingStyle",
                                             // v1.5: the 20 candidates of v3.50 / v3.66 (logged only: the lever, the pedal, the steering wheel ...)
                                             // are gone: about half of all the values that came, none of them on the HUD
-                                            "driving.speedActual" };  // v3.82: the car's own speed, km/h
-enum { kCdsTurn, kCdsHead, kCdsLights, kCdsGear, kCdsBrake, kCdsMode, kCdsPdcF, kCdsPdcR, kCdsPdcS, kCdsRpm, kCdsTorque, kCdsMode35, kCdsPdcF2, kCdsPdcR2, kCdsShift, kCdsStyle, kCdsSpeed, kCdsN, kCdsCand0 = kCdsN, kCdsFast0 = kCdsN };  // v1.5: no candidates
+                                            "driving.speedActual",
+                                            // v1.7.7 (issue #26: the car's own radio and USB music on the HUD): a file of their own
+                                            // (mediaWrite); the last four are only logged: which of them this car fills
+                                            "entertainment.multimedia", "entertainment.radioStation", "entertainment.radioFrequency",
+                                            "entertainment.md.statusMetaInfo", "entertainment.md.statusCurrentSource",
+                                            "entertainment.rhmi.statusMetaInfo", "entertainment.rhmi.statusCurrentSource" };  // v3.82: the car's own speed, km/h
+enum { kCdsTurn, kCdsHead, kCdsLights, kCdsGear, kCdsBrake, kCdsMode, kCdsPdcF, kCdsPdcR, kCdsPdcS, kCdsRpm, kCdsTorque, kCdsMode35, kCdsPdcF2, kCdsPdcR2, kCdsShift, kCdsStyle, kCdsSpeed, kCdsMedia, kCdsStation, kCdsFreq, kCdsMedia2, kCdsSrc2, kCdsMedia3, kCdsSrc3, kCdsN, kCdsCand0 = kCdsN, kCdsFast0 = kCdsN };  // v1.5: no candidates
 // v3.50: the gear lever test (menu Update and tools): its start (CLOCK_MONOTONIC ms, 0 none), in the car file for NEXTHUD's steps;
 // 5 s to get ready, seven steps of 15 s, 5 s "done" (nexthud.h kGtTotal; v3.72: S and M only)
 const u32 kGtTotal = 115000;
 alignas(8) u32 g_gtStart = 0;
 alignas(8) u32 g_cdsLogMs[40];  // v3.66: 40 (37 values)  // v3.50: each value's last logged time (the fast ones once a second)
 alignas(8) bool g_gtSummed = true;
-alignas(8) char g_cdsVal[kCdsN][160];
+const u32 kCdsText = 400;  // v1.7.7: 400 (a song's names in UTF-8), was 160
+alignas(8) char g_cdsVal[kCdsN][kCdsText];
 alignas(8) u32 g_cdsCount[kCdsN];
 struct CdsDelegate {  // bmw::Delegate<bool, const bmw::BasicString<unsigned short>&, void, void, void>: object + stub
   void *object;
@@ -2922,10 +2932,41 @@ int turnOut(u32 now) {
   }
   return g_hazLatch && v <= 0 ? 3 : v;
 }
+// v1.7.7 (issue #26: no car data on some drives, gone after an install; no log then): what became of the car data, kept on the disk through
+// restarts: <settings>/nexthud_car.log (begun again past 12 KB, at most 40 lines a start), with the wall clock
+void carNote(const char *s) {
+  logLine(s);
+  alignas(8) static u32 n = 0;
+  if (++n > 40)
+    return;
+  alignas(8) char p[128], b[300];
+  alignas(8) hud_timespec wall;
+  const u32 w = clock_gettime(0, &wall) == 0 ? (u32)wall.sec + 9 * 3600 : 0, d = w % 86400u;
+  int l = snprintf(b, sizeof b, "day %u %02u:%02u:%02u up %u s: %s\n", w / 86400u, d / 3600, d / 60 % 60, d % 60, hud::nowMs() / 1000, s);
+  if (l <= 0)
+    return;
+  if (l >= (int)sizeof b)
+    l = sizeof b - 1;
+  cfgPath("nexthud_car.log", p, sizeof p);
+  int fd = open(p, O_WRONLY | O_CREAT | O_APPEND, 0666);
+  if (fd < 0)
+    return;
+  if (lseek(fd, 0, 2) > 12288) {
+    close(fd);
+    fd = open(p, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+    if (fd < 0)
+      return;
+  }
+  long k = write(fd, b, (u32)l);
+  (void)k;
+  close(fd);
+}
+// v1.7.7: whether the car data comes (carThread cdsWatch)
+alignas(8) u32 g_cdsAsked = 0, g_cdsGood = 0, g_cdsAnyMs = 0, g_cdsFlow = 0, g_cdsBeat = 0;  // asked: how often; good: values that are no error
 // all the values at once, whole (a side file renamed over it)
 alignas(8) u32 g_lampBeat = 0;  // counts on while a lamp is lit: NEXTHUD takes a standing count (this thread gone) as "not known"
 void cdsWrite() {
-  alignas(8) char b[1344];  // v1.7: 1344 (the lever, the mirrors); v3.50: 1152 (the gear test's line); v3.58: 1280, NEXTHUD reads 1300 (v1.7: 1400)  // v3.18: 240 -> 400 (the parking sensors); v3.20: 1024 (their raw values too); NEXTHUD reads 1100; v3.38: 1088 (the shift indicator)
+  alignas(8) static char b[1376];  // v1.7.7: 1376 (the beat)  // v1.7: 1344 (the lever, the mirrors); v3.50: 1152 (the gear test's line); v3.58: 1280, NEXTHUD reads 1300 (v1.7: 1400)  // v3.18: 240 -> 400 (the parking sensors); v3.20: 1024 (their raw values too); NEXTHUD reads 1100; v3.38: 1088 (the shift indicator)
   alignas(8) char pf[64], pr[64];
   alignas(8) static const char *const kZ[6] = { "outLeft", "left", "middleLeft", "middleRight", "right", "outRight" };
   // v3.37: the second pair when the first never came
@@ -2951,12 +2992,12 @@ void cdsWrite() {
   }
   snprintf(pf, sizeof pf, "%d %d %d %d %d %d", z6[0][0], z6[0][1], z6[0][2], z6[0][3], z6[0][4], z6[0][5]);
   snprintf(pr, sizeof pr, "%d %d %d %d %d %d", z6[1][0], z6[1][1], z6[1][2], z6[1][3], z6[1][4], z6[1][5]);
-  int n = snprintf(b, sizeof b, "nexthud-car 1\ngtest %u\nlever %d %d\nlamps %d %d %u\nturn %d %u\nhead %d %u\nbrights %d\nparking %d\ngear %d %u\nbrake %d %u\nmode %d %u\n"
+  int n = snprintf(b, sizeof b, "nexthud-car 1\ngtest %u\nbeat %u\nlever %d %d\nlamps %d %d %u\nturn %d %u\nhead %d %u\nbrights %d\nparking %d\ngear %d %u\nbrake %d %u\nmode %d %u\n"
                    "pdcf %s %u\npdcr %s %u\npdcs %d %u\n"
                    // v3.20: the raw values as they came (the first drive's car log was empty; v3.19's front / rear and mode never came)
                    "rawf %.70s\nrawr %.70s\nraws %.50s\nrawm %.50s\nrawf2 %.90s\nrawr2 %.90s\nrawsh %.50s\nrawds %.50s\n"  // v3.37: the second pair; v3.38: the shift indicator
                    "rpm %d %u\ntorque %d %u\nrawe %.60s | %.60s\nrawm35 %.60s\ncspeed %d %u\nend\n",  // v3.21; v3.82: the car's speed
-                   g_gtStart, mir::leverNow(hud::nowMs()), mir::g_taps, mir::lampNow(false, hud::nowMs()), mir::lampNow(true, hud::nowMs()), g_lampBeat, turnOut(hud::nowMs()), g_cdsCount[kCdsTurn] + (g_hazLatch ? 1000000u : 0u), cdsNum(g_cdsVal[kCdsHead], "headlights"),
+                   g_gtStart, g_cdsBeat, mir::leverNow(hud::nowMs()), mir::g_taps, mir::lampNow(false, hud::nowMs()), mir::lampNow(true, hud::nowMs()), g_lampBeat, turnOut(hud::nowMs()), g_cdsCount[kCdsTurn] + (g_hazLatch ? 1000000u : 0u), cdsNum(g_cdsVal[kCdsHead], "headlights"),
                    g_cdsCount[kCdsHead], cdsNum(g_cdsVal[kCdsLights], "brights"), cdsNum(g_cdsVal[kCdsLights], "parking"),
                    cdsNum(g_cdsVal[kCdsGear], "gear"), g_cdsCount[kCdsGear], cdsAny(g_cdsVal[kCdsBrake]), g_cdsCount[kCdsBrake],
                    cdsNum(g_cdsVal[kCdsMode], "mode") >= 0 ? cdsNum(g_cdsVal[kCdsMode], "mode") : cdsAny(g_cdsVal[kCdsMode35]),
@@ -2984,11 +3025,14 @@ void cdsWrite() {
   for (int i = n; i < (int)sizeof b; i++)
     b[i] = 0;
   int fd = open("/dev/shmem/nexthud.car", O_WRONLY | O_CREAT, 0666);
-  if (fd < 0)
-    return;
-  long w = write(fd, b, sizeof b);
-  (void)w;
-  close(fd);
+  long w = fd >= 0 ? write(fd, b, sizeof b) : -1;
+  if (fd >= 0)
+    close(fd);
+  alignas(8) static bool failed = false;  // v1.7.7: told once, and once when it works again (written every 2 s anyway: the beat)
+  if ((w != (long)sizeof b) != failed) {
+    failed = !failed;
+    carNote(failed ? (fd < 0 ? "CarPlayMenu: car data: nexthud.car cannot be opened" : "CarPlayMenu: car data: nexthud.car cannot be written") : "CarPlayMenu: car data: nexthud.car written again");
+  }
 }
 
 // v1.5: every plugin's callbacks run on the HMI's few shared "Looper" threads (libCoreFramework's dispatcher, above the HMI's main
@@ -2998,7 +3042,7 @@ void cdsWrite() {
 // ring (no file, no log), our own thread (carThread) does the rest, and it kicks the Loopers every 2 s.
 struct CarEv {
   u32 seq, i, ms, n;  // seq: the ticket + 1 once whole
-  char v[160];
+  char v[kCdsText];
 };
 const u32 kRing = 128;
 alignas(8) CarEv g_ring[kRing];
@@ -3017,16 +3061,153 @@ bool cdsChanged(void *obj, const void *val) {
   e.seq = 0;
   __sync_synchronize();
   u32 n = 0;
-  while (p && p[n] && n + 1 < sizeof e.v) {
-    u16 c = p[n];
-    e.v[n] = (c >= 0x20 && c < 0x7f) ? (char)c : '?';
-    n++;
-  }
+  if (i < kCdsMedia)
+    while (p && p[n] && n + 1 < 160) {
+      u16 c = p[n];
+      e.v[n] = (c >= 0x20 && c < 0x7f) ? (char)c : '?';
+      n++;
+    }
+  else  // v1.7.7: the songs' and stations' names: UTF-8
+    for (u32 k = 0; p && p[k] && n + 4 < sizeof e.v; k++) {
+      const u16 c = p[k];
+      if (c < 0x20 || (c >= 0xD800 && c < 0xE000))
+        e.v[n++] = c < 0x20 ? ' ' : '?';
+      else if (c < 0x80)
+        e.v[n++] = (char)c;
+      else if (c < 0x800)
+        e.v[n++] = (char)(0xC0 | c >> 6), e.v[n++] = (char)(0x80 | (c & 63));
+      else
+        e.v[n++] = (char)(0xE0 | c >> 12), e.v[n++] = (char)(0x80 | (c >> 6 & 63)), e.v[n++] = (char)(0x80 | (c & 63));
+    }
   e.v[n] = 0;
   e.i = i, e.ms = hud::nowMs(), e.n = n;
   __sync_synchronize();
   e.seq = t + 1;
   return true;
+}
+bool sameText(const char *a, const char *b) {
+  while (*a && *a == *b)
+    a++, b++;
+  return *a == *b;
+}
+bool cdsError(const char *s) {  // {"error":401}: the car knows the name and has no value
+  for (; *s; s++)
+    if (s[0] == '"' && s[1] == 'e' && s[2] == 'r' && s[3] == 'r' && s[4] == 'o' && s[5] == 'r' && s[6] == '"')
+      return true;
+  return false;
+}
+// the text of "key": in a CDS value's JSON (its escapes undone), without spaces at its ends; false: no such key
+bool cdsText(const char *s, const char *key, char *out, u32 cap) {
+  u32 kn = 0;
+  while (key[kn])
+    kn++;
+  out[0] = 0;
+  for (const char *q = s; *q; q++) {
+    if (*q != '"')
+      continue;
+    u32 k = 0;
+    while (k < kn && q[1 + k] == key[k])
+      k++;
+    if (k < kn || q[1 + kn] != '"')
+      continue;
+    const char *v = q + 2 + kn;
+    while (*v == ' ' || *v == ':')
+      v++;
+    if (*v != '"')
+      continue;
+    v++;
+    while (*v == ' ')
+      v++;
+    u32 n = 0;
+    while (*v && *v != '"' && n + 4 < cap) {
+      if (*v == '\\' && v[1]) {
+        v++;
+        if (*v == 'u') {
+          u32 c = 0, h = 0;
+          while (h < 4 && v[1 + h]) {
+            const char x = v[1 + h];
+            c = c << 4 | (u32)(x >= '0' && x <= '9' ? x - '0' : (x | 32) >= 'a' && (x | 32) <= 'f' ? (x | 32) - 'a' + 10 : 0);
+            h++;
+          }
+          v += 1 + h;
+          if (c < 0x80)
+            out[n++] = c < 0x20 ? ' ' : (char)c;
+          else if (c < 0x800)
+            out[n++] = (char)(0xC0 | c >> 6), out[n++] = (char)(0x80 | (c & 63));
+          else if (c < 0xD800 || c >= 0xE000)
+            out[n++] = (char)(0xE0 | c >> 12), out[n++] = (char)(0x80 | (c >> 6 & 63)), out[n++] = (char)(0x80 | (c & 63));
+          continue;
+        }
+        out[n++] = *v == 'n' || *v == 't' || *v == 'r' ? ' ' : *v;
+        v++;
+      } else
+        out[n++] = *v++;
+    }
+    while (n && (out[n - 1] == ' ' || ((u8)out[n - 1] & 0xC0) == 0x80)) {  // spaces, and a character cut in the middle
+      if (out[n - 1] == ' ') {
+        n--;
+        continue;
+      }
+      u32 b = n - 1;
+      while (b && ((u8)out[b] & 0xC0) == 0x80)
+        b--;
+      const u8 h = (u8)out[b];
+      const u32 want = h >= 0xF0 ? 4 : h >= 0xE0 ? 3 : h >= 0xC0 ? 2 : 1;
+      if (n - b == want)
+        break;
+      n = b;
+    }
+    out[n] = 0;
+    return true;
+  }
+  return false;
+}
+// v1.7.7: what the car itself plays, for NEXTHUD's song line: /dev/shmem/nexthud.media. The one that changed last counts (which source is
+// on is not known yet); kind 1 a song (USB, Bluetooth), 2 the radio, 0 nothing; t: when it changed (CLOCK_MONOTONIC ms)
+alignas(8) char g_medTitle[160], g_medArtist[128], g_medStation[96];
+alignas(8) int g_medFreq = 0;
+alignas(8) u32 g_medT = 0, g_radT = 0;
+void mediaTake(u32 i, u32 now) {
+  if (i > kCdsFreq || cdsError(g_cdsVal[i]))
+    return;
+  alignas(8) static char a[160], b[160];
+  bool ch = false;
+  if (i == kCdsMedia) {
+    cdsText(g_cdsVal[i], "title", a, sizeof g_medTitle);
+    cdsText(g_cdsVal[i], "artist", b, sizeof g_medArtist);
+    if (!sameText(a, g_medTitle) || !sameText(b, g_medArtist))
+      g_medT = now, ch = true;
+    snprintf(g_medTitle, sizeof g_medTitle, "%s", a);
+    snprintf(g_medArtist, sizeof g_medArtist, "%s", b);
+  } else {
+    const int f = i == kCdsFreq ? cdsNum(g_cdsVal[i], "radioFrequency") : cdsNum(g_cdsVal[i], "frequency");
+    if (i == kCdsStation) {
+      cdsText(g_cdsVal[i], "name", a, sizeof g_medStation);
+      if (!sameText(a, g_medStation))
+        g_radT = now, ch = true;
+      snprintf(g_medStation, sizeof g_medStation, "%s", a);
+    }
+    if (f > 0 && f != g_medFreq)
+      g_medFreq = f, g_radT = now, ch = true;
+  }
+  if (!ch)
+    return;
+  const bool song = g_medTitle[0] && g_medT, radio = (g_medStation[0] || g_medFreq > 0) && g_radT;
+  const int d = (int)(g_radT - g_medT);
+  const int kind = song && (!radio || d < 3000) ? 1 : radio ? 2 : 0;  // both at the start: the song
+  alignas(8) static char o[640];
+  int n = snprintf(o, sizeof o, "nexthud-media 1\nkind %d\nt %u\nfreq %d\ntitle %s\nartist %s\nstation %s\nend\n", kind, kind == 1 ? g_medT : g_radT, g_medFreq,
+                   g_medTitle, g_medArtist, g_medStation);
+  if (n <= 0 || n >= (int)sizeof o)
+    return;
+  for (int k = n; k < (int)sizeof o; k++)
+    o[k] = 0;
+  int fd = open("/dev/shmem/nexthud.media", O_WRONLY | O_CREAT, 0666);
+  if (fd < 0)
+    return;
+  long w = write(fd, o, sizeof o);
+  (void)w;
+  close(fd);
 }
 // a value taken from the ring (carThread): into its slot, logged (the first 40 of each, then every 200th)
 bool carTake(u32 i, u32 now, const char *nv, u32 n) {
@@ -3038,13 +3219,25 @@ bool carTake(u32 i, u32 now, const char *nv, u32 n) {
     d[k] = nv[k];
   }
   u32 c = ++g_cdsCount[i];
+  g_cdsAnyMs = now ? now : 1;
+  if (!cdsError(nv)) {
+    if (!g_cdsGood++) {
+      alignas(8) char m[160];
+      snprintf(m, sizeof m, "CarPlayMenu: car data: the first value %s", kCdsProps[i]);
+      carNote(m);
+    }
+    if (i == kCdsRpm)
+      g_cdsFlow++;
+  }
   if (i == kCdsTurn)
     hazardSeen(cdsNum(nv, "turnSignal"), now);  // v3.68
   if (i == kCdsRpm)
     mir::g_rpm = cdsAny(nv), mir::g_rpmMs = now;
   bool inTest = g_gtStart && now - g_gtStart < kGtTotal + 5000;  // v3.50: during the gear test every change, with the time
   bool want;
-  if (i == kCdsSpeed)
+  if (i >= kCdsMedia)
+    want = !same && c <= 300;
+  else if (i == kCdsSpeed)
     want = (c == 1 || !same) && now - g_cdsLogMs[i] >= 1000 && c <= 600;
   else
     want = c <= (i == kCdsGear ? 400u : i == kCdsBrake ? 100u : ((i >= kCdsPdcF && i <= kCdsPdcS) || i >= kCdsPdcF2) ? 300u : 40u) || c % 200 == 0 ||
@@ -3097,6 +3290,10 @@ bool carTake(u32 i, u32 now, const char *nv, u32 n) {
       snprintf(b, sizeof b, "CarPlayMenu:   %s #%u = %s", kCdsProps[k], g_cdsCount[k], g_cdsVal[k][0] ? g_cdsVal[k] : "-");
       logLine(b);
     }
+  }
+  if (i >= kCdsMedia) {
+    mediaTake(i, now);
+    return true;
   }
   if (i >= kCdsCand0 && i != kCdsSpeed)
     return true;  // v3.50: the candidates are not in the car file (and the fast ones would rewrite it many times a second)
@@ -3214,15 +3411,18 @@ void loopWhat(char *b, u32 cap, u32 now) {
       n += snprintf(b + n, cap - (u32)n, " %s %u ms ago;", kCdsProps[e.i], now - e.ms);
   }
 }
+void cdsWatch(u32 now, bool busy, bool woke);
 void *carThread(void *) {
   u32 tail = 0, ranAt = 0, tKick = 0, tWait = 0, retries = 0, tLow = 0, worst = 0, slow = 0, t0 = hud::nowMs(), tMin = t0;
   alignas(8) static u32 cpuWas[8], cpuNow[8];
-  bool have = false, noted = false, sent = false, told = false;
+  bool have = false, noted = false, sent = false, told = false, wokeUp = false;
   u32 tPass = t0, evLast = 0;
   for (;;) {
     usleep(50000);
     u32 now = hud::nowMs();
     // this thread itself stood still (the head unit's standby, or held up): the waits start again, no false "stuck"
+    if (now - tPass > 10000)
+      wokeUp = true;  // v1.7.7
     if (now - tPass > 2000) {
       alignas(8) char b[120];
       snprintf(b, sizeof b, "CarPlayMenu: t=%u our thread stood still %u ms (standby?): the Looper watch starts again", now / 1000, now - tPass);
@@ -3271,6 +3471,11 @@ void *carThread(void *) {
         g_lampBeat = g_lampBeat >= 9999 ? 0 : g_lampBeat + 1;
         g_carDirty = true;
       }
+    }
+    {  // v1.7.7: every 2 s anyway: NEXTHUD sees by the beat that the values are kept up (none for 10 s: not known any more)
+      alignas(8) static u32 tLive = 0;
+      if (now - tLive >= 2000)
+        tLive = now, g_cdsBeat = g_cdsBeat >= 99999 ? 1 : g_cdsBeat + 1, g_carDirty = true;
     }
     if (g_carDirty) {
       g_carDirty = false;
@@ -3334,6 +3539,8 @@ void *carThread(void *) {
       }
       g_post(g_app, &g_kick, 1);
     }
+    cdsWatch(now, tLow || (sent && now - tWait >= 1000), wokeUp);
+    wokeUp = false;
     // still stuck after 3 s: the Loopers below everything else, so that they cannot starve the HMI; back 10 s after they are well
     if (sent && now - tWait >= 3000 && !tLow) {
       tLow = now ? now : 1;
@@ -3363,9 +3570,15 @@ void *carThread(void *) {
   return 0;
 }
 
+typedef void (*CdsRemoveFn)(bmw::PluginApp *, bmw::BasicString<char> &);
+CdsRemoveFn g_cdsRemove;
 void cdsRegister() {
+  const bool again = g_cdsAsked != 0;
+  g_cdsAsked++;
   for (u32 i = 0; i < kCdsN; i++) {
     bmw::BasicString<char> nm(kCdsProps[i]);
+    if (again && g_cdsRemove)
+      g_cdsRemove(g_app, nm);  // the old one first: never two of the same
     alignas(8) CdsDelegate dl;
     dl.object = (void *)(unsigned long)i;
     dl.stub = &cdsChanged;
@@ -3374,11 +3587,87 @@ void cdsRegister() {
   logLine("CarPlayMenu: CDS: turnSignal, headlights, lights, gear, brakeContact, mode, PDCRangeFront / Rear (and 2), PDCStatus, the engine, the speed registered");
 }
 void runNoop(void *) {}
+alignas(8) volatile bool g_cdsWant = false;  // v1.7.7: carThread wants the values asked for again
 void runRun(void *) {  // the plugin thread, 1.5 s after onInit (as the open plugins do: the connector is up by then)
-  if (!g_cdsDone) {
+  if (!g_cdsDone || g_cdsWant) {
     g_cdsDone = true;
+    g_cdsWant = false;
     cdsRegister();
   }
+}
+// v1.7.7 (issue #26): the values asked for once at the start and never again: when none came then, or they ended (the head unit's
+// standby), there were none for the whole drive. Now asked for again (the old ones taken off first; each asking brings the values of the
+// moment): none at all 15 s after an asking; none for 20 s while the car drives (the GPS speed) or its engine ran; 3 s after this
+// thread stood still over 10 s (standby). A parked car's silence is no reason. Further apart each time it does not help (15 s .. 5 min), 60
+// times a start at most, and never while the Loopers are held up (busy)
+int gpsSpeed() {  // km/h x10 from NEXTHUD's state file (rgkombi.cpp); -1 not known
+  alignas(8) static char b[2048];
+  int fd = open("/dev/shmem/nexthud.state", 0);
+  if (fd < 0)
+    return -1;
+  long n = read(fd, b, sizeof b - 1);
+  close(fd);
+  b[n > 0 ? n : 0] = 0;
+  for (const char *q = b; *q; q++)
+    if (q[0] == '\n' && q[1] == 's' && q[2] == 'p' && q[3] == 'e' && q[4] == 'e' && q[5] == 'd' && q[6] == '=') {
+      int v = 0;
+      for (q += 7; *q >= '0' && *q <= '9' && v < 100000; q++)
+        v = v * 10 + (*q - '0');
+      return q[-1] == '=' ? -1 : v;
+    }
+  return -1;
+}
+void cdsWatch(u32 now, bool busy, bool woke) {
+  alignas(8) static u32 tLook = 0, tAsk = 0, gap = 15000, askedSeen = 0, goodAt = 0, flowAt = 0, tWake = 0;
+  alignas(8) static bool lost = false, wake = false;
+  if (woke)
+    wake = true, tWake = now;
+  if (now - tLook < 1000)
+    return;
+  tLook = now;
+  if (g_cdsAsked != askedSeen) {  // an asking went through
+    askedSeen = g_cdsAsked;
+    tAsk = now;
+    flowAt = g_cdsFlow;  // (goodAt: from before the asking: its answers may be here already)
+    if (askedSeen == 1)
+      carNote("CarPlayMenu: car data: asked for the values");
+    return;
+  }
+  if (lost && g_cdsGood != goodAt) {
+    lost = false;
+    alignas(8) char m[120];
+    snprintf(m, sizeof m, "CarPlayMenu: car data: values again after asking %u times", g_cdsAsked);
+    carNote(m);
+  }
+  if (g_cdsFlow - flowAt >= 20)  // the engine speed runs: well
+    gap = 15000;
+  if (busy || g_cdsAsked >= 60)
+    return;
+  const u32 quiet = now - (g_cdsAnyMs && (int)(g_cdsAnyMs - tAsk) > 0 ? g_cdsAnyMs : tAsk);
+  const char *why = 0;
+  if (wake && now - tWake >= 3000)
+    why = "the head unit woke";
+  else if (now - tAsk < gap)
+    return;
+  else if (!g_cdsGood || g_cdsGood == goodAt)
+    why = !g_cdsAsked ? "never asked yet" : g_cdsAnyMs && !g_cdsGood ? "only errors came" : "none came";
+  else if (quiet >= 20000 && ((mir::g_rpm >= 300 && mir::g_rpm < 10000) || gpsSpeed() >= 50))
+    why = "they ended while driving";
+  if (!why)
+    return;
+  if (why[0] == 't' && why[4] != 'h')  // ended while driving: the old ones are not true any more (the gear, the lamps)
+    for (u32 i = 0; i < kCdsMedia; i++)
+      g_cdsVal[i][0] = 0, g_carDirty = true;
+  alignas(8) char m[200];
+  snprintf(m, sizeof m, "CarPlayMenu: car data: asked for again (%s; silent %u s, asked %u, values %u)", why, quiet / 1000, g_cdsAsked, g_cdsGood);
+  carNote(m);
+  wake = false;
+  lost = true;
+  goodAt = g_cdsGood;
+  tAsk = now;
+  gap = gap >= 150000 ? 300000 : gap * 2;
+  g_cdsWant = true;
+  g_post(g_app, &g_run, 1);
 }
 void *cdsSym(const char *name) {
   void *f = dlsym((void *)-2 /* RTLD_DEFAULT on QNX */, name);
@@ -3395,16 +3684,18 @@ void cdsStart(bmw::PluginApp *self) {
   int fd = open(p, 0);
   if (fd >= 0) {
     close(fd);
-    logLine("CarPlayMenu: CDS: off (nexthud_no_cds)");
+    carNote("CarPlayMenu: CDS: off (nexthud_no_cds)");
     return;
   }
   g_cdsAdd = (CdsAddFn)cdsSym("_ZN3bmw9PluginApp33cdsAddPropertyChangedEventHandlerERNS_11BasicStringIcEEjRKNS_8DelegateIbRKNS1_ItEEvvvEE");
+  g_cdsRemove = (CdsRemoveFn)cdsSym("_ZN3bmw9PluginApp36cdsRemovePropertyChangedEventHandlerERNS_11BasicStringIcEE");
   g_post = (PostFn)cdsSym("_ZN3bmw9PluginApp4postEPNS_8RunnableEj");
   void **base = (void **)cdsSym("_ZTVN3bmw8RunnableE");
   alignas(8) char b[160];
   snprintf(b, sizeof b, "CarPlayMenu: CDS: subscribe %s, post %s, Runnable vtable %s", g_cdsAdd ? "found" : "MISSING",
            g_post ? "found" : "MISSING", base ? "found" : "missing");
   logLine(b);
+  carNote(b);
   if (!g_cdsAdd || !g_post)
     return;
   if (base)
@@ -3505,7 +3796,8 @@ bool appOnInit(bmw::PluginApp *self) {
                                            { onTune250, onTune251, onTune252, onTune253 },
                                            { onTune260, onTune261, onTune262, onTune263 },
                                            { onTune270, onTune271, onTune272, onTune273 },
-                                           { onTune280, onTune281, onTune282, onTune283, onTune284 } };
+                                           { onTune280, onTune281, onTune282, onTune283, onTune284 },
+                                           { onTune290, onTune291 } };
     for (int t = 0; t < kTuneN; t++)
       for (int k = 0; k < tuneCount(t); k++) {
         if (!tunes[t][k])

@@ -376,7 +376,7 @@ if [ -z "$SKIPLOG" ] && { [ -z "$CPM_DIR" ] || [ -n "$CPM_USBLOG" ]; }; then
           # logs a minute old): the small logs first, put in place at once; then rghook.log, and rghook.log.1 only when it changed
           for f in /dev/shmem/carplaymenu.log /dev/shmem/nexthud.log /dev/shmem/carplaymenu-routeguidance /dev/shmem/nexthud.state \
                    /dev/shmem/nexthud.car /dev/shmem/kombi_alert.err /dev/shmem/kombi_cap.pcap.err /dev/shmem/kombi_cap.pcap.err.old \
-                   "$ULOG" "$ULOG.old" "$D/boot_pending" "$D/cluster" "$D/nexthud_fail.log" "$D/nexthud_looper.log"; do
+                   "$ULOG" "$ULOG.old" "$D/boot_pending" "$D/cluster" "$D/nexthud_fail.log" "$D/nexthud_looper.log" "$D/nexthud_car.log" /dev/shmem/nexthud.media; do
             [ -f "$f" ] && cp -f "$f" "$S/${f##*/}.new" 2>/dev/null
             beat  # v3.77: alive while copying (the keeper started a second logger after 90 s without a beat: 2026-12-19 14:40 .. 14:47)
           done
