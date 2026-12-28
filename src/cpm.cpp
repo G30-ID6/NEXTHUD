@@ -2131,7 +2131,7 @@ struct Tune {
 inline int tuneCount(int t);
 inline unsigned tuneAction(int t, int k);
 inline unsigned tuneModel(int t, int k);
-const int kTuneN = 30, kLaneTuneN = 4;  // v1.3 beta: +nexthud_mtv_gauge  // v1.1 beta: +nexthud_near  // v3.14: +nexthud_route_style  // v3.3: +nexthud_theme  // the first kLaneTuneN: Lane row tuning (its "Recommended settings" resets these only)  // v2.7: +nexthud_greet  // v2.9: +nexthud_gear_line
+const int kTuneN = 31, kLaneTuneN = 4;  // v1.3 beta: +nexthud_mtv_gauge  // v1.1 beta: +nexthud_near  // v3.14: +nexthud_route_style  // v3.3: +nexthud_theme  // the first kLaneTuneN: Lane row tuning (its "Recommended settings" resets these only)  // v2.7: +nexthud_greet  // v2.9: +nexthud_gear_line
 const Tune kTunes[kTuneN] = {
   // info15: a fifth choice, 1 = always and every junction's lanes, as TMAP shows them (rgkombi.cpp readTuning) (action 364, model 366)
   { "kombi_lanes_within", 0, 205, 213, { 300, 500, 800, 0, 1 }, 2, "Lane row from", 364, 366 },
@@ -2189,6 +2189,8 @@ const Tune kTunes[kTuneN] = {
   { "nexthud_route_gauge", 0, 1391, 1396, { 0, 1, 2, 3, 4 }, 0, "NEXTHUD: route gauge", 1395, 1400 },
   // v1.7.7: the colours with the lights on: 1 automatic (as the car's own HUD), 0 as by day; two radios, the other ids unused
   { "nexthud_night", 0, 1416, 1420, { 1, 0, 2, 3 }, 0, "NEXTHUD: colours with the lights on" },
+  // v1.7.8 (issue #24): the speed warning's letters: 0 normal, 1 large; two radios, the other ids unused
+  { "nexthud_warn_size", 0, 1444, 1448, { 0, 1, 2, 3 }, 0, "NEXTHUD: speed warning size" },
 };
 const int kTuneRedraw = 8;
 inline int tuneCount(int t) {
@@ -2206,7 +2208,7 @@ struct Flip {  // on = no file (presentOn: on = the file, off by default; 1.6.5-
   const char *label;
   bool presentOn;
 };
-const int kFlipN = 26, kLaneFlipN = 5;  // v3.14: +nexthud_song_once  // v3.5: +nexthud_no_turn_rear  // the first kLaneFlipN: Lane row tuning (its "Recommended settings" resets these only)  // v2.9: +nexthud_legacy_route
+const int kFlipN = 27, kLaneFlipN = 5;  // v3.14: +nexthud_song_once  // v3.5: +nexthud_no_turn_rear  // the first kLaneFlipN: Lane row tuning (its "Recommended settings" resets these only)  // v2.9: +nexthud_legacy_route
 alignas(8) const Flip kFlips[kFlipN] = {
   { "kombi_lanes_single", 190, 192, "Shared lane arrows", false },
   { "kombi_no_dist_sync", 194, 196, "Sync lane position", false },
@@ -2236,6 +2238,7 @@ alignas(8) const Flip kFlips[kFlipN] = {
   { "nexthud_song_once", 1102, 1103, "NEXTHUD: the song only 5 s when it changes", true },  // v3.14  // v3.5: on (no file) = the front car turns  // v2.9: on = the flat maneuver arrow instead of the AR road
   { "nexthud_no_cds", 1207, 1208, "Car data (gear, lamps, rpm; after a restart)", false },  // v1.5
   { "nexthud_gauges", 1270, 1271, "NEXTHUD: the Sport gauges in every drive mode", true },
+  { "nexthud_mtv_engine", 1440, 1441, "NEXTHUD: M TrackView: torque, power, temperatures, range", true },  // v1.7.8
 };
 const unsigned kActTuneReset = 202;
 const unsigned kActVoice = 1279, kModelVoice = 1280;  // v1.7: "CarPlay voice without a route" (voice.h)
@@ -2589,6 +2592,10 @@ TUNE_STUB(17, 1)
 TUNE_STUB(17, 2)
 TUNE_STUB(17, 3)  // M TrackView
 TUNE_STUB(17, 4)  // v3.36: close-up
+TUNE_STUB(30, 0)
+TUNE_STUB(30, 1)
+TUNE_STUB(30, 2)
+TUNE_STUB(30, 3)
 #undef TUNE_STUB
 #define LINE_STUB(i)                                 \
   bool onLineTop##i(void *, const bmw::Parcel &) {   \
@@ -2697,6 +2704,9 @@ bool onFlip24(void *, const bmw::Parcel &) {  // v1.5: the car data on / off (af
 bool onFlip25(void *, const bmw::Parcel &) {  // NEXTHUD: the Sport gauges in every drive mode
   return setFlip(25);
 }
+bool onFlip26(void *, const bmw::Parcel &) {  // v1.7.8: M TrackView: torque, power, temperatures, range
+  return setFlip(26);
+}
 bool onFlip7(void *, const bmw::Parcel &) {  // G30-2.7: Lane position as before
   return setFlip(7);
 }
@@ -2795,7 +2805,7 @@ void *coreThread(void *) {
 // are looked up at run time (dlsym): a firmware without them only logs it, and the plugin still loads (a missing symbol would make
 // the HMI refuse the whole plugin). The values go to /dev/shmem/nexthud.car, which NEXTHUD (in mm-ipod) reads. File
 // nexthud_no_cds in the settings folder turns it off.
-alignas(8) const char *const kCdsProps[24] = { "controls.turnSignal", "controls.headlights", "controls.lights", "driving.gear",
+alignas(8) const char *const kCdsProps[26] = { "controls.turnSignal", "controls.headlights", "controls.lights", "driving.gear",
                                             "driving.brakeContact", "driving.mode",
                                             // v3.18: the parking sensors (the reverse view): each side's six zones, and their status
                                             "sensors.PDCRangeFront", "sensors.PDCRangeRear", "sensors.PDCStatus",
@@ -2815,8 +2825,10 @@ alignas(8) const char *const kCdsProps[24] = { "controls.turnSignal", "controls.
                                             // (mediaWrite); the last four are only logged: which of them this car fills
                                             "entertainment.multimedia", "entertainment.radioStation", "entertainment.radioFrequency",
                                             "entertainment.md.statusMetaInfo", "entertainment.md.statusCurrentSource",
-                                            "entertainment.rhmi.statusMetaInfo", "entertainment.rhmi.statusCurrentSource" };  // v3.82: the car's own speed, km/h
-enum { kCdsTurn, kCdsHead, kCdsLights, kCdsGear, kCdsBrake, kCdsMode, kCdsPdcF, kCdsPdcR, kCdsPdcS, kCdsRpm, kCdsTorque, kCdsMode35, kCdsPdcF2, kCdsPdcR2, kCdsShift, kCdsStyle, kCdsSpeed, kCdsMedia, kCdsStation, kCdsFreq, kCdsMedia2, kCdsSrc2, kCdsMedia3, kCdsSrc3, kCdsN, kCdsCand0 = kCdsN, kCdsFast0 = kCdsN };  // v1.5: no candidates
+                                            "entertainment.rhmi.statusMetaInfo", "entertainment.rhmi.statusCurrentSource",
+                                            // v1.7.8 (issue #27): the coolant and the oil, the range
+                                            "engine.temperature", "sensors.fuel" };  // v3.82: the car's own speed, km/h
+enum { kCdsTurn, kCdsHead, kCdsLights, kCdsGear, kCdsBrake, kCdsMode, kCdsPdcF, kCdsPdcR, kCdsPdcS, kCdsRpm, kCdsTorque, kCdsMode35, kCdsPdcF2, kCdsPdcR2, kCdsShift, kCdsStyle, kCdsSpeed, kCdsMedia, kCdsStation, kCdsFreq, kCdsMedia2, kCdsSrc2, kCdsMedia3, kCdsSrc3, kCdsTemp, kCdsFuel, kCdsN, kCdsCand0 = kCdsN, kCdsFast0 = kCdsN };  // v1.5: no candidates
 // v3.50: the gear lever test (menu Update and tools): its start (CLOCK_MONOTONIC ms, 0 none), in the car file for NEXTHUD's steps;
 // 5 s to get ready, seven steps of 15 s, 5 s "done" (nexthud.h kGtTotal; v3.72: S and M only)
 const u32 kGtTotal = 115000;
@@ -2965,8 +2977,9 @@ void carNote(const char *s) {
 alignas(8) u32 g_cdsAsked = 0, g_cdsGood = 0, g_cdsAnyMs = 0, g_cdsFlow = 0, g_cdsBeat = 0;  // asked: how often; good: values that are no error
 // all the values at once, whole (a side file renamed over it)
 alignas(8) u32 g_lampBeat = 0;  // counts on while a lamp is lit: NEXTHUD takes a standing count (this thread gone) as "not known"
+bool cdsError(const char *s);
 void cdsWrite() {
-  alignas(8) static char b[1376];  // v1.7.7: 1376 (the beat)  // v1.7: 1344 (the lever, the mirrors); v3.50: 1152 (the gear test's line); v3.58: 1280, NEXTHUD reads 1300 (v1.7: 1400)  // v3.18: 240 -> 400 (the parking sensors); v3.20: 1024 (their raw values too); NEXTHUD reads 1100; v3.38: 1088 (the shift indicator)
+  alignas(8) static char b[1424];  // v1.7.7: 1376 (the beat)  // v1.7: 1344 (the lever, the mirrors); v3.50: 1152 (the gear test's line); v3.58: 1280, NEXTHUD reads 1300 (v1.7: 1400)  // v3.18: 240 -> 400 (the parking sensors); v3.20: 1024 (their raw values too); NEXTHUD reads 1100; v3.38: 1088 (the shift indicator)
   alignas(8) char pf[64], pr[64];
   alignas(8) static const char *const kZ[6] = { "outLeft", "left", "middleLeft", "middleRight", "right", "outRight" };
   // v3.37: the second pair when the first never came
@@ -2996,7 +3009,7 @@ void cdsWrite() {
                    "pdcf %s %u\npdcr %s %u\npdcs %d %u\n"
                    // v3.20: the raw values as they came (the first drive's car log was empty; v3.19's front / rear and mode never came)
                    "rawf %.70s\nrawr %.70s\nraws %.50s\nrawm %.50s\nrawf2 %.90s\nrawr2 %.90s\nrawsh %.50s\nrawds %.50s\n"  // v3.37: the second pair; v3.38: the shift indicator
-                   "rpm %d %u\ntorque %d %u\nrawe %.60s | %.60s\nrawm35 %.60s\ncspeed %d %u\nend\n",  // v3.21; v3.82: the car's speed
+                   "rpm %d %u\ntorque %d %u\nrawe %.60s | %.60s\nrawm35 %.60s\ncspeed %d %u\ntemps %d %d %d\nend\n",  // v3.21; v3.82: the car's speed
                    g_gtStart, g_cdsBeat, mir::leverNow(hud::nowMs()), mir::g_taps, mir::lampNow(false, hud::nowMs()), mir::lampNow(true, hud::nowMs()), g_lampBeat, turnOut(hud::nowMs()), g_cdsCount[kCdsTurn] + (g_hazLatch ? 1000000u : 0u), cdsNum(g_cdsVal[kCdsHead], "headlights"),
                    g_cdsCount[kCdsHead], cdsNum(g_cdsVal[kCdsLights], "brights"), cdsNum(g_cdsVal[kCdsLights], "parking"),
                    cdsNum(g_cdsVal[kCdsGear], "gear"), g_cdsCount[kCdsGear], cdsAny(g_cdsVal[kCdsBrake]), g_cdsCount[kCdsBrake],
@@ -3010,7 +3023,9 @@ void cdsWrite() {
                    cdsAny(g_cdsVal[kCdsRpm]), g_cdsCount[kCdsRpm],
                    cdsAny(g_cdsVal[kCdsTorque]), g_cdsCount[kCdsTorque], g_cdsVal[kCdsRpm][0] ? g_cdsVal[kCdsRpm] : "-",
                    g_cdsVal[kCdsTorque][0] ? g_cdsVal[kCdsTorque] : "-", g_cdsVal[kCdsMode35][0] ? g_cdsVal[kCdsMode35] : "-",
-                   cdsNum(g_cdsVal[kCdsSpeed], "speedActual"), g_cdsCount[kCdsSpeed]);
+                   cdsNum(g_cdsVal[kCdsSpeed], "speedActual"), g_cdsCount[kCdsSpeed],
+                   g_cdsVal[kCdsTemp][0] && !cdsError(g_cdsVal[kCdsTemp]) ? cdsNum(g_cdsVal[kCdsTemp], "oil") : -99,  // v1.7.8: -99 none
+                   g_cdsVal[kCdsTemp][0] && !cdsError(g_cdsVal[kCdsTemp]) ? cdsNum(g_cdsVal[kCdsTemp], "engine") : -99, cdsNum(g_cdsVal[kCdsFuel], "range"));
   if (n <= 0)
     return;
   // v3.1: one fixed record written over the old one at offset 0, NUL padded (as rghook.c's route file): QNX's /dev/shmem has no
@@ -3165,7 +3180,7 @@ bool cdsText(const char *s, const char *key, char *out, u32 cap) {
 // v1.7.7: what the car itself plays, for NEXTHUD's song line: /dev/shmem/nexthud.media. The one that changed last counts (which source is
 // on is not known yet); kind 1 a song (USB, Bluetooth), 2 the radio, 0 nothing; t: when it changed (CLOCK_MONOTONIC ms)
 alignas(8) char g_medTitle[160], g_medArtist[128], g_medStation[96];
-alignas(8) int g_medFreq = 0;
+alignas(8) int g_medFreq = 0, g_medSrc = -1;  // v1.7.8: the multimedia value's "source": 1 the radio (44 USB music, 130 CarPlay, 0 none)
 alignas(8) u32 g_medT = 0, g_radT = 0;
 void mediaTake(u32 i, u32 now) {
   if (i > kCdsFreq || cdsError(g_cdsVal[i]))
@@ -3177,6 +3192,16 @@ void mediaTake(u32 i, u32 now) {
     cdsText(g_cdsVal[i], "artist", b, sizeof g_medArtist);
     if (!sameText(a, g_medTitle) || !sameText(b, g_medArtist))
       g_medT = now, ch = true;
+    // v1.7.8 (the driver: "radio, USB, radio again: the HUD did not follow"): back on the radio only the source changes, the station
+    // does not come again
+    const int src = cdsNum(g_cdsVal[i], "source");
+    if (src != g_medSrc) {
+      if (src == 1)
+        g_radT = now, ch = true;
+      else if (a[0])
+        g_medT = now, ch = true;
+      g_medSrc = src;
+    }
     snprintf(g_medTitle, sizeof g_medTitle, "%s", a);
     snprintf(g_medArtist, sizeof g_medArtist, "%s", b);
   } else {
@@ -3194,7 +3219,8 @@ void mediaTake(u32 i, u32 now) {
     return;
   const bool song = g_medTitle[0] && g_medT, radio = (g_medStation[0] || g_medFreq > 0) && g_radT;
   const int d = (int)(g_radT - g_medT);
-  const int kind = song && (!radio || d < 3000) ? 1 : radio ? 2 : 0;  // both at the start: the song
+  const bool off = g_medSrc > 1 && d < 0 && g_medT;  // v1.7.8: another source came after the radio: its station is not what one hears
+  const int kind = g_medSrc == 1 && radio ? 2 : song && (!radio || d < 3000) ? 1 : radio && !off ? 2 : 0;  // both at the start: the song
   alignas(8) static char o[640];
   int n = snprintf(o, sizeof o, "nexthud-media 1\nkind %d\nt %u\nfreq %d\ntitle %s\nartist %s\nstation %s\nend\n", kind, kind == 1 ? g_medT : g_radT, g_medFreq,
                    g_medTitle, g_medArtist, g_medStation);
@@ -3290,6 +3316,10 @@ bool carTake(u32 i, u32 now, const char *nv, u32 n) {
       snprintf(b, sizeof b, "CarPlayMenu:   %s #%u = %s", kCdsProps[k], g_cdsCount[k], g_cdsVal[k][0] ? g_cdsVal[k] : "-");
       logLine(b);
     }
+  }
+  if (i >= kCdsTemp) {  // v1.7.8
+    g_carDirty = g_carDirty || !same;
+    return true;
   }
   if (i >= kCdsMedia) {
     mediaTake(i, now);
@@ -3797,7 +3827,8 @@ bool appOnInit(bmw::PluginApp *self) {
                                            { onTune260, onTune261, onTune262, onTune263 },
                                            { onTune270, onTune271, onTune272, onTune273 },
                                            { onTune280, onTune281, onTune282, onTune283, onTune284 },
-                                           { onTune290, onTune291 } };
+                                           { onTune290, onTune291 },
+                                           { onTune300, onTune301, onTune302, onTune303 } };
     for (int t = 0; t < kTuneN; t++)
       for (int k = 0; k < tuneCount(t); k++) {
         if (!tunes[t][k])
@@ -3807,7 +3838,7 @@ bool appOnInit(bmw::PluginApp *self) {
         d.stub = tunes[t][k];
         self->addHandler(tuneAction(t, k), d);
       }
-    static const Stub flips[kFlipN] = { onFlip0, onFlip1, onFlip2, onFlip3, onFlip4, onFlip5, onFlip6, onFlip7, onFlip8, onFlip9, onFlip10, onFlip11, onFlip12, onFlip13, onFlip14, onFlip15, onFlip16, onFlip17, onFlip18, onFlip19, onFlip20, onFlip21, onFlip22, onFlip23, onFlip24, onFlip25 };
+    static const Stub flips[kFlipN] = { onFlip0, onFlip1, onFlip2, onFlip3, onFlip4, onFlip5, onFlip6, onFlip7, onFlip8, onFlip9, onFlip10, onFlip11, onFlip12, onFlip13, onFlip14, onFlip15, onFlip16, onFlip17, onFlip18, onFlip19, onFlip20, onFlip21, onFlip22, onFlip23, onFlip24, onFlip25, onFlip26 };
     for (int f = 0; f < kFlipN; f++) {
       bmw::ActionDelegate d;
       d.object = self;

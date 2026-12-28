@@ -214,6 +214,9 @@ TEXTS = {
     253: '› Gauges and gear',
     254: 'Sport gauges in every drive mode',
     255: 'Lane row from',
+    256: 'M TrackView: torque, temperature, range',
+    257: 'Speed warning size',
+    258: '› Speed warning size',
     219: 'Voice without a route (testing)',  # v1.7: voice.h
     205: 'Car data: gear, lamps, rpm (after a restart)',
     # v1.5.1 beta: the whole patch off (two pages ask first)
@@ -465,6 +468,9 @@ KO = {
     253: '› 게이지 · 기어',
     254: '모든 모드에서 스포츠 게이지',
     255: '차로 표시 시작 거리',
+    256: 'M 트랙뷰: 토크 · 온도 · 주행가능',
+    257: '과속 경고 크기',
+    258: '› 과속 경고 크기',
     219: '안심주행 적용(테스트중)',  # v1.7: voice.h
     205: '차량 데이터 받기 (재부팅 후 적용)',
     206: '패치 완전 삭제',

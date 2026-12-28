@@ -79,6 +79,7 @@ alignas(8) u32 g_lampBeatMs = 0;
 alignas(8) int g_lever = -1, g_leverTaps = 0;  // the lever: 0 the automatic gate, 1 the M/S gate, -1 not known; + / - caught
 alignas(8) int g_rpm = -1, g_torque = -1;  // v3.21: engine.RPMSpeed, engine.torque (-1 not received)
 alignas(8) bool g_torqueOk = false;
+alignas(8) int g_tOil = -99, g_tWater = -99, g_range = -1;  // v1.7.8: the oil, the coolant (-99 none), the range in km (-1 none)
 alignas(8) u32 g_gtStart = 0;  // v3.50: the gear lever test's start (CLOCK_MONOTONIC ms, the car file's "gtest"), 0 none  // v3.36: the torque came (a value of -1 is a value)
 
 // v1.7.7 (issue #26): what NEXTHUD sees of the car data, on the disk beside CarPlayMenu's own notes (<settings>/nexthud_car.log)
@@ -207,7 +208,7 @@ void carRead(u32 now) {
   if (now && now < nextRead)
     return;
   nextRead = now + 100;
-  alignas(8) static char b[1400];  // test5: CarPlayMenu writes 1344; v3.50: CarPlayMenu writes 1152; v3.58: 1280  // v3.18: 320 -> 448 (CarPlayMenu writes 400); v3.20: 1100 (it writes 1024)
+  alignas(8) static char b[1480];  // test5: CarPlayMenu writes 1344; v3.50: CarPlayMenu writes 1152; v3.58: 1280  // v3.18: 320 -> 448 (CarPlayMenu writes 400); v3.20: 1100 (it writes 1024)
   int n = readFile("/dev/shmem/nexthud.car", b, sizeof b);
   if (n <= 0 || !startsWith(b, "nexthud-car 1"))
     return;
@@ -263,6 +264,10 @@ void carRead(u32 now) {
     alignas(8) int tq[2] = { 0, 0 };
     g_torque = carNums(b, "torque", tq, 1) ? tq[0] : -1;
     g_torqueOk = carNums(b, "torque", tq, 1);
+    alignas(8) int te[3] = { -99, -99, -1 };
+    if (!carNums(b, "temps", te, 3))
+      te[0] = te[1] = -99, te[2] = -1;
+    g_tOil = te[0], g_tWater = te[1], g_range = te[2];
   }
   {  // v3.18: the parking sensors, every change logged (the first 400: units, no-object values, update rate)
     alignas(8) int pf[7] = { -1, -1, -1, -1, -1, -1, 0 }, pr[7] = { -1, -1, -1, -1, -1, -1, 0 }, ps[2] = { -1, 0 };

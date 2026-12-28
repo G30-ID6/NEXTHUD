@@ -767,7 +767,7 @@ struct Alert {
     tLast = now;
   }
   // v1.5: digits, a 0, the unit byte 3 (m) after the BOM; anything else (km, a section's average speed) is no distance
-  __attribute__((noinline)) static void warnDist(const u8 *b, u32 n, u32 now) {
+  __attribute__((noinline)) static int warnDist(const u8 *b, u32 n)  /* -2: no figure in it */ {
     for (u32 i = 16; i + 5 < n; i++) {
       if (b[i] != 0xfe || b[i + 1] != 0xff)
         continue;
@@ -776,10 +776,28 @@ struct Alert {
       for (; k + 2 < n && !b[k] && b[k + 1] >= '0' && b[k + 1] <= '9' && digits < 5; k += 2, digits++)
         v = v * 10 + (b[k + 1] - '0');
       bool ok = digits && k + 2 < n && !b[k] && !b[k + 1] && b[k + 2] == 3 && v >= 10 && v <= 3000;
-      g_nhWarnD = ok ? v : -1;
-      g_nhWarnDT = now;
-      return;
+      return ok ? v : -1;
     }
+    return -2;
+  }
+  // v1.7.8 (issue #28; the KOMBI records of 2026-12-26 .. 28): the BMW navigation gives each warning after its start the next models:
+  // text 0x25000001 with distance 0x1d000006, then 0x25000002 with 0x1d000007 .. (always 5 more). Only ..06 was read: no distance from
+  // the second warning on. Now every one is kept (the distance comes just before its text) and the one of the warning shown is told
+  __attribute__((noinline)) static void warnDistAny(const u8 *b, u32 n, u32 now) {
+    alignas(8) static u32 id[8], at[8];
+    alignas(8) static int v[8];
+    const u32 no = b ? be(b + 4, 4) & 0xffffff : (kombi::alert().warnId & 0xffffff) + 5, k = no & 7;
+    if (b) {
+      const int d = warnDist(b, n);  // (g_nhWarnD is read by another thread: only the finished value goes into it)
+      if (d == -2)
+        return;
+      id[k] = no, at[k] = now, v[k] = d;
+      if (kombi::alert().on && (kombi::alert().warnId & 0xffffff) + 5 == no)
+        g_nhWarnD = d, g_nhWarnDT = now;
+    } else if (id[k] == no && now - at[k] <= 3000)
+      g_nhWarnD = v[k], g_nhWarnDT = at[k];
+    else
+      g_nhWarnD = -1;
   }
   __attribute__((noinline)) void packet(u32 now) {
     const u8 *b = pkt;
@@ -793,15 +811,15 @@ struct Alert {
     while (at + 16 <= n) {
       const u8 *m = b + at;
       u32 sid = be(m, 2), mid = be(m + 2, 2), len = be(m + 4, 4), mt = m[14];
-      if (len < 8)
+      if (len < 8 || len > 100000)  // v1.7.8: no message: never past the packet
         break;
       u32 bn = len - 8 < n - at - 16 ? len - 8 : n - at - 16;
       // v3.5 (the KOMBI record of 2026-12-17 16:46: the BMW navigation wrote maneuver 0's description again every 3 s while its
       // warning showed, over NEXTHUD's picture): counted, so NEXTHUD puts its picture back after each (nexthud.state warn_n)
       if (sid == 0xb006 && mt == 0 && mid == 0x0a && be(m + 8, 2) == 0x0001 && kombi::alert().on)
         kombi::alert().bmwDesc++;
-      if (sid == 0xb006 && mt == 0 && mid == 0x0a && be(m + 8, 2) == 0x0001 && bn > 28 && be(m + 16 + 4, 4) == 0x1d000006)
-        warnDist(m + 16, bn, now);
+      if (sid == 0xb006 && mt == 0 && mid == 0x0a && be(m + 8, 2) == 0x0001 && bn > 28 && m[16 + 4] == 0x1d)
+        warnDistAny(m + 16, bn, now);
       if (sid == 0xb006 && mt == 0 && mid == 0x0d) {
         alignas(8) static char t[96];
         int c = text(m + 16, bn, t, sizeof t);
@@ -810,11 +828,12 @@ struct Alert {
           kombi::AlertState &a = kombi::alert();
           alignas(8) static char lb[160];
           if (c > 0) {
+            const u32 idWas = a.warnId;
             if (bn >= 8 && m[16 + 4] == 0x25)
               a.warnId = be(m + 16 + 4, 4);  // G30-3.6: the warning model named (kombi.h warnLanes)
             nhWarnText(t);  // G30-3.9: NEXTHUD's state file
-            if (!a.on && now - g_nhWarnDT > 3000)
-              g_nhWarnD = -1;  // v1.5: an earlier warning's
+            if (!a.on || a.warnId != idWas)
+              warnDistAny(0, 0, now);  // v1.7.8: its own distance, never an earlier warning's
             if (!a.on)
               snprintf(lb, sizeof lb, "kombi: car warning on: \"%.100s\"", t);
             else

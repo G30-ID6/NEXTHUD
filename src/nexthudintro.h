@@ -327,7 +327,7 @@ void ivNear(const P8 *q) {  // for each point of the band's picture the nearest 
 }
 void ivRev(int t, bool low) {
   const Rgb wh = { 255, 255, 255 }, ic = { 170, 225, 255 }, m3 = { 255, 35, 45 }, gl = { 130, 190, 255 };
-  const int cx = 138, cy = 82, top = g_diesel ? 6000 : 8000, y0 = low ? 78 : 20;
+  const int cx = 138, cy = 82, top = g_diesel ? 6000 : 8000, y0 = low ? mtvLowY() : 20;
   extern int g_rpm;
   int idle = g_rpm > 0 ? (g_rpm > top ? top : g_rpm) : 750;
   if (t >= 3000)

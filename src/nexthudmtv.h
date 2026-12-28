@@ -27,6 +27,8 @@ void mtvGear(int gy, const Font &f = kBig, int right = 258);
 
 // ---- idle: the rev band and the gear ---------------------------------------------------------------------------------------------
 alignas(8) int g_mtvRpm = 0;
+int mtvLowY();  // the bottom gauge's top
+alignas(8) bool g_mtvEng = false;  // v1.7.8: nexthud_mtv_engine: the engine's values in place of the info lines
 alignas(8) bool g_mtvBottom = false;  // v1.3 beta: the gauge at the bottom (the intro's band sweep ends where the idle screen has it)
 // the light's colour by the engine speed (the driver: "the gauge's colour changing with the rpm"): light blue, white, yellow, orange,
 // red: each part by its own place on the band (v1.2 beta: zones); the colours of each drive mode: kMoodCol
@@ -339,6 +341,117 @@ void mtvGear(int gy, const Font &f, int right) {
   if (g[0])
     text(f, x + w1 + 2, gy, g, kWhite);
 }
+int mtvLowY() { return g_mtvEng ? 86 : 78; }  // a little lower under the engine's rows
+// ---- v1.7.8 (issue #27; the driver chose the design "라"): in place of the two info lines the torque (a dot moving over red dots), the
+// power, the oil's and the coolant's temperature and the range. Off unless ticked (nexthud_mtv_engine); a speed warning comes in the place
+// of the lower row. The dots' end: the greatest torque this car has shown (kept), 200 Nm at first
+alignas(8) int g_mtvTq = 0, g_mtvTqMax = 0;
+void mtvEngBar(int x, int y, int w, int part, Rgb c) {
+  for (int yy = 0; yy < 3; yy++)
+    for (int i = 0; i < w; i++)
+      blend256(x + i, y + yy, i < part ? c : Rgb{ 54, 52, 53 }, (i == 0 || i == w - 1 || i == part - 1) && yy != 1 ? 130 : 256);
+}
+int mtvUnit(int x, int y, const char *n, const char *u, int tz, const Font &f) {  // a figure and its unit; the width
+  const Rgb grey = { 160, 165, 174 };
+  g_tz = tz;
+  const int w = text(f, x, y, n, kWhite);
+  g_tz = 12;
+  const int w2 = text(kSmall, x + w + 2, y + (&f == &kMid ? 8 : tz < 16 ? 0 : 5), u, grey);
+  g_tz = 16;
+  return w + 2 + w2;
+}
+void mtvEngine(u32 now, int up, int down) {  // the rows' tops: the torque's, the temperatures'
+  extern int g_rpm;
+  if (!g_mtvTqMax) {
+    alignas(8) static char v[16];
+    alignas(8) char p[96];
+    snprintf(p, sizeof p, "%s/nexthud_torque_max", kCfgDirs[0]);
+    const int k = readFile(p, v, sizeof v) > 0 ? toInt(v) : 0;
+    g_mtvTqMax = k >= 200 && k <= 1200 ? k : 200;
+  }
+  const int tq = g_torqueOk && g_torque > 0 ? (g_torque > 1200 ? 1200 : g_torque) : 0;
+  if (tq > g_mtvTqMax) {
+    g_mtvTqMax = tq;
+  }
+  alignas(8) static int kept = 0;
+  alignas(8) static u32 tKept = 0;
+  if (!kept)
+    kept = g_mtvTqMax;
+  if (g_mtvTqMax > kept + 4 && now - tKept >= 20000) {
+    kept = g_mtvTqMax, tKept = now;
+    alignas(8) char p[96], v[16];
+    snprintf(p, sizeof p, "%s/nexthud_torque_max", kCfgDirs[0]);
+    snprintf(v, sizeof v, "%d\n", kept);
+    writeFile(p, v);
+  }
+  const int was = g_mtvTq, d16 = tq * 16 - g_mtvTq;  // 1/16 Nm, eased as the revs
+  g_mtvTq += d16 * 96 >> 8;
+  if (d16 < 48 && d16 > -48)
+    g_mtvTq = tq * 16;
+  if (g_mtvTq != was)
+    g_fastUntil = now + 200;
+  // the dots: 22 from x 72 to 200, brighter towards the torque
+  const int x16 = 72 * 16 + (int)hud::udiv((u32)(g_mtvTq > 0 ? g_mtvTq : 0) * 128u, (u32)g_mtvTqMax);
+  alignas(8) const Rgb red = { 255, 41, 31 };
+  for (int i = 0; i < 22; i++) {
+    const int dx16 = 72 * 16 + i * 12483 / 128, off = x16 - dx16;  // 128 px / 21, x 16
+    const bool on = off >= 0;
+    const u32 a = on ? (off < 800 ? 256u - (u32)off * 141 / 800 : 115u) : 72u;
+    disc8(dx16 >> 1, up * 8, 11, 11, Rgb{ (u8)(red.r * a >> 8), (u8)(red.g * a >> 8), (u8)(red.b * a >> 8) }, 16);
+  }
+  if (g_torqueOk) {
+    const int cx = x16 >> 4;
+    for (int y = -8; y <= 8; y++)
+      for (int x = -8; x <= 8; x++) {
+        const int r = x * x + y * y;
+        if (r < 64)
+          blend256(cx + x, up + y, red, (u32)((64 - r) * (64 - r) * 150 >> 12));
+      }
+    disc8(x16 >> 1, up * 8, 25, 25, Rgb{ 255, 77, 56 }, 16);
+    disc8(x16 >> 1, up * 8, 11, 11, Rgb{ 255, 235, 225 }, 16);
+  }
+  alignas(8) char b[16];
+  const int nm = (g_mtvTq + 8) >> 4, rpm = g_rpm > 0 ? (g_rpm > 9999 ? 9999 : g_rpm) : 0;
+  if (g_torqueOk)
+    snprintf(b, sizeof b, "%d", nm);
+  const int tz = nm > 999 ? 10 : 12;
+  if (g_torqueOk)
+    mtvUnit(69, up + 3, b, "Nm", tz, kMid);
+  if (g_torqueOk && g_rpm >= 0) {
+    snprintf(b, sizeof b, "%d", (int)(((u32)nm * (u32)rpm * 7u + 33421u) / 66843u));  // Nm x rpm / 9549 kW
+    g_tz = 12;
+    int w = textWidth(kMid, b);
+    g_tz = 12;
+    w += 2 + textWidth(kSmall, "kW");
+    g_tz = 16;
+    mtvUnit(203 - w, up + 3, b, "kW", 12, kMid);
+  }
+  if (warnLine(44, 189, down + 8))
+    return;
+  // inside the turn signals' arrows and the blind spot's pictures: x 50 .. 227
+  alignas(8) static const char *const kName[3] = { "오일", "냉각수", "주행가능" };
+  alignas(8) const Rgb amber = { 255, 168, 87 }, blue = { 115, 204, 255 }, grey = { 160, 165, 174 };
+  for (int k = 0; k < 3; k++) {
+    const int x = 50 + k * 63, w = 51, v = k == 0 ? g_tOil : k == 1 ? g_tWater : g_range;
+    const bool has = k == 2 ? v >= 0 : v > -99;
+    g_tz = 12;
+    text(kSmall, x, down - 6, kName[k], grey);
+    g_tz = 16;
+    int part = 0;
+    if (!has)
+      text(kSmall, x, down + 10, "--", grey);
+    else if (k < 2) {
+      snprintf(b, sizeof b, "%d°", v);
+      text(kSmall, x, down + 10, b, kWhite);
+      part = (v - 40) * w / 100;  // 40 .. 140
+    } else {
+      snprintf(b, sizeof b, "%d", v > 9999 ? 9999 : v);
+      mtvUnit(x, down + (v > 999 ? 15 : 10), b, "km", v > 999 ? 12 : 16, kSmall);
+      part = (v > 800 ? 800 : v) * w / 800;
+    }
+    mtvEngBar(x, down + 38, w, part < 0 ? 0 : part > w ? w : part, k < 2 ? amber : blue);
+  }
+}
 // v1.2 beta (the driver): the info lines under the band (they were not drawn in this theme): the top one to the right edge under the
 // gear (raised to row 38), the bottom one inside the turn signals' arrows; both fading out at their sides
 void mtvIdle(const State &st, const Info &in, u32 now) {
@@ -353,8 +466,14 @@ void mtvIdle(const State &st, const Info &in, u32 now) {
   // v1.7.7 (the driver): speeding: the gauge keeps its place and its colours, the warning's words in the upper info line blink
   if (in.mtvBottom) {  // v1.3 beta (the driver): the gauge at the bottom (ending above row ~140, the HUD's sight there), the info
     // lines at the top (inside the turn signals' arrows, which come to the top corners), the gear small under the gauge's right end
-    mtvBand(g_mtvRpm, 78, 256);
-    mtvDigits(g_mtvRpm, 10, 78, 256, 120, 15 * 16, 256);
+    const int y0 = mtvLowY();
+    mtvBand(g_mtvRpm, y0, 256);
+    mtvDigits(g_mtvRpm, 10, y0, 256, 120, 15 * 16, 256);
+    if (g_mtvEng) {  // v1.7.8
+      mtvEngine(now, 5, 41);  // the driver: all of it on the side away from the gauge
+      mtvGear(108, kMid);
+      return;
+    }
     u32 n;
     if (!warnLine(44, 178, 2)) {
       n = lineItems(st, in, 1, nullptr, nullptr);
@@ -375,6 +494,11 @@ void mtvIdle(const State &st, const Info &in, u32 now) {
   }
   mtvBand(g_mtvRpm, 20, 256);
   mtvDigits(g_mtvRpm, 10, 20, 256, 120, 15 * 16, 256);
+  if (g_mtvEng) {
+    mtvEngine(now, 60, 104);
+    mtvGear(38);
+    return;
+  }
   u32 n;
   if (!warnLine(20, 237, kInfoY)) {
     n = lineItems(st, in, 1, nullptr, nullptr);

@@ -531,6 +531,7 @@ const Glyph *glyph(const Font &f, u32 cp) {
 // v1.7.3 (issue #16: "the song's title and the rest are too small"): the info lines' letters larger, g_tz / 16 (16: as they are). The
 // letters are made from the small font's own by sampling between its pixels, so no second Korean font is needed
 alignas(8) int g_tz = 16;
+alignas(8) u32 g_warnBig = 0;  // v1.7.8: nexthud_warn_size: 0 normal, 1 large
 alignas(8) u32 g_infoBig = 0;  // nexthud_info_size: 0 normal, 1 large
 extern u32 g_nextBig;          // nexthud_next_size: the guidance's: the next turn's arrow and distance, and with them its words
 // v1.7.3 (the driver: "the guidance and the turn's size together, larger or smaller"): the letters of the guidance's words (the street, what
@@ -2105,14 +2106,24 @@ bool warnLine(int x, int w, int y) {
   snprintf(f[n++], sizeof f[0], "%s", g_w.text);
   snprintf(f[n++], sizeof f[0], "%s", g_w.shortT);
   int k = 0;
+  g_tz = g_warnBig ? 20 : 16;  // v1.7.8 (issue #24): the warning's own size (nexthud_warn_size)
   while (k + 1 < n && textWidth(kSmall, f[k]) > w - gap)
     k++;
+  while (g_tz > 16 && textWidth(kSmall, f[k]) > w - gap)
+    g_tz--;
+  if (g_w.lim > 0 && !g_w.avg && textWidth(kSmall, f[k]) > w - gap) {  // v1.7.8: no room even so (the gear column and both blind spots): the limit alone, whole
+    snprintf(f[k], sizeof f[0], "%dkm/h", g_w.lim);
+    g_tz = g_warnBig ? 20 : 16;
+    while (g_tz > 13 && textWidth(kSmall, f[k]) > w - gap)
+      g_tz--;
+  }
   const Rgb c = warnTone(nowMs());
   int tw = textWidth(kSmall, f[k]);
   tw = tw > w - gap ? w - gap : tw;
   const int x0 = x + (w - tw - gap) / 2;
   camPic(kCam, x0, y + 6);
-  textFit(kSmall, x0 + gap, y, f[k], c, w - gap);
+  textFit(kSmall, x0 + gap, g_tz > 16 ? tzY(y, g_tz) - (y >= 100 ? 3 : 0) : tzY(y, g_tz), f[k], c, w - gap);
+  g_tz = 16;
   return true;
 }
 // the warning's text for a line cw px wide: the long form when it fits, else the short one
@@ -3342,7 +3353,10 @@ void screenCards(const State &st, const Info &in, u32 now) {
   bool junction = known && turn && !uType;
   {  // the street (the warning in its place); v3.37: a turn's way rises into its row: then on the left
     bool junctionT = junction || uType || arriveType || !known;
+    g_tz = g_w.on && g_w.text[0] && g_warnBig ? 20 : 16;
     const char *t2 = g_w.on && g_w.text[0] ? warnText(junctionT ? kMcL - 26 : 200) : street;
+    while (g_tz > 16 && textWidth(kSmall, t2) > (junctionT ? kMcL - 26 : 236))  // v1.7.8: whole
+      g_tz--, t2 = warnText(junctionT ? kMcL - 26 : 200);
     Rgb c2 = g_w.on && g_w.text[0] ? (g_w.red ? kRed : g_w.avg ? kCyan : kAmber) : warm;
     if (t2[0]) {
       if (t2 == street)
@@ -4209,6 +4223,7 @@ void screenRoute(const State &st, const Info &in, u32 now) {
   g_arrowCol = g_w.on && g_w.red && ((now / 300) & 1) ? kRed : g_routeM ? kRouteM[0] : kCyan;
   if (g_w.on && g_w.text[0]) {
     cw += g_w.avg ? 8 : 0;  // test9: 4 px from the distance's line are enough: its km/h too
+    g_tz = g_warnBig ? 20 : 16;
     const char *wt = warnText(cw);  // v1.1 beta: the short form where the long one does not fit
     const Rgb wc = warnTone(now);
     alignas(8) char a[32], b2[16];
@@ -4224,12 +4239,17 @@ void screenRoute(const State &st, const Info &in, u32 now) {
         snprintf(b2, sizeof b2, "%dm", g_warnDist);
     }
     int lw = textWidth(kSmall, wt);
+    while (g_tz > 16 && lw + kCamGap > cw)
+      g_tz--, lw = textWidth(kSmall, wt);
     if (lw + kCamGap <= cw)
       camPic(kCam, kRR - lw - kCamGap, 10);
     lw = lw > cw ? cw : lw;
-    textFit(kSmall, kRR - lw, 4, wt, wc, cw);
+    textFit(kSmall, kRR - lw, g_tz > 16 ? tzY(4, g_tz) - 1 : 4, wt, wc, cw);
+    // v1.7.8: the distance beside the right turn signal, not under it
+    const int in2 = g_routeArrow != 3 && (g_warnBig || g_turnNow == 2 || g_turnNow == 3) ? 34 : 0;
     if (b2[0])
-      text(kSmall, kRR - textWidth(kSmall, b2), 25, b2, wc);
+      text(kSmall, kRR - in2 - textWidth(kSmall, b2), g_tz > 16 ? 23 : 25, b2, wc);
+    g_tz = 16;
   } else if (in.gearR == 1) {  // v3.3: the gear row in the top line's place
     drawGearRow(rx, cw, 4);
   } else {  // v2.1: the route's own top items (the street, what is left, the seven), in turn or joined as set
@@ -6064,7 +6084,9 @@ void run() {
       in.turnRear = !cfgHas("nexthud_no_turn_rear");  // v3.5: on by default
       in.wheels = in.side;  // v2.7: the side view always rolls its wheels
       in.gauges = cfgHas("nexthud_gauges");
+      g_mtvEng = cfgHas("nexthud_mtv_engine");
       g_infoBig = cfgNum("nexthud_info_size", 0, 1);
+      g_warnBig = cfgNum("nexthud_warn_size", 0, 1);
       g_nightOpt = cfgNum("nexthud_night", 1, 1) != 0;
       {
         const u32 bp = cfgNum("nexthud_blind_pic", 1, 2);
@@ -6967,7 +6989,9 @@ void run() {
       } else {
         // v1.7.6: over a route's gauge the road is short and its junction high: up, clear of the crossing road's lines
         const bool gauge = info.rg == kRgSport || info.rg == kRgBar || info.rg == kRgMtv;
-        const int by = !low ? 0 : gauge ? 47 : info.gearR == 3 ? 53 : 58;  // v1.7.1: beside the gear column a little up: clear of the road's edge and a left bend's head
+        // v1.7.8 (a driver's photo): under the large distance (its foot at row 42) never over it: at 47 and 53 their tips ran into the figures
+        const bool bigD = low && distSize(shownM(st)) == 2;
+        const int by = !low ? 0 : bigD && (gauge || info.gearR == 3) ? 57 : gauge ? 47 : info.gearR == 3 ? 53 : 58;  // v1.7.1: beside the gear column a little up: clear of the road's edge and a left bend's head
         if (turn == 1 || (turn == 3 && !g_fwdSide))
           drawBlink(false, low, low && info.gearR == 3 ? 26 : 0, by, low && g_routeM);  // v3.22: in from the gear column
         if (turn == 2 || (turn == 3 && !g_fwdSide))
