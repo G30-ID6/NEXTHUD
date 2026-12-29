@@ -7,7 +7,7 @@
   - 브레이크 때 전체 빨강, 과속은 경고 글자로만
   - 야간 색: 호박 → 주황 → 빨강
 - **고침**: 드라이브 뷰 길안내 중 과속 경고가 뜨면, 사이드미러 경고가 다른 테마의 주황색 그림으로 나오던 문제
-- **지도**: 바뀌지 않음, 이미 설치했으면 그대로 사용 (처음이면 [v2.0 beta의 지도](https://github.com/G30-ID6/NEXTHUD/releases/download/G30-NEXTHUD-v2.0-beta/G30_NEXTHUD_map_KR.zip))
+- **지도 (선택)**: 넣지 않아도 패치는 그대로 작동함. 바뀌지 않았으니 이미 설치했으면 그대로 사용 (처음 넣으려면 [v2.0 beta의 지도](https://github.com/G30-ID6/NEXTHUD/releases/download/G30-NEXTHUD-v2.0-beta/G30_NEXTHUD_map_KR.zip))
 
 > M 라인은 시뮬레이터로만 확인, 실차 확인 전
 > Android Auto(NBT-AAD) 실행 시 충돌 가능 (자동 실행 끄기 권장)
@@ -47,7 +47,7 @@
 ### 4. 설치
 
 - 패치: `G30_NEXTHUD_v2.0beta_install.zip`, 이전 버전과 같은 방법
-- 지도: `G30_NEXTHUD_map_KR.zip`을 USB에 풀어 꽂으면 처음 한 번 자동 복사 (약 60 MB), 지도가 없으면 단순한 도로로 표시
+- 지도 (선택): `G30_NEXTHUD_map_KR.zip`을 USB에 풀어 꽂으면 처음 한 번 자동 복사 (약 60 MB). 넣지 않아도 되며, 없으면 단순한 도로로 표시
 - 문제가 있으면 **업데이트 · 관리 > 이전 버전으로 되돌리기**
 
 ### 5. 참고
