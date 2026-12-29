@@ -24,14 +24,14 @@ BMW G30(NBT EVO, iDrive 6) 순정 HUD에 iPhone CarPlay 길안내를 그림으�
 - 깜빡이, 비상등, 브레이크를 내 차의 램프로 표시
 - 라이트를 켜면 밤 화면, 제한속도를 넘으면 빨간 길
 
-![드라이브 뷰](docs/img/drive.gif)
+![드라이브 뷰](docs/img/drive-2.gif)
 
 ### 나. 전국 도로 지도 (2.0, 선택)
 
 - 지도를 넣으면 실제 도로 모양, 차로 수, 교차로, 회전교차로, 터널·지하차도·고가도로·요금소를 표시
 - 터널, 지하차도, 고가도로, 요금소 표시
 
-![도로 표시](docs/img/road.gif)
+![도로 표시](docs/img/road-2.gif)
 
 - **지도는 선택 사항입니다.** 넣지 않아도 패치는 그대로 작동하고, 드라이브 뷰·길안내·주변 차량 보기도 모두 나옵니다.
 - 넣지 않으면 길이 단순한 곧은 길로 그려지고, 차로 수·교차로·터널 표시가 빠집니다.
@@ -68,22 +68,22 @@ BMW G30(NBT EVO, iDrive 6) 순정 HUD에 iPhone CarPlay 길안내를 그림으�
 
 - 드라이브 뷰, 기본, 플로팅, 카드형, M 라이트
 
-![길안내 방식](docs/img/route.gif)
+![길안내 방식](docs/img/route-2.gif)
 
 - 라이트를 켜면 하늘색이 주황색으로 바뀜 (끌 수 있음)
 
-![낮과 밤의 색](docs/img/night.gif)
+![낮과 밤의 색](docs/img/night-2.gif)
 
 - 차로, 유턴, 회전교차로, 도착 표시
 
-![차로, 유턴, 회전교차로, 도착](docs/img/situations.gif)
+![차로, 유턴, 회전교차로, 도착](docs/img/situations-2.gif)
 
 ### 사. 게이지와 드라이브 모드
 
 - 회전수, 토크, 출력, 기어, 오일·냉각수 온도, 주행가능거리
 - 드라이브 모드마다 다른 색과 분위기
 
-![게이지와 드라이브 모드](docs/img/gauge.gif)
+![게이지와 드라이브 모드](docs/img/gauge-2.gif)
 
 ### 아. 경고
 
@@ -91,7 +91,7 @@ BMW G30(NBT EVO, iDrive 6) 순정 HUD에 iPhone CarPlay 길안내를 그림으�
 - 사이드미러: 옆 차 경고 (**보조 표시용**, 표시가 없어도 차가 있을 수 있음)
 - 주차 센서: 후진과 저속 전진 때 거리 표시
 
-![경고](docs/img/warning.gif)
+![경고](docs/img/warning-2.gif)
 
 ### 자. 그 밖에
 
