@@ -21,6 +21,13 @@
       <hmiAction id="1212" target="1213"/>
       <hmiAction id="1214" target="1215"/>
       <hmiAction id="1216" target="1111"/>
+      <raAction id="1541"/>
+      <raAction id="1542"/>
+      <raAction id="1543"/>
+      <raAction id="1563"/>
+      <hmiAction id="1544" target="1547"/>
+      <hmiAction id="1545" target="1548"/>
+      <hmiAction id="1546" target="1547"/>
       <combinedAction id="2">
         <actions>
           <raAction id="3"/>
@@ -115,6 +122,12 @@
       <raAction id="1042"/>
       <raAction id="1043"/>
       <raAction id="1044"/>
+      <raAction id="1518"/>
+      <hmiAction id="1522" target="1523"/>
+      <raAction id="1530"/>
+      <raAction id="1531"/>
+      <raAction id="1532"/>
+      <raAction id="1533"/>
       <raAction id="1129"/>
       <raAction id="1121"/>
       <raAction id="1080"/>
@@ -178,12 +191,22 @@
       <raAction id="1445"/>
       <raAction id="1446"/>
       <raAction id="1447"/>
+      <raAction id="1567"/>
+      <raAction id="1568"/>
+      <raAction id="1569"/>
+      <raAction id="1570"/>
+      <raAction id="1461"/>
+      <raAction id="1462"/>
+      <raAction id="1463"/>
+      <raAction id="1464"/>
       <raAction id="1279"/>
       <hmiAction id="1261" target="1262"/>
       <hmiAction id="1299" target="1300"/>
       <hmiAction id="1303" target="1304"/>
       <hmiAction id="1323" target="1324"/>
       <hmiAction id="1455" target="1452"/>
+      <hmiAction id="1580" target="1579"/>
+      <hmiAction id="1472" target="1469"/>
       <hmiAction id="1328" target="1329"/>
       <hmiAction id="1345" target="1346"/>
       <hmiAction id="1364" target="1365"/>
@@ -280,6 +303,15 @@
       <textIdModel id="1219" textId="208"><synonyms/></textIdModel>
       <textIdModel id="1220" textId="209"><synonyms/></textIdModel>
       <textIdModel id="1221" textId="210"><synonyms/></textIdModel>
+      <textIdModel id="1549" textId="263"><synonyms/></textIdModel>
+      <textIdModel id="1550" textId="264"><synonyms/></textIdModel>
+      <textIdModel id="1551" textId="265"><synonyms/></textIdModel>
+      <textIdModel id="1552" textId="266"><synonyms/></textIdModel>
+      <textIdModel id="1553" textId="267"><synonyms/></textIdModel>
+      <textIdModel id="1554" textId="268"><synonyms/></textIdModel>
+      <textIdModel id="1555" textId="269"><synonyms/></textIdModel>
+      <textIdModel id="1556" textId="209"><synonyms/></textIdModel>
+      <textIdModel id="1564" textId="270"><synonyms/></textIdModel>
       <imageIdModel id="478" imageId="56001"/>
       <textIdModel id="10" textId="1"><synonyms/></textIdModel>
       <textIdModel id="42" textId="9"><synonyms/></textIdModel>
@@ -545,6 +577,7 @@
       <raBoolModel id="1232"/>
       <raBoolModel id="1233"/>
       <raBoolModel id="1235"/>
+      <raBoolModel id="1519"/>
       <raBoolModel id="1257"/>
       <raBoolModel id="1258"/>
       <raBoolModel id="1259"/>
@@ -580,6 +613,14 @@
       <raBoolModel id="1449"/>
       <raBoolModel id="1450"/>
       <raBoolModel id="1451"/>
+      <raBoolModel id="1571"/>
+      <raBoolModel id="1572"/>
+      <raBoolModel id="1573"/>
+      <raBoolModel id="1574"/>
+      <raBoolModel id="1465"/>
+      <raBoolModel id="1466"/>
+      <raBoolModel id="1467"/>
+      <raBoolModel id="1468"/>
       <raBoolModel id="1280"/>
       <raBoolModel id="1103"/>
       <raBoolModel id="1208"/>
@@ -655,16 +696,37 @@
       <textIdModel id="1243" textId="202"><synonyms/></textIdModel>
       <textIdModel id="1244" textId="203"><synonyms/></textIdModel>
       <textIdModel id="1245" textId="204"><synonyms/></textIdModel>
+      <textIdModel id="1517" textId="256"><synonyms/></textIdModel>
+      <textIdModel id="1521" textId="257"><synonyms/></textIdModel>
+      <raBoolModel id="1534"/>
+      <raBoolModel id="1535"/>
+      <raBoolModel id="1536"/>
+      <raBoolModel id="1566"/>
+      <raBoolModel id="1537"/>
+      <textIdModel id="1525" textId="258"><synonyms/></textIdModel>
+      <textIdModel id="1526" textId="259"><synonyms/></textIdModel>
+      <textIdModel id="1527" textId="260"><synonyms/></textIdModel>
+      <textIdModel id="1528" textId="261"><synonyms/></textIdModel>
+      <textIdModel id="1529" textId="262"><synonyms/></textIdModel>
       <textIdModel id="1263" textId="211"><synonyms/></textIdModel>
       <textIdModel id="1264" textId="212"><synonyms/></textIdModel>
       <textIdModel id="1265" textId="213"><synonyms/></textIdModel>
       <textIdModel id="1266" textId="214"><synonyms/></textIdModel>
       <textIdModel id="1272" textId="215"><synonyms/></textIdModel>
-      <textIdModel id="1442" textId="256"><synonyms/></textIdModel>
-      <textIdModel id="1453" textId="257"><synonyms/></textIdModel>
-      <textIdModel id="1454" textId="258"><synonyms/></textIdModel>
+      <textIdModel id="1442" textId="271"><synonyms/></textIdModel>
+      <textIdModel id="1453" textId="272"><synonyms/></textIdModel>
+      <textIdModel id="1454" textId="273"><synonyms/></textIdModel>
+      <textIdModel id="1575" textId="279"><synonyms/></textIdModel>
+      <textIdModel id="1576" textId="280"><synonyms/></textIdModel>
+      <textIdModel id="1577" textId="281"><synonyms/></textIdModel>
+      <textIdModel id="1578" textId="282"><synonyms/></textIdModel>
       <textIdModel id="1459" textId="223"><synonyms/></textIdModel>
       <textIdModel id="1460" textId="224"><synonyms/></textIdModel>
+      <textIdModel id="1470" textId="274"><synonyms/></textIdModel>
+      <textIdModel id="1471" textId="275"><synonyms/></textIdModel>
+      <textIdModel id="1477" textId="276"><synonyms/></textIdModel>
+      <textIdModel id="1478" textId="277"><synonyms/></textIdModel>
+      <textIdModel id="1479" textId="278"><synonyms/></textIdModel>
       <textIdModel id="1276" textId="217"><synonyms/></textIdModel>
       <textIdModel id="1277" textId="218"><synonyms/></textIdModel>
       <textIdModel id="1301" textId="220"><synonyms/></textIdModel>
@@ -734,6 +796,7 @@
         <components>
           <button action="400" id="410" model="401" text=""/>
           <button action="405" id="411" model="406" text=""/>
+          <button action="1544" id="1557" model="1550" text=""/>
           <checkbox action="108" id="111" model="109" text="" textModel="110"/>
           <checkbox action="1207" id="1210" model="1208" text="" textModel="1209"/>
           <checkbox action="1279" id="1282" model="1280" text="" textModel="1281"/>
@@ -795,6 +858,20 @@
           <button action="409" id="413" model="408" text=""/>
         </components>
       </hmiState>
+      <hmiState id="1547" text="Map" textModel="1549">
+        <components>
+          <button action="1580" id="1581" model="1575" text=""/>
+          <button action="1541" id="1558" model="1551" text=""/>
+          <button action="1542" id="1559" model="1552" text=""/>
+          <button action="1545" id="1560" model="1553" text=""/>
+        </components>
+      </hmiState>
+      <hmiState id="1548" text="Delete the map?" textModel="1554">
+        <components>
+          <button action="1546" id="1561" model="1556" text=""/>
+          <button action="1543" id="1562" model="1555" text=""/>
+        </components>
+      </hmiState>
       <hmiState id="1213" text="Remove the patch" textModel="1217">
         <components>
           <button action="1214" id="1223" model="1218" text=""/>
@@ -814,6 +891,7 @@
           <button action="1434" id="1437" model="1436" text=""/>
           <button action="701" id="901" model="832" text=""/>
           <button action="1323" id="1327" model="1326" text=""/>
+          <button action="1472" id="1473" model="1471" text=""/>
           <button action="1274" id="1278" model="1277" text=""/>
           <checkbox action="447" id="1119" model="448" text="" textModel="449"/>
         </components>
@@ -874,10 +952,20 @@
           <radiobutton action="1004" id="1015" model="1008" text="" textModel="1025"/>
         </components>
       </hmiState>
+      <hmiState id="1523" text="Drive view size" textModel="1525">
+        <components>
+          <radiobutton action="1530" id="1538" model="1534" text="" textModel="1527"/>
+          <radiobutton action="1531" id="1539" model="1535" text="" textModel="1528"/>
+          <radiobutton action="1532" id="1540" model="1536" text="" textModel="1529"/>
+        </components>
+      </hmiState>
       <hmiState id="1050" text="HUD theme" textModel="1055">
         <components>
           <radiobutton action="1041" id="1061" model="1045" text="" textModel="1051"/>
           <radiobutton action="1121" id="1123" model="1122" text="" textModel="1124"/>
+          <radiobutton action="1043" id="1516" model="1047" text="" textModel="1517"/>
+          <button action="1522" id="1524" model="1526" text=""/>
+          <checkbox action="1563" id="1565" model="1566" text="" textModel="1564"/>
           <radiobutton action="1044" id="1163" model="1048" text="" textModel="1164"/>
           <radiobutton action="1042" id="1250" model="1046" text="" textModel="1238"/>
         </components>
@@ -904,6 +992,7 @@
         <components>
           <radiobutton action="1090" id="1100" model="1094" text="" textModel="1098"/>
           <radiobutton action="1234" id="1252" model="1235" text="" textModel="1245"/>
+          <radiobutton action="1518" id="1520" model="1519" text="" textModel="1521"/>
           <radiobutton action="1092" id="1138" model="1096" text="" textModel="1136"/>
           <radiobutton action="1093" id="1139" model="1097" text="" textModel="1137"/>
           <radiobutton action="1091" id="1101" model="1095" text="" textModel="1099"/>
@@ -912,10 +1001,23 @@
           <button action="1364" id="1368" model="1367" text=""/>
         </components>
       </hmiState>
+      <hmiState id="1579" text="Real map" textModel="1576">
+        <components>
+          <radiobutton action="1567" id="1582" model="1571" text="" textModel="1577"/>
+          <radiobutton action="1568" id="1583" model="1572" text="" textModel="1578"/>
+        </components>
+      </hmiState>
       <hmiState id="1452" text="Speed warning size" textModel="1453">
         <components>
           <radiobutton action="1444" id="1457" model="1448" text="" textModel="1459"/>
           <radiobutton action="1445" id="1458" model="1449" text="" textModel="1460"/>
+        </components>
+      </hmiState>
+      <hmiState id="1469" text="Language" textModel="1470">
+        <components>
+          <radiobutton action="1461" id="1474" model="1465" text="" textModel="1477"/>
+          <radiobutton action="1462" id="1475" model="1466" text="" textModel="1478"/>
+          <radiobutton action="1463" id="1476" model="1467" text="" textModel="1479"/>
         </components>
       </hmiState>
       <hmiState id="1324" text="Text size" textModel="1325">

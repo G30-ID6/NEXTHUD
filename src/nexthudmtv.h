@@ -428,14 +428,14 @@ void mtvEngine(u32 now, int up, int down) {  // the rows' tops: the torque's, th
   }
   if (warnLine(44, 189, down + 8))
     return;
-  // inside the turn signals' arrows and the blind spot's pictures: x 50 .. 227
+  // inside the turn signals' arrows and the blind spot's pictures: x 52 .. 218 (a range of four figures to 228)
   alignas(8) static const char *const kName[3] = { "오일", "냉각수", "주행가능" };
   alignas(8) const Rgb amber = { 255, 168, 87 }, blue = { 115, 204, 255 }, grey = { 160, 165, 174 };
   for (int k = 0; k < 3; k++) {
-    const int x = 50 + k * 63, w = 51, v = k == 0 ? g_tOil : k == 1 ? g_tWater : g_range;
+    const int x = 52 + k * 59, w = 48, v = k == 0 ? g_tOil : k == 1 ? g_tWater : g_range;
     const bool has = k == 2 ? v >= 0 : v > -99;
     g_tz = 12;
-    text(kSmall, x, down - 6, kName[k], grey);
+    text(kSmall, x, down - 6, tr(kName[k]), grey);
     g_tz = 16;
     int part = 0;
     if (!has)
@@ -495,7 +495,7 @@ void mtvIdle(const State &st, const Info &in, u32 now) {
   mtvBand(g_mtvRpm, 20, 256);
   mtvDigits(g_mtvRpm, 10, 20, 256, 120, 15 * 16, 256);
   if (g_mtvEng) {
-    mtvEngine(now, 60, 104);
+    mtvEngine(now, 64, 105);  // v2.0-test25 (the driver): 4 px lower: the torque's dot stood right under the 2 grown large
     mtvGear(38);
     return;
   }

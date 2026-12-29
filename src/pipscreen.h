@@ -223,7 +223,14 @@ struct ScreenOutput {
       u8 *row = base + y * (u32)stride;
       memset(row, 0, kBackW * 4);
       if (y >= (u32)kContentY && y - kContentY < (u32)kHudH)
-        memcpy(row, hudPic + (y - kContentY) * kHudW * 4, kHudW * 4);
+{  // every pixel solid: the head unit shows one with 0 in its fourth byte as nothing (2026-12-27: the map's picture under row 71)
+        const u8 *from = hudPic + (y - kContentY) * kHudW * 4;
+        alignas(8) u8 line[kHudW * 4];
+        memcpy(line, from, sizeof line);
+        for (u32 x = 3; x < sizeof line; x += 4)
+          line[x] = 255;
+        memcpy(row, line, sizeof line);
+      }
     }
     if (!metadata(base, (u16)sequence, profile))
       return false;

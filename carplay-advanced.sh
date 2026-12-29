@@ -26,7 +26,7 @@ LC_ALL=C
 export LC_ALL
 umask 022
 
-VERSION=G30-NEXTHUD-v1.7.8-beta
+VERSION=G30-NEXTHUD-v2.0-beta
 REMOTE_NODE=/net/hu-omap
 STAGE=/fs/sda1/opt/carplay-advanced-upload            # upload folder on hu-omap (runs from a computer), removed afterwards
 SSH_HOST=root@169.254.199.99                          # the head unit over ENET (sshd on hu-jacinto)
@@ -1714,7 +1714,7 @@ note() {
   ( sleep ${2:-8}; [ "$(cat /dev/shmem/nexthud.note 2>/dev/null)" = "$1" ] && rm -f /dev/shmem/nexthud.note ) > /dev/null 2>&1 &
 }
 TITLE="USB 설치"; [ "$1" = back ] && TITLE="이전 버전으로"; [ "$1" = remove ] && TITLE="패치 삭제"
-fail() { log "NOT DONE: $*"; note "$TITLE|실패: ${HUDWHY:-기록을 확인하세요}" 12; [ -n "$STAGE" ] && [ -d "$STAGE" ] && rm -rf "$STAGE"; rm -f $RUNNING; exit 1; }
+fail() { log "NOT DONE: $*"; note "$TITLE|실패: ${HUDWHY:-기록을 확인하세요}" 6; [ -n "$STAGE" ] && [ -d "$STAGE" ] && rm -rf "$STAGE"; rm -f $RUNNING; exit 1; }
 
 # v1.3 beta (a forum post: an install failed after ~70 updates, the head unit's disk full of backups): the free space and the backups
 # freekb DIR: the free KB of DIR's partition in $fk (empty: unknown); df, else libcpprobe.so's CPM_DF (statvfs)
@@ -1754,7 +1754,7 @@ ACTION=$1
 old=$(cat $RUNNING 2>/dev/null)
 if [ -n "$old" ] && [ "$old" != "$$" ] && kill -0 "$old" 2>/dev/null; then
   log "an update is already running (pid $old): this press does nothing"
-  note "$TITLE|이미 진행 중입니다" 6
+  note "$TITLE|이미 진행 중입니다" 3
   exit 0
 fi
 echo $$ > $RUNNING
@@ -1843,6 +1843,12 @@ remove_all() {
     if [ -f "$f" ] && [ ! -L "$f" ] && diff "$f" "${q%.path}" > /dev/null 2>&1; then log "as the original: $f"
     else keep=1; log "NOT as the original kept at the first install: $f"; fi
   done
+  # the roads too (v1.8); a copy from the stick still running is ended first
+  mk=$(cat /dev/shmem/nexthud-map.pid 2>/dev/null)
+  case "$mk" in ''|*[!0-9]*) ;; *) kill -9 "$mk" 2>/dev/null ;; esac
+  rm -f /dev/shmem/nexthud-map.pid
+  rm -rf "${BACKUPS%/*}/nexthud-map"
+  if [ -d "${BACKUPS%/*}/nexthud-map" ]; then log "the map folder is still there: ${BACKUPS%/*}/nexthud-map"; else log "the map is gone"; fi
   if [ -n "$keep" ]; then
     for b in "$BACKUPS"/*; do [ "$b" = "$ORIG" ] || rm -rf "$b"; done
     note "$TITLE|완료: 순정 원본 백업은 남김 · 재시작합니다" 0
@@ -2514,6 +2520,10 @@ fi
 flush_if_available
 echo 'File transaction completed.' > "$BACKUP/COMMITTED"
 ACTIVE=0
+# v2.0: the map of the drive view goes with the patch (--keep-config keeps it, as the settings)
+if [ "$ACTION" = uninstall ] && [ "$KEEP_CONFIG" -eq 0 ] && [ -d "${BACKUPS%/*}/nexthud-map" ]; then
+    if rm -rf "${BACKUPS%/*}/nexthud-map"; then say 'Map removed.'; else say "Note: the map was not removed: ${BACKUPS%/*}/nexthud-map"; fi
+fi
 
 # 4. after the commit ---------------------------------------------------------------------------------------------
 if [ "$ACTION" = install ]; then

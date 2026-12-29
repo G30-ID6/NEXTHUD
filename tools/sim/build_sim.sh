@@ -7,7 +7,7 @@ cd "$(dirname "$0")"
 WASM_OPT=${WASM_OPT:-$(command -v wasm-opt || echo /tmp/bny/node_modules/binaryen/bin/wasm-opt)}
 mkdir -p out page
 CF="--target=wasm32 -O2 -ffreestanding -fno-exceptions -fno-rtti -fno-threadsafe-statics -Wno-everything -mbulk-memory -mnontrapping-fptoint"
-clang $CF -I../.. -I../../src -c sim.cpp -o out/sim.o
+clang $CF -DNEXTHUD_SIM -I../.. -I../../src -c sim.cpp -o out/sim.o
 clang --target=wasm32 -O2 -ffreestanding -Wno-everything -mbulk-memory -c libc.c -o out/libc.o
 wasm-ld --no-entry --export-dynamic --allow-undefined -z stack-size=2097152 --initial-memory=67108864 out/sim.o out/libc.o -o out/sim.wasm
 node "$WASM_OPT" out/sim.wasm --enable-bulk-memory --enable-nontrapping-float-to-int --asyncify --pass-arg=asyncify-imports@env.sim_sleep -O2 -o out/sim.async.wasm

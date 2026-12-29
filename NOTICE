@@ -18,6 +18,12 @@ Separately licensed parts
   src/probe.cpp use it.
   Required Notice: Copyright (c) 2026 nanaisu - NBT-AAD (https://github.com/Sq00ky/Supra-iDrive6-Android-Auto)
 
+Map data
+--------
+* nexthud.map is made from OpenStreetMap: map data (c) OpenStreetMap contributors, available under the Open Database License (ODbL) 1.0
+  (https://www.openstreetmap.org/copyright). The extract of South Korea comes from Geofabrik (https://download.geofabrik.de). nexthud.map
+  itself is available under the same licence; tools/osm_map.py makes it.
+
 * The camera in src/nexthudcam.h (made by tools/cam_icon.py) is Google's Material Symbols "speed_camera", Apache License 2.0
   (https://github.com/google/material-design-icons), resized and cut out of a square of our own.
 

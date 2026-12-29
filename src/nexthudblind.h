@@ -20,7 +20,7 @@ int blindLamp(int s, u32 now) { return now - g_lampBeatMs < 2000 ? g_lamp[s] : 0
 void blindPlace(const Info &in, bool route, bool none, bool light, u32 now) {
   g_rg = route && g_routeArrow != 2 ? in.rg : 0;
   g_blSides = none ? 0 : (blindLamp(0, now) ? 1 : 0) | (blindLamp(1, now) ? 2 : 0);
-  g_blKind = g_blLight ? kBlLight : route ? (g_rg == kRgSport ? kBlSgA : g_rg == kRgMtv ? kBlSgC : kBlRoute) : light ? kBlLight : g_mtv ? (in.mtvBottom ? kBlMtvLow : kBlMtv) : !gaugesOn(in) ? kBlCorner : g_mbLight || g_closeOn ? kBlGap : kBlBeside;
+  g_blKind = g_blLight ? kBlLight : (route ? g_routeArrow == 3 : g_dvOn) && !light ? kBlDrive : route ? (g_rg == kRgSport ? kBlSgA : g_rg == kRgMtv ? kBlSgC : kBlRoute) : light ? kBlLight : g_mtv ? (in.mtvBottom ? kBlMtvLow : kBlMtv) : !gaugesOn(in) ? kBlCorner : g_mbLight || g_closeOn ? kBlGap : kBlBeside;
 }
 // v1.7.3-test3 (the driver's photo, 2026-12-26: the picture's outer lower part missing): the car's own speed line covers our corners
 // slantwise: at x 11 to row 135 is seen, at 23 to 143, from about 35 all the way down (the right side alike). So in the corners not under
@@ -72,6 +72,8 @@ void drawBlind(u32 now) {
       k = (int)(t * 256 / 160);
       g_fastUntil = now + 250;
     }
+    if (g_blKind == kBlDrive)
+      continue;  // v1.8: the car beside is in the picture
     if (g_blKind != kBlLight) {
       blindPicture(s, k < 60 ? 60 : k);
       continue;

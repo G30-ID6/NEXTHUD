@@ -90,6 +90,7 @@ libcpprobe.so dlopen
 libcpprobe.so dlsym
 libcpprobe.so fcntl
 libcpprobe.so getenv
+libcpprobe.so lseek
 libcpprobe.so memcpy
 libcpprobe.so memset
 libcpprobe.so open

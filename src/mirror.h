@@ -26,7 +26,7 @@ const u8 kBdc = 0x40;
 struct Msg {
   u32 ms, n;
   u8 op;
-  u8 d[48];
+  u8 d[176];  // v1.8-test1: 48
 };
 const u32 kMsgs = 32;
 alignas(8) Msg g_msg[kMsgs];
@@ -223,8 +223,8 @@ void step(u32 now) {
     if (r == kNone)
       continue;
     if (r == kPending) {
-      if (m.ms - s.at < 5000)
-        s.until = m.ms + 2000;
+      if (m.ms - s.at < (s.gi == 9 ? 600u : 5000u))
+        s.until = m.ms + (s.gi == 9 ? 600u : 2000u);
     } else
       done(m.ms, r, code, a, an);
   }

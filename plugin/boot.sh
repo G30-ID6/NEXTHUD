@@ -57,6 +57,100 @@ ULOG=${CPM_ULOG:-$D/update.log}
 ulog() { [ -f "$ULOG" ] && [ $(wc -c < "$ULOG" 2>/dev/null || echo 0) -gt 204800 ] && mv -f "$ULOG" "$ULOG.old"; echo "$(date '+%m-%d %H:%M:%S' 2>/dev/null) boot.sh: $*" >> "$ULOG" 2>/dev/null; echo "CarPlayMenu: boot.sh: $*" >> $LOG; }
 # v3.28: a line on the HUD (NEXTHUD shows /dev/shmem/nexthud.note "title|message" while it is there), gone after $2 s (6)
 hudmsg() { ( echo "$1" > /dev/shmem/nexthud.note; sleep ${2:-6}; [ "$(cat /dev/shmem/nexthud.note 2>/dev/null)" = "$1" ] && rm -f /dev/shmem/nexthud.note ) > /dev/null 2>&1 & }
+# v1.8: the roads (nexthud.map, about 60 MB, a zip of its own): from a stick onto the head unit, into a folder of its own that no
+# version's install, update or go-back touches (only "Remove the patch"): an older version put on and 1.8 again finds it there.
+# nexthud.map.txt beside it says "YYMMDDnn bytes". By itself only when the car has none (and it was not deleted in the menu); a newer
+# one by the menu's "Map" page (the helper below: mapusb, mapinfo, mapdel). NEXTHUD takes the new one at once (nexthud.mapnew)
+MAPD=/var/opt/nexthud-map; [ -d /var/opt ] || MAPD=/fs/sda1/opt/nexthud-map
+[ -n "$CPM_DIR" ] && MAPD=$CPM_DIR/nexthud-map
+MAPLK=${CPM_MAPLK:-/dev/shmem/nexthud-map.pid}
+NOTE=/dev/shmem/nexthud.note
+MAPNO='|'
+fbytes() { set -- $(ls -l "$1" 2>/dev/null); echo "$5"; }
+mapdate() { md=; [ -f "$1.txt" ] && read -r md mdx < "$1.txt"; case "$md" in ''|*[!0-9]*) md=0 ;; esac; echo $md; }
+mapday() { case "$1" in ????????) dy=${1%??????}; dm=${1#??}; dm=${dm%????}; dd=${1#????}; dd=${dd%??}; echo "20$dy.$dm.$dd" ;; *) echo "날짜 모름" ;; esac; }
+mapbusy() { mb=$(cat $MAPLK 2>/dev/null); case "$mb" in ''|*[!0-9]*) return 1 ;; esac; kill -0 "$mb" 2>/dev/null; }
+# told once the opening is over (NEXTHUD: nexthud.up; at most a minute): it covered them (2026-12-27); a menu press's at once
+mapnote() { if [ "$MAPBY" = menu ]; then hudmsg "$1" "$2"; else ( w=0; while [ ! -f /dev/shmem/nexthud.up ] && [ $w -lt 60 ]; do sleep 1; w=$((w + 1)); done; hudmsg "$1" "$2" ) > /dev/null 2>&1 & fi; }
+mapfind() {  # the newest on the sticks: mqf, its date mqs, its bytes mqa
+  mqf=; mqs=-1; mqa=
+  for mqm in /mnt/* /fs/* /media/* $CPM_STICKS; do
+    case "$mqm" in /fs/sda*|/fs/mmc*|/fs/etfs*|/mnt/data|/mnt/share|/mnt/quota) continue ;; esac
+    for mqx in "$mqm"/nexthud.map "$mqm"/*/nexthud.map; do
+      [ -f "$mqx" ] || continue
+      mqd=$(mapdate "$mqx"); mqb=$(fbytes "$mqx")
+      case "$mqb" in ''|0|*[!0-9]*) continue ;; esac
+      [ "$mqd" -gt "$mqs" ] && mqf=$mqx mqs=$mqd mqa=$mqb
+    done
+  done
+  [ -n "$mqf" ]
+}
+mapput() {  # mqf onto the head unit: the room looked at, a copy beside the old one with how far it is on the HUD, then in its place
+  fk=; mqt=/dev/shmem/nexthud-mapdf.$MAPBY
+  mkdir -p "$MAPD" 2>/dev/null
+  df -k "$MAPD" > $mqt 2>/dev/null
+  while read c1 c2 c3 c4 c5; do case "$c4" in ''|*[!0-9]*) ;; *) fk=$c4 ;; esac; done < $mqt
+  if [ -z "$fk" ] && [ -f "$PL/libcpprobe.so" ]; then
+    CPM_DF="$MAPD" LD_PRELOAD=$PL/libcpprobe.so /bin/cat < /dev/null > $mqt 2>/dev/null
+    while IFS= read -r mql; do case "$mql" in *"avail "*" KB"*) mql=${mql#*avail }; fk=${mql%% KB*} ;; esac; done < $mqt
+    case "$fk" in ''|*[!0-9]*) fk= ;; esac
+  fi
+  rm -f $mqt
+  if [ -n "$fk" ] && [ "$fk" -lt $((mqa / 1024 + 102400)) ]; then  # 100 MB stay free
+    log "map: only $fk KB free: not copied"
+    mapnote "지도|저장 공간 부족" 4; return 1
+  fi
+  mqh=$(mapdate "$MAPD/nexthud.map"); mqo=$(fbytes "$MAPD/nexthud.map")
+  rm -f "$MAPD/nexthud.map.new"
+  cp "$mqf" "$MAPD/nexthud.map.new" 2>/dev/null &
+  mqp=$!; echo $mqp > $MAPLK; mqw=0; mql=
+  while kill -0 $mqp 2>/dev/null; do
+    if [ "$MAPBY" = menu ] || [ -f /dev/shmem/nexthud.up ]; then
+      mqn=$(fbytes "$MAPD/nexthud.map.new"); case "$mqn" in ''|*[!0-9]*) mqn=0 ;; esac
+      mqn=$((mqn / (mqa / 100 + 1)))
+      if [ "$mqn" != "$mql" ]; then mql=$mqn; mqx="지도 복사 중 $mqn%|USB를 빼지 마세요"; echo "$mqx" > $NOTE; fi
+    fi
+    sleep 1; mqw=$((mqw + 1))
+    [ $mqw -ge 300 ] && { log "map: the copy hung 5 minutes: ended"; kill -9 $mqp 2>/dev/null; break; }
+  done
+  wait $mqp 2>/dev/null; mqr=$?
+  case "$(cat $NOTE 2>/dev/null)" in "지도 복사 중"*) rm -f $NOTE ;; esac
+  if [ $mqr = 0 ] && [ "$(fbytes "$MAPD/nexthud.map.new")" = "$mqa" ] && mv -f "$MAPD/nexthud.map.new" "$MAPD/nexthud.map"; then
+    echo "$mqs $mqa" > "$MAPD/nexthud.map.txt"; rm -f "$MAPD/none"
+    echo 1 > /dev/shmem/nexthud.mapnew
+    log "map $mqs (was $mqh): $mqa bytes copied in $mqw s ($fk KB were free)"
+    if [ -n "$mqo" ]; then mapnote "지도 업데이트 완료|$(mapday $mqs)" 3; else mapnote "지도 복사 완료|$(mapday $mqs)" 3; fi
+    rm -f $MAPLK; return 0
+  fi
+  rm -f "$MAPD/nexthud.map.new" $MAPLK
+  log "map: the copy failed ($mqr)"
+  mapnote "지도|복사 실패" 4; return 1
+}
+mapcopy() {  # by itself: only a first map
+  [ -d "$PL" ] || return 0  # the patch is being removed: not copied again from the stick still in
+  [ -f "$MAPD/nexthud.map" ] || [ -f "$MAPD/none" ] || mapbusy && return 0
+  MAPBY=auto; mapfind || return 0
+  case "$MAPNO" in *"|$mqs.$mqa|"*) return 0 ;; esac
+  mapput || MAPNO="$MAPNO$mqs.$mqa|"
+  return 0
+}
+mapmenu() {  # the menu's "Map" page
+  MAPBY=menu; mqh=$(mapdate "$MAPD/nexthud.map"); mqo=$(fbytes "$MAPD/nexthud.map")
+  log "map: menu: $1 (installed: $mqh ${mqo:-none})"
+  if [ "$1" = mapinfo ]; then
+    if [ -n "$mqo" ]; then hudmsg "설치된 지도|$(mapday $mqh) · $((mqo / 1048576))MB" 3; else hudmsg "설치된 지도|없음" 3; fi
+  elif mapbusy; then hudmsg "지도|복사 중입니다" 3
+  elif [ "$1" = mapdel ]; then
+    mkdir -p "$MAPD" 2>/dev/null; echo 1 > "$MAPD/none"  # not again by itself
+    rm -f "$MAPD/nexthud.map" "$MAPD/nexthud.map.txt" "$MAPD/nexthud.map.new"
+    echo 1 > /dev/shmem/nexthud.mapnew
+    if [ -f "$MAPD/nexthud.map" ]; then hudmsg "지도|삭제 실패" 4; else hudmsg "지도|삭제 완료" 3; fi
+  elif ! mapfind; then hudmsg "지도 업데이트|USB에 지도가 없습니다" 3
+  elif [ -n "$mqo" ] && [ "$mqs" -le "$mqh" ]; then hudmsg "최신 지도입니다|$(mapday $mqh)" 3
+  else mapput; fi
+  return 0
+}
+[ -z "$ONLY" ] && ! mapbusy && rm -f "$MAPD/nexthud.map.new"  # a copy cut short
 HPID=${CPM_HPID:-/dev/shmem/carplaymenu-update.pid}
 # v2.3: helper_up: starts the helper unless one runs (its pid a live ksh). At boot, by "boot.sh usblog" (NEXTHUD's worker after a wake
 # from standby, when the helper was gone too: "Install from USB and restart" did nothing until the stick was put in again), and by
@@ -78,9 +172,9 @@ helper_up() {
             U=${CPM_UPDATE_SH:-/var/opt/hmi/data/rw/Plugins/CarPlayMenu/update.sh}
             [ -f $U ] || U=/fs/sda1/opt/hmi/data/ID5/Plugins/CarPlayMenu/update.sh
             ulog "update helper (pid $$): request '$a' -> $U"
-            if [ "$a" = usb ]; then hudmsg "USB 설치|요청 받음: 패치를 찾는 중" 4
-            elif [ "$a" = remove ]; then hudmsg "패치 삭제|요청 받음" 4
-            else hudmsg "이전 버전으로|요청 받음" 4; fi
+            if [ "$a" = usb ]; then hudmsg "USB 설치|요청 받음: 패치를 찾는 중" 3
+            elif [ "$a" = remove ]; then hudmsg "패치 삭제|요청 받음" 3
+            else hudmsg "이전 버전으로|요청 받음" 3; fi
             # v3.28: a watchdog: an update.sh still running after 4 minutes (a stick gone stale after standby hangs every read of it) is
             # ended, so the helper takes the next press; not once it handed over to restart.sh (it removed its running file then)
             ksh $U $a &
@@ -92,6 +186,7 @@ helper_up() {
             r=$?
             kill $wp 2>/dev/null
             ulog "update helper: update.sh ended ($r), waiting again" ;;
+          mapusb|mapinfo|mapdel) mapmenu $a ;;
           *) ulog "update helper: unknown request '$a' ignored" ;;
         esac
       fi
@@ -202,7 +297,7 @@ if [ -z "$SKIPLOG" ] && { [ -z "$CPM_DIR" ] || [ -n "$CPM_USBLOG" ]; }; then
         hudmsg "패치 삭제|30초 뒤 삭제 (취소: USB 빼기)" 30
         sleep 30
         if rmstick; then RMASKED=1; echo remove > $REQ; sleep 20
-        else echo "CarPlayMenu: boot.sh: the stick went: not removed" >> $LOG; hudmsg "패치 삭제|취소됨" 6; fi
+        else echo "CarPlayMenu: boot.sh: the stick went: not removed" >> $LOG; hudmsg "패치 삭제|취소됨" 3; fi
       }
       # v1.0: the whole drive, and again when the stick comes back (a new folder each time)
       while :; do
@@ -211,6 +306,7 @@ if [ -z "$SKIPLOG" ] && { [ -z "$CPM_DIR" ] || [ -n "$CPM_USBLOG" ]; }; then
           mine || exit 0
           beat
           rmcheck
+          mapcopy
           U=$(stick) && break
           n=$((n + 1)); if [ $n -lt 60 ]; then sleep 10; else sleep 60; fi
         done
@@ -389,7 +485,7 @@ if [ -z "$SKIPLOG" ] && { [ -z "$CPM_DIR" ] || [ -n "$CPM_USBLOG" ]; }; then
           [ -f /var/iap/rghook.log ] && cp -f /var/iap/rghook.log "$S/rghook.log.new" 2>/dev/null
           beat
           r1=$(ls -l /var/iap/rghook.log.1 2>/dev/null)
-          if [ -f /var/iap/rghook.log.1 ] && [ "$r1" != "$R1WAS" ]; then cp -f /var/iap/rghook.log.1 "$S/rghook.log.1.new" 2>/dev/null && R1WAS=$r1; fi
+          if [ ${t:-0} -ge 10 ] && [ -f /var/iap/rghook.log.1 ] && [ "$r1" != "$R1WAS" ]; then cp -f /var/iap/rghook.log.1 "$S/rghook.log.1.new" 2>/dev/null && R1WAS=$r1; fi
           beat; flush
           for f in "$S"/*.new; do [ -f "$f" ] && mv -f "$f" "${f%.new}" 2>/dev/null; done
           flush
@@ -409,6 +505,7 @@ if [ -z "$SKIPLOG" ] && { [ -z "$CPM_DIR" ] || [ -n "$CPM_USBLOG" ]; }; then
           done
           t=$((t + 1)); beat
           rmcheck; [ -n "$RMASKED" ] && s0=$SECONDS
+          mapcopy
           [ -d "$S" ] || break
           # v1.9: a wake from standby (the minute took more than 5): this drive in a folder of its own (and its signal test)
           if [ $((SECONDS - s0)) -gt 300 ]; then
@@ -467,6 +564,33 @@ if [ -z "$SKIPLOG" ] && { [ -z "$CPM_DIR" ] || [ -n "$CPM_USBLOG" ]; }; then
 fi
 
 [ "$ONLY" = usblog ] && exit 0  # v1.9: the USB log alone
+
+# v1.8-test19: the camera's own lane messages to the head unit (service d024, 4 a second, all the time), for the drive view (nexthudplace.h): only
+# listened to (tcpdump -p on vlan73), in the memory, 10 minutes a file (1 MB); only while the drive view is chosen. Nothing is sent
+if [ -z "$ONLY" ] && [ -z "$CPM_DIR" ]; then
+  LANEP=/dev/shmem/nexthud.lanepid
+  op=$(cat $LANEP 2>/dev/null); case "$op" in ''|*[!0-9]*) op= ;; esac
+  [ -n "$op" ] && kill -0 "$op" 2>/dev/null && isksh "$op" && LANEUP=1 || LANEUP=  # an update without a restart: the one there goes on
+  [ -n "$LANEUP" ] || {
+  (
+    trap '' HUP
+    T=; for d in /usr/sbin /usr/bin /bin /sbin; do [ -x $d/tcpdump ] && T=$d/tcpdump; done
+    [ -n "$T" ] || exit 0
+    sleep 20
+    while :; do
+      a=; b=; [ -f $D/nexthud_theme ] && read -r a < $D/nexthud_theme; [ -f $D/nexthud_route_style ] && read -r b < $D/nexthud_route_style
+      if [ "$a" = 11 ] || [ "$b" = 11 ]; then
+        c0=$SECONDS
+        $T -p -n -U -s 400 -c 2400 -i vlan73 -w /dev/shmem/nexthud.lane 'udp and src host 160.48.199.93 and udp[8:4]=0xd0248001' < /dev/null > /dev/null 2>&1
+        [ $((SECONDS - c0)) -lt 5 ] && sleep 60
+      else
+        rm -f /dev/shmem/nexthud.lane; sleep 30
+      fi
+    done
+  ) > /dev/null 2>&1 < /dev/null &
+  echo $! > $LANEP
+  }
+fi
 
 # Bootloop guard. This script writes $D/boot_pending at every boot; the plugin deletes it once the HMI has run with it for a minute
 # (kStableS in cpm.cpp), and "Restart to apply" deletes it before its reboot. Still there at the next boot = that boot failed (an HMI

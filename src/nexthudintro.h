@@ -25,6 +25,11 @@ const IvX *g_ivX = nullptr;  // the word shown now: its X in the three M colours
 Rgb ivInk(int x, int y, Rgb c) {
   const IvX &w = *g_ivX;
   int p = x * 16 + 8 + ((y - w.cy) * w.sk >> 4);
+  if (y < w.tb && y >= w.top - 1) {  // the T's right arm: slanted as the X's strokes
+    int e = (w.tb - 1 - y) * 16 * 11 / 17;
+    if (p >= w.t0 + e && p < w.t1)
+      return { 60, 180, 255 };
+  }
   if (p < w.x0 || p >= w.x1)
     return c;
   p = (p - w.x0) * 3;
@@ -249,11 +254,11 @@ void ivLamps(int t, int lx8, int rx8, int ly8, int z1, int sh) {  // the car's o
     ivFlare(lx, ly, h, 70), ivFlare(rx, ly, h, 70);
   if (t < 4050)
     return;
-  const int rd = seaE(seaU(4050, 5050, t)) * 215 >> 10, ek = 256 - (seaU(4800, 5100, t) >> 2);
+  const int rd = seaU(4050, 5080, t) * 230 >> 10, ek = 256 - (seaU(4800, 5100, t) >> 2);
   ivLay([&](int x, int y, int &a, int &g) {
-    int d = rd - g_ivD[y * W + x], v = d <= -4 ? 0 : d >= 8 ? 256 : (d + 4) * 21;
+    int d = rd - g_ivD[y * W + x], v = d <= 0 ? 0 : d >= 56 ? 256 : (d * d * (168 - 2 * d)) / 686;
     int e = ivG((d - 8) * 16 / 9) * ek >> 8;
-    a = v * (256 + (e * 460 >> 8)) >> 8, g = e * 2;
+    a = v, g = 0; (void)e;
   });
 }
 void ivFar(int lx, int rx, int ly) {
@@ -543,13 +548,19 @@ void ivStripes(int t, int dx) {
   });
 }
 const u32 kIvMs = 5200;
+void dvIntro(u32 &seq, const State &st, const Info &in);  // v1.8
 void playIntro(u32 &seq, const State &st, const Info &in) {
+  if (g_dvOn) {
+    if (!(st.have && st.known))
+      dvIntro(seq, st, in);
+    return;
+  }
   for (int i = 1; i < 256; i++)
     g_ivInv[i] = hud::udiv(65536, i);
   const bool route = st.have && st.known;
   const int dx = route ? 0 : carShift(in), rb = g_roadBottom;
   // the drawings' own headlights (1/8 px): the middle between the two eyes of each, how far apart they are (z: 21 px at 256), their slant
-  int lx = g_closeOn ? 484 : 740, rx = (g_closeOn ? 1732 : 1476), ly = g_closeOn ? 437 : 388, z1 = g_closeOn ? 171 : 104, sh = g_closeOn ? 46 : 36;
+  int lx = g_closeOn ? 553 : 744, rx = g_closeOn ? 1663 : 1472, ly = g_closeOn ? 573 : 390, z1 = g_closeOn ? 164 : 107, sh = 26;
   lx += dx * 8, rx += dx * 8;
   if (route)  // the way opens from the lamps low at the sides
     lx = 60 * 8, rx = 217 * 8, ly = 104 * 8, z1 = 160, sh = 0;

@@ -1234,6 +1234,7 @@ class UninstallStatusTest(Base):
     def test_uninstall(self):
         self.install_with_switches()
         installed = {f: (self.p['PLUGIN'] / f).read_bytes() for f in FILES}
+        m = self.p['BACKUPS'].parent / 'nexthud-map'; m.mkdir(parents=True, exist_ok=True); (m / 'nexthud.map').write_text('map')
         out = self.run_script('uninstall')
         self.assertIn('SUCCESS: uninstall completed', out)
         self.assertFalse(self.p['PLUGIN'].exists())
@@ -1248,6 +1249,7 @@ class UninstallStatusTest(Base):
         self.assertEqual((b / 'start_screen.sh').read_bytes().count(MARK), 1)
         self.assertEqual(self.calls().count('boot new'), 1)                         # only the install's relink
         self.assertIn('Already uninstalled', self.run_script('uninstall'))
+        self.assertFalse((self.p['BACKUPS'].parent / 'nexthud-map').exists())                 # v2.0: the map
 
     def link_both_layouts(self):
         # boot.sh links both spellings of the layout; in the car /opt/hmi/data is a link to /opt/hmi/ID5/data, so each link alone
@@ -1299,10 +1301,12 @@ class UninstallStatusTest(Base):
 
     def test_uninstall_keep_config(self):
         self.install_with_switches()
+        m = self.p['BACKUPS'].parent / 'nexthud-map'; m.mkdir(parents=True, exist_ok=True); (m / 'nexthud.map').write_text('map')
         self.run_script('uninstall', '--keep-config')
         self.assertFalse(self.p['PLUGIN'].exists())
         self.assertEqual((self.p['SETTINGS'] / 'hud_guidance').read_text(), '1')
         self.assertEqual(self.hooked(), 0)
+        self.assertTrue((self.p['BACKUPS'].parent / 'nexthud-map').exists())                 # v2.0: the map
 
     def test_uninstall_dry_run(self):
         self.install_with_switches()

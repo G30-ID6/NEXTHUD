@@ -680,7 +680,21 @@ struct Session {
         fail("guidance: a reply that is not this request's");
         return false;
       }
+      // v2.0-test23 (2026-12-28 16:40: 22 minutes without CarPlay, then the HUD did not open, eight times): the cluster has five places for the
+      // names (method 0x0e). Else ours are first and the BMW navigation's own is refused; it had taken one meanwhile, our fifth was refused
+      // (0x26), and all was given up for it. It is an empty name of a turn that is never shown: on without it
+      if (method == 0x0e && m[14] == 0x81 && m[15] == 0x26) {
+        alignas(8) static bool told = false;
+        if (!told && g_log)
+          g_log("pip: guidance: no place for one more name (the BMW navigation has one): on without it");
+        told = true;
+        return true;
+      }
       if (m[14] != 0x80 || m[15]) {
+        alignas(8) char w[64];
+        snprintf(w, sizeof w, "guidance: request %u: %02x %02x", method, m[14], m[15]);
+        if (g_log)
+          g_log(w);
         fail("guidance: refused");
         return false;
       }

@@ -330,9 +330,9 @@ bool same(u32 at, u32 size) {  // the copy is the head unit's program of today b
     say("the copy is not the head unit's program of today: made anew");
   return ok;
 }
-void note(const char *t) {  // on the HUD for 6 s (NEXTHUD's note)
+void note(const char *t) {  // on the HUD for 3 s (NEXTHUD's note)
   put("/dev/shmem/nexthud.note", t);
-  for (int i = 0; i < 8; i++)
+  for (int i = 0; i < 4; i++)
     usleep(750000);
   alignas(8) char b[160];
   if (get("/dev/shmem/nexthud.note", b, sizeof b) && has((const u8 *)b, sizeof b, "안내음"))

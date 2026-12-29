@@ -51,7 +51,11 @@ class Usb(unittest.TestCase):
                         self.assertIn('DONE', log)
                         self.assertTrue((self.t / 'restarted').exists(), log)
                         for f in ('libCarPlayMenu.so', 'CarPlayMenu.xml'):
-                            self.assertEqual((self.P / f).read_bytes(), (HERE / 'plugin' / f).read_bytes(), f + log)
+                            want = (HERE / 'plugin' / f).read_bytes()
+                            if f.endswith('.xml'):  # no picture of the car's own to be had here: boot.sh takes the row's picture out (v1.7.6)
+                                want = b''.join(b'    <entryButton action="2" id="1" model="10" text="CarPlay Advanced Settings"/>\n' if b'<entryButton ' in x else x
+                                                for x in want.splitlines(True) if b'id="478"' not in x)
+                            self.assertEqual((self.P / f).read_bytes(), want, f + log)
                         self.assertEqual((self.P / 'librghook.so').read_bytes(), (HERE / 'plugin/librghook-kombi.so').read_bytes())
                         self.assertFalse((self.P / 'hud_only').exists(), log)
                         self.assertEqual((self.D / 'nexthud_theme').read_text(), '10\n')          # the settings stay

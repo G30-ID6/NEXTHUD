@@ -2102,6 +2102,47 @@ bool runUpdate(const char *what) {
     logLine("CarPlayMenu: update.sh not started");
   return true;
 }
+// v1.8: the "Map" page: the request to boot.sh's helper, which tells on the HUD
+const unsigned kActMapInfo = 1541, kActMapUsb = 1542, kActMapDel = 1543;
+bool mapAsk(const char *what) {
+  if (!flagGet(kUpdatePid)) {
+    logLine("CarPlayMenu: map: no helper at this boot: nothing done");
+    return true;
+  }
+  int n = 0, fd = open(kUpdateReq, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+  while (what[n])
+    n++;
+  if (fd >= 0) {
+    long w = write(fd, what, n);
+    (void)w;
+    close(fd);
+    logLine("CarPlayMenu: map: request left for the helper (boot.sh)");
+  }
+  return true;
+}
+bool onMapInfo(void *, const bmw::Parcel &) { return mapAsk("mapinfo\n"); }
+bool onMapUsb(void *, const bmw::Parcel &) { return mapAsk("mapusb\n"); }
+bool onMapDel(void *, const bmw::Parcel &) { return mapAsk("mapdel\n"); }
+// v1.8-test22 (the driver): "the vehicles around" of the drive view (nexthudcamq.h): on / off at once; in the memory: off again at every start
+// (test19's switch for the driving test in one with it). Off: none drawn, nothing asked of the camera
+const unsigned kActCamRun = 1563, kModelCamRun = 1566;
+bool onCamRun(void *, const bmw::Parcel &) {
+  const char *f = "/dev/shmem/nexthud.camrun";
+  int fd = open(f, 0);
+  bool on = false;
+  if (fd >= 0) {
+    close(fd);
+    unlink(f);
+  } else if ((fd = open(f, O_WRONLY | O_CREAT | O_TRUNC, 0666)) >= 0) {
+    on = true;
+    long w = write(fd, "1\n", 2);
+    (void)w;
+    close(fd);
+  }
+  g_app->updateModel(kModelCamRun, on);
+  logLine(on ? "CarPlayMenu: the vehicles around: on" : "CarPlayMenu: the vehicles around: off");
+  return true;
+}
 bool onUsbUpdate(void *, const bmw::Parcel &) {
   logLine("CarPlayMenu: Install from USB and restart -> update.sh usb");
   return runUpdate(kWhatUsb);
@@ -2122,16 +2163,17 @@ bool onRemove(void *, const bmw::Parcel &) {  // v1.5.1 beta: the second of two 
 struct Tune {
   const char *file, *off;  // the value's file; a switch file of the same setting removed with any choice (the menu decides)
   unsigned action0, model0;  // actions action0..+3, raBoolModels model0..+3
-  u32 val[6];
+  u32 val[7];
   int def;
   const char *label;
   unsigned action4, model4;  // info6: a fifth choice (its own ids, val[4]); 0 = four choices
   unsigned action5, model5;  // a sixth choice (its own ids, val[5])
+  unsigned action6, model6;  // v1.8: a seventh (val[6])
 };
 inline int tuneCount(int t);
 inline unsigned tuneAction(int t, int k);
 inline unsigned tuneModel(int t, int k);
-const int kTuneN = 31, kLaneTuneN = 4;  // v1.3 beta: +nexthud_mtv_gauge  // v1.1 beta: +nexthud_near  // v3.14: +nexthud_route_style  // v3.3: +nexthud_theme  // the first kLaneTuneN: Lane row tuning (its "Recommended settings" resets these only)  // v2.7: +nexthud_greet  // v2.9: +nexthud_gear_line
+const int kTuneN = 34, kLaneTuneN = 4;  // v1.3 beta: +nexthud_mtv_gauge  // v1.1 beta: +nexthud_near  // v3.14: +nexthud_route_style  // v3.3: +nexthud_theme  // the first kLaneTuneN: Lane row tuning (its "Recommended settings" resets these only)  // v2.7: +nexthud_greet  // v2.9: +nexthud_gear_line
 const Tune kTunes[kTuneN] = {
   // info15: a fifth choice, 1 = always and every junction's lanes, as TMAP shows them (rgkombi.cpp readTuning) (action 364, model 366)
   { "kombi_lanes_within", 0, 205, 213, { 300, 500, 800, 0, 1 }, 2, "Lane row from", 364, 366 },
@@ -2162,10 +2204,10 @@ const Tune kTunes[kTuneN] = {
   { "nexthud_greet", 0, 960, 965, { 0, 1, 5, 7 }, 0, "NEXTHUD: greeting phrase" },  // v2.9: 0 random (of 8), else a fixed phrase (1 행복한 하루, 5 풀악셀 안전, 7 GOOD VIBES)
   { "nexthud_gear_line", 0, 1001, 1005, { 0, 1, 2, 3 }, 0, "NEXTHUD: gear row" },   // v2.9: 0 off, 1 top line, 2 bottom line; v3.3: 3 a column left
   // 0 basic, 8 M TrackView (action 1044), 7 the close-up; 10 the M light (action 1042); the id 1043 defined, never shown
-  { "nexthud_theme", 0, 1041, 1045, { 0, 10, 0, 8, 7 }, 0, "NEXTHUD: HUD theme", 1121, 1122 },
+  { "nexthud_theme", 0, 1041, 1045, { 0, 10, 11, 8, 7 }, 0, "NEXTHUD: HUD theme", 1121, 1122 },  // v1.8: 11 the drive view (action 1043)
   // v3.14: a route: 1 the KOMBI's own arrows (NEXTHUD closed during a route); two radios, the other ids unused
   // v1.1 beta: a fifth choice 9 = not shown (the usual screen stays during a route) (action 1143, model 1144)
-  { "nexthud_route_style", 0, 1090, 1094, { 5, 1, 6, 7, 9, 10 }, 0, "NEXTHUD: route guidance", 1143, 1144, 1234, 1235 },  // v3.37: 5 basic (the carpet), 1 KOMBI, 6 floating, 7 cards; none / 0: basic
+  { "nexthud_route_style", 0, 1090, 1094, { 5, 1, 6, 7, 9, 10, 11 }, 0, "NEXTHUD: route guidance", 1143, 1144, 1234, 1235, 1518, 1519 },  // v3.37: 5 basic (the carpet), 1 KOMBI, 6 floating, 7 cards; none / 0: basic
   // v1.1 beta: the distance screen from the parking sensors: 0 automatic, 1 in R only, 2 off (three radios; the fourth id unused); v1.7.7: automatic also while driving forward
   { "nexthud_near", 0, 1145, 1149, { 0, 1, 2, 3 }, 0, "NEXTHUD: distance screen" },
   // v1.3 beta: M TrackView's gauge: 0 at the top (the info lines below), 1 at the bottom (the info above, the gear small under the
@@ -2189,18 +2231,24 @@ const Tune kTunes[kTuneN] = {
   { "nexthud_route_gauge", 0, 1391, 1396, { 0, 1, 2, 3, 4 }, 0, "NEXTHUD: route gauge", 1395, 1400 },
   // v1.7.7: the colours with the lights on: 1 automatic (as the car's own HUD), 0 as by day; two radios, the other ids unused
   { "nexthud_night", 0, 1416, 1420, { 1, 0, 2, 3 }, 0, "NEXTHUD: colours with the lights on" },
+  // v1.8 (issue #18): the drive view's camera: 0 by itself (back before a junction), 1 near, 2 far; the fourth unused
+  { "nexthud_drive_zoom", 0, 1530, 1534, { 0, 1, 2, 3 }, 0, "NEXTHUD: drive view size" },
   // v1.7.8 (issue #24): the speed warning's letters: 0 normal, 1 large; two radios, the other ids unused
   { "nexthud_warn_size", 0, 1444, 1448, { 0, 1, 2, 3 }, 0, "NEXTHUD: speed warning size" },
+  // v2.0 (issue #29): the HUD's words: 0 as the car's language, 1 Korean, 2 English; three radios, the fourth unused
+  { "nexthud_lang", 0, 1461, 1465, { 0, 1, 2, 3 }, 0, "NEXTHUD: language" },
+  // v2.0-test15: the real map on the HUD: 0 on, 1 off (the file stays); two radios, the other ids unused
+  { "nexthud_map_off", 0, 1567, 1571, { 0, 1, 2, 3 }, 0, "NEXTHUD: real map" },
 };
 const int kTuneRedraw = 8;
 inline int tuneCount(int t) {
-  return kTunes[t].action5 ? 6 : kTunes[t].action4 ? 5 : 4;
+  return kTunes[t].action6 ? 7 : kTunes[t].action5 ? 6 : kTunes[t].action4 ? 5 : 4;
 }
 inline unsigned tuneAction(int t, int k) {
-  return k < 4 ? kTunes[t].action0 + (unsigned)k : k == 4 ? kTunes[t].action4 : kTunes[t].action5;
+  return k < 4 ? kTunes[t].action0 + (unsigned)k : k == 4 ? kTunes[t].action4 : k == 5 ? kTunes[t].action5 : kTunes[t].action6;
 }
 inline unsigned tuneModel(int t, int k) {
-  return k < 4 ? kTunes[t].model0 + (unsigned)k : k == 4 ? kTunes[t].model4 : kTunes[t].model5;
+  return k < 4 ? kTunes[t].model0 + (unsigned)k : k == 4 ? kTunes[t].model4 : k == 5 ? kTunes[t].model5 : kTunes[t].model6;
 }
 struct Flip {  // on = no file (presentOn: on = the file, off by default; 1.6.5-lanes9)
   const char *file;
@@ -2278,7 +2326,7 @@ int routeLevel() {
   char p[128];
   cfgPath(kTunes[kTuneRoute].file, p, sizeof p);
   u32 v = flagGet(p) ? flagNum(p, 0, 0, 100000) : 0;
-  if (v != 1 && v != 9 && v != 10 && (v < 5 || v > 7))  // none yet (or the old 0): basic (v1.1 beta: 9 not shown, its own)
+  if (v != 1 && v != 9 && v != 10 && v != 11 && (v < 5 || v > 7))  // none yet (or the old 0): basic (v1.1 beta: 9 not shown, its own)
     v = 5;
   for (int k = 0; k < tuneCount(kTuneRoute); k++)  // v1.1 beta: the fifth (표시 안 함) too (was 4: its tick never showed)
     if (kTunes[kTuneRoute].val[k] == v)
@@ -2292,7 +2340,7 @@ int tuneLevel(int t) {
     char q[128];
     cfgPath(kTunes[t].file, q, sizeof q);
     u32 kept = flagGet(q) ? flagNum(q, 0, 0, 100000) : 0;
-    if (kept != 7 && kept != 8 && kept != 10)
+    if (kept != 7 && kept != 8 && kept != 10 && kept != 11)
       return 0;
   }
   char p[128];
@@ -2543,6 +2591,7 @@ TUNE_STUB(18, 1)
 TUNE_STUB(18, 2)
 TUNE_STUB(18, 3)
 TUNE_STUB(18, 4)  // v1.1 beta: route guidance not shown
+TUNE_STUB(18, 6)  // v1.8: the drive view
 TUNE_STUB(18, 5)  // the basic one in the M colours
 TUNE_STUB(21, 0)  // the M light's width
 TUNE_STUB(21, 1)
@@ -2579,6 +2628,10 @@ TUNE_STUB(28, 3)
 TUNE_STUB(28, 4)
 TUNE_STUB(29, 0)  // v1.7.7: the colours with the lights on: automatic / off
 TUNE_STUB(29, 1)
+TUNE_STUB(30, 0)
+TUNE_STUB(30, 1)
+TUNE_STUB(30, 2)
+TUNE_STUB(30, 3)
 TUNE_STUB(19, 0)  // v1.1 beta: the distance screen
 TUNE_STUB(19, 1)
 TUNE_STUB(19, 2)
@@ -2592,10 +2645,18 @@ TUNE_STUB(17, 1)
 TUNE_STUB(17, 2)
 TUNE_STUB(17, 3)  // M TrackView
 TUNE_STUB(17, 4)  // v3.36: close-up
-TUNE_STUB(30, 0)
-TUNE_STUB(30, 1)
-TUNE_STUB(30, 2)
-TUNE_STUB(30, 3)
+TUNE_STUB(31, 0)
+TUNE_STUB(31, 1)
+TUNE_STUB(31, 2)
+TUNE_STUB(31, 3)
+TUNE_STUB(32, 0)
+TUNE_STUB(32, 1)
+TUNE_STUB(32, 2)
+TUNE_STUB(32, 3)
+TUNE_STUB(33, 0)  // v2.0-test15: the real map on / off
+TUNE_STUB(33, 1)
+TUNE_STUB(33, 2)
+TUNE_STUB(33, 3)
 #undef TUNE_STUB
 #define LINE_STUB(i)                                 \
   bool onLineTop##i(void *, const bmw::Parcel &) {   \
@@ -2805,7 +2866,7 @@ void *coreThread(void *) {
 // are looked up at run time (dlsym): a firmware without them only logs it, and the plugin still loads (a missing symbol would make
 // the HMI refuse the whole plugin). The values go to /dev/shmem/nexthud.car, which NEXTHUD (in mm-ipod) reads. File
 // nexthud_no_cds in the settings folder turns it off.
-alignas(8) const char *const kCdsProps[26] = { "controls.turnSignal", "controls.headlights", "controls.lights", "driving.gear",
+alignas(8) const char *const kCdsProps[29] = { "controls.turnSignal", "controls.headlights", "controls.lights", "driving.gear",
                                             "driving.brakeContact", "driving.mode",
                                             // v3.18: the parking sensors (the reverse view): each side's six zones, and their status
                                             "sensors.PDCRangeFront", "sensors.PDCRangeRear", "sensors.PDCStatus",
@@ -2826,9 +2887,12 @@ alignas(8) const char *const kCdsProps[26] = { "controls.turnSignal", "controls.
                                             "entertainment.multimedia", "entertainment.radioStation", "entertainment.radioFrequency",
                                             "entertainment.md.statusMetaInfo", "entertainment.md.statusCurrentSource",
                                             "entertainment.rhmi.statusMetaInfo", "entertainment.rhmi.statusCurrentSource",
+                                            // v1.8-test27: the way it points, also standing (the map from the first fix on); its place
+                                            "navigation.GPSExtendedInfo", "navigation.GPSPosition",
                                             // v1.7.8 (issue #27): the coolant and the oil, the range
-                                            "engine.temperature", "sensors.fuel" };  // v3.82: the car's own speed, km/h
-enum { kCdsTurn, kCdsHead, kCdsLights, kCdsGear, kCdsBrake, kCdsMode, kCdsPdcF, kCdsPdcR, kCdsPdcS, kCdsRpm, kCdsTorque, kCdsMode35, kCdsPdcF2, kCdsPdcR2, kCdsShift, kCdsStyle, kCdsSpeed, kCdsMedia, kCdsStation, kCdsFreq, kCdsMedia2, kCdsSrc2, kCdsMedia3, kCdsSrc3, kCdsTemp, kCdsFuel, kCdsN, kCdsCand0 = kCdsN, kCdsFast0 = kCdsN };  // v1.5: no candidates
+                                            "engine.temperature", "sensors.fuel",
+                                            "vehicle.units" };  // v2.0 (issue #29): the car's language in it  // v3.82: the car's own speed, km/h
+enum { kCdsTurn, kCdsHead, kCdsLights, kCdsGear, kCdsBrake, kCdsMode, kCdsPdcF, kCdsPdcR, kCdsPdcS, kCdsRpm, kCdsTorque, kCdsMode35, kCdsPdcF2, kCdsPdcR2, kCdsShift, kCdsStyle, kCdsSpeed, kCdsMedia, kCdsStation, kCdsFreq, kCdsMedia2, kCdsSrc2, kCdsMedia3, kCdsSrc3, kCdsGeo, kCdsPos, kCdsTemp, kCdsFuel, kCdsUnits, kCdsN, kCdsCand0 = kCdsN, kCdsFast0 = kCdsN };  // v1.5: no candidates
 // v3.50: the gear lever test (menu Update and tools): its start (CLOCK_MONOTONIC ms, 0 none), in the car file for NEXTHUD's steps;
 // 5 s to get ready, seven steps of 15 s, 5 s "done" (nexthud.h kGtTotal; v3.72: S and M only)
 const u32 kGtTotal = 115000;
@@ -2882,6 +2946,44 @@ int cdsNum(const char *s, const char *key) {
   return -1;
 }
 
+// v1.8-test29: a number of degrees as 1e-5 degree, 0 none
+int cdsDeg(const char *s, const char *key) {
+  u32 kn = 0;
+  while (key[kn])
+    kn++;
+  for (const char *q = s; *q; q++) {
+    if (*q != '"')
+      continue;
+    u32 k = 0;
+    while (k < kn && q[1 + k] == key[k])
+      k++;
+    if (k < kn || q[1 + kn] != '"')
+      continue;
+    const char *v = q + 2 + kn;
+    while (*v == ' ' || *v == ':')
+      v++;
+    int n = 0, d = -1;
+    for (; (*v >= '0' && *v <= '9') || *v == '.'; v++) {
+      if (*v == '.')
+        d = 0;
+      else if (d < 5) {
+        n = n * 10 + (*v - '0');
+        d += d >= 0;
+        if (n > 18000000)
+          return 0;
+      } else {
+        n += *v >= '5';  // the sixth: rounded
+        break;
+      }
+    }
+    if (d < 0)
+      d = 0;
+    for (; d < 5; d++)
+      n *= 10;
+    return n;
+  }
+  return 0;
+}
 // v3.5: the brake's value whatever its form (its key unknown until a log shows it): true / false, else the first number after a ':';
 // -1 none yet
 int cdsAny(const char *s) {
@@ -2979,7 +3081,7 @@ alignas(8) u32 g_cdsAsked = 0, g_cdsGood = 0, g_cdsAnyMs = 0, g_cdsFlow = 0, g_c
 alignas(8) u32 g_lampBeat = 0;  // counts on while a lamp is lit: NEXTHUD takes a standing count (this thread gone) as "not known"
 bool cdsError(const char *s);
 void cdsWrite() {
-  alignas(8) static char b[1424];  // v1.7.7: 1376 (the beat)  // v1.7: 1344 (the lever, the mirrors); v3.50: 1152 (the gear test's line); v3.58: 1280, NEXTHUD reads 1300 (v1.7: 1400)  // v3.18: 240 -> 400 (the parking sensors); v3.20: 1024 (their raw values too); NEXTHUD reads 1100; v3.38: 1088 (the shift indicator)
+  alignas(8) static char b[1472];  // v1.8-test37: 1424 (the beat, the way and the place)  // v1.7: 1344 (the lever, the mirrors); v3.50: 1152 (the gear test's line); v3.58: 1280, NEXTHUD reads 1300 (v1.7: 1400)  // v3.18: 240 -> 400 (the parking sensors); v3.20: 1024 (their raw values too); NEXTHUD reads 1100; v3.38: 1088 (the shift indicator)
   alignas(8) char pf[64], pr[64];
   alignas(8) static const char *const kZ[6] = { "outLeft", "left", "middleLeft", "middleRight", "right", "outRight" };
   // v3.37: the second pair when the first never came
@@ -3005,16 +3107,16 @@ void cdsWrite() {
   }
   snprintf(pf, sizeof pf, "%d %d %d %d %d %d", z6[0][0], z6[0][1], z6[0][2], z6[0][3], z6[0][4], z6[0][5]);
   snprintf(pr, sizeof pr, "%d %d %d %d %d %d", z6[1][0], z6[1][1], z6[1][2], z6[1][3], z6[1][4], z6[1][5]);
-  int n = snprintf(b, sizeof b, "nexthud-car 1\ngtest %u\nbeat %u\nlever %d %d\nlamps %d %d %u\nturn %d %u\nhead %d %u\nbrights %d\nparking %d\ngear %d %u\nbrake %d %u\nmode %d %u\n"
+  int n = snprintf(b, sizeof b, "nexthud-car 1\ngtest %u\nbeat %u\nlever %d %d\nlamps %d %d %u\nturn %d %u\nhead %d %u\nbrights %d\nparking %d\ngear %d %u\nbrake %d %u\nmode %d %u\nghead %d %u\ngpos %d %d %u\n"
                    "pdcf %s %u\npdcr %s %u\npdcs %d %u\n"
                    // v3.20: the raw values as they came (the first drive's car log was empty; v3.19's front / rear and mode never came)
                    "rawf %.70s\nrawr %.70s\nraws %.50s\nrawm %.50s\nrawf2 %.90s\nrawr2 %.90s\nrawsh %.50s\nrawds %.50s\n"  // v3.37: the second pair; v3.38: the shift indicator
-                   "rpm %d %u\ntorque %d %u\nrawe %.60s | %.60s\nrawm35 %.60s\ncspeed %d %u\ntemps %d %d %d\nend\n",  // v3.21; v3.82: the car's speed
+                   "rpm %d %u\ntorque %d %u\nrawe %.60s | %.60s\nrawm35 %.60s\ncspeed %d %u\ntemps %d %d %d\nlang %d\nend\n",  // v3.21; v3.82: the car's speed
                    g_gtStart, g_cdsBeat, mir::leverNow(hud::nowMs()), mir::g_taps, mir::lampNow(false, hud::nowMs()), mir::lampNow(true, hud::nowMs()), g_lampBeat, turnOut(hud::nowMs()), g_cdsCount[kCdsTurn] + (g_hazLatch ? 1000000u : 0u), cdsNum(g_cdsVal[kCdsHead], "headlights"),
                    g_cdsCount[kCdsHead], cdsNum(g_cdsVal[kCdsLights], "brights"), cdsNum(g_cdsVal[kCdsLights], "parking"),
                    cdsNum(g_cdsVal[kCdsGear], "gear"), g_cdsCount[kCdsGear], cdsAny(g_cdsVal[kCdsBrake]), g_cdsCount[kCdsBrake],
                    cdsNum(g_cdsVal[kCdsMode], "mode") >= 0 ? cdsNum(g_cdsVal[kCdsMode], "mode") : cdsAny(g_cdsVal[kCdsMode35]),
-                   g_cdsCount[kCdsMode] + g_cdsCount[kCdsMode35], pf, g_cdsCount[fi], pr, g_cdsCount[ri],
+                   g_cdsCount[kCdsMode] + g_cdsCount[kCdsMode35], cdsNum(g_cdsVal[kCdsGeo], "heading"), g_cdsCount[kCdsGeo], cdsDeg(g_cdsVal[kCdsPos], "latitude"), cdsDeg(g_cdsVal[kCdsPos], "longitude"), g_cdsCount[kCdsPos], pf, g_cdsCount[fi], pr, g_cdsCount[ri],
                    cdsNum(g_cdsVal[kCdsPdcS], "PDCStatus"), g_cdsCount[kCdsPdcS], g_cdsVal[kCdsPdcF][0] ? g_cdsVal[kCdsPdcF] : "-",
                    g_cdsVal[kCdsPdcR][0] ? g_cdsVal[kCdsPdcR] : "-", g_cdsVal[kCdsPdcS][0] ? g_cdsVal[kCdsPdcS] : "-",
                    g_cdsVal[kCdsMode][0] ? g_cdsVal[kCdsMode] : "-", g_cdsVal[kCdsPdcF2][0] ? g_cdsVal[kCdsPdcF2] : "-",
@@ -3025,7 +3127,8 @@ void cdsWrite() {
                    g_cdsVal[kCdsTorque][0] ? g_cdsVal[kCdsTorque] : "-", g_cdsVal[kCdsMode35][0] ? g_cdsVal[kCdsMode35] : "-",
                    cdsNum(g_cdsVal[kCdsSpeed], "speedActual"), g_cdsCount[kCdsSpeed],
                    g_cdsVal[kCdsTemp][0] && !cdsError(g_cdsVal[kCdsTemp]) ? cdsNum(g_cdsVal[kCdsTemp], "oil") : -99,  // v1.7.8: -99 none
-                   g_cdsVal[kCdsTemp][0] && !cdsError(g_cdsVal[kCdsTemp]) ? cdsNum(g_cdsVal[kCdsTemp], "engine") : -99, cdsNum(g_cdsVal[kCdsFuel], "range"));
+                   g_cdsVal[kCdsTemp][0] && !cdsError(g_cdsVal[kCdsTemp]) ? cdsNum(g_cdsVal[kCdsTemp], "engine") : -99, cdsNum(g_cdsVal[kCdsFuel], "range"),
+                   cdsNum(g_cdsVal[kCdsUnits], "language"));
   if (n <= 0)
     return;
   // v3.1: one fixed record written over the old one at offset 0, NUL padded (as rghook.c's route file): QNX's /dev/shmem has no
@@ -3441,6 +3544,7 @@ void loopWhat(char *b, u32 cap, u32 now) {
       n += snprintf(b + n, cap - (u32)n, " %s %u ms ago;", kCdsProps[e.i], now - e.ms);
   }
 }
+alignas(8) volatile u32 g_dvStuck = 0;  // v1.8-test1
 void cdsWatch(u32 now, bool busy, bool woke);
 void *carThread(void *) {
   u32 tail = 0, ranAt = 0, tKick = 0, tWait = 0, retries = 0, tLow = 0, worst = 0, slow = 0, t0 = hud::nowMs(), tMin = t0;
@@ -3573,6 +3677,7 @@ void *carThread(void *) {
     wokeUp = false;
     // still stuck after 3 s: the Loopers below everything else, so that they cannot starve the HMI; back 10 s after they are well
     if (sent && now - tWait >= 3000 && !tLow) {
+      g_dvStuck = g_dvStuck + 1;  // v1.8-test1
       tLow = now ? now : 1;
       loopPrio(9);
     } else if (tLow && sent && now - tWait >= 3000)
@@ -3708,6 +3813,7 @@ void *cdsSym(const char *name) {
   }
   return f;
 }
+void steerStart();
 void cdsStart(bmw::PluginApp *self) {
   alignas(8) char p[128];
   cfgPath("nexthud_no_cds", p, sizeof p);
@@ -3750,6 +3856,108 @@ void cdsStart(bmw::PluginApp *self) {
     return;
   }
   g_post(self, &g_run, 1500);
+  steerStart();  // v1.8-test1
+}
+
+// ---- v1.8: the steering wheel's angle for the drive view's roads (driving.steeringWheel {"angle":-10.5,...} degrees): which way the car
+// turns off as it does. Only once the drive view is chosen (theme or route style 11), and as little as can be on the HMI's Looper threads
+// (v1.5: many values there held the head unit up): the callback takes one number out of the text; our own thread hands it to NEXTHUD
+alignas(8) volatile int g_steer10 = 0;
+alignas(8) volatile u32 g_steerN = 0;
+alignas(8) volatile bool g_steerOff = false;
+alignas(8) void *g_steerVtbl[5];
+alignas(8) RunObj g_steerRunObj;
+bool steerChanged(void *, const void *val) {
+  if (g_steerOff)
+    return true;
+  const u16 *p = val ? *(const u16 *const *)val : 0;
+  for (u32 i = 0; p && p[i] && i < 80; i++) {
+    if (p[i] != '"' || p[i + 1] != 'a' || p[i + 2] != 'n' || p[i + 3] != 'g' || p[i + 4] != 'l' || p[i + 5] != 'e' || p[i + 6] != '"')
+      continue;
+    i += 7;
+    while (p[i] == ' ' || p[i] == ':')
+      i++;
+    const bool neg = p[i] == '-';
+    i += neg;
+    if (p[i] < '0' || p[i] > '9')
+      break;
+    int v = 0;
+    while (p[i] >= '0' && p[i] <= '9' && v < 100000)
+      v = v * 10 + (p[i++] - '0');
+    v *= 10;
+    if (p[i] == '.' && p[i + 1] >= '0' && p[i + 1] <= '9')
+      v += p[i + 1] - '0';
+    if (v <= 9000)  // 900 degrees; more: no value
+      g_steer10 = neg ? -v : v, g_steerN = g_steerN + 1;
+    break;
+  }
+  return true;
+}
+void steerRun(void *) {  // the plugin thread
+  bmw::BasicString<char> nm("driving.steeringWheel");
+  alignas(8) CdsDelegate dl;
+  dl.object = 0;
+  dl.stub = &steerChanged;
+  g_cdsAdd(g_app, nm, 0, dl);
+}
+bool steerWanted() {
+  alignas(8) char p[128];
+  cfgPath("nexthud_theme", p, sizeof p);
+  if (flagGet(p) && flagNum(p, 0, 0, 100000) == 11)
+    return true;
+  cfgPath("nexthud_route_style", p, sizeof p);
+  const int r = flagGet(p) ? (int)flagNum(p, 0, 0, 100000) : 0;
+  return r == 11 || r == 5 || r == 10;  // v1.8-test19: the basic and the M light guidance too: on the map as well
+}
+void *steerThread(void *) {
+  u32 t0 = hud::nowMs(), tLook = 0, was = 0, tW = 0, tNew = 0;
+  bool sub = false, want = false;
+  for (;;) {
+    usleep(want ? 50000 : 500000);
+    const u32 now = hud::nowMs();
+    if (now - tLook >= 2000) {
+      tLook = now;
+      want = now - t0 > 25000 && g_cdsDone && steerWanted();
+      if (g_dvStuck >= 2 && !g_steerOff) {
+        g_steerOff = true;
+        logLine("CarPlayMenu: the steering wheel's angle: off (the HMI's threads were held up twice)");
+      }
+      if (want && !sub && !g_steerOff) {
+        sub = true;
+        g_post(g_app, &g_steerRunObj, 1);
+        logLine("CarPlayMenu: the steering wheel's angle: asked for (the drive view)");
+      }
+    }
+    if (g_steerN != was)
+      tNew = now;
+    if (!want || g_steerOff || !g_steerN || (g_steerN == was && (now - tW < 1000 || now - tNew > 3000)))  // none for 3 s: the HMI is held up
+      continue;
+    if (!was) {
+      alignas(8) char m[96];
+      snprintf(m, sizeof m, "CarPlayMenu: the steering wheel's angle: comes (%d / 10 degrees)", g_steer10);
+      logLine(m);
+    }
+    was = g_steerN, tW = now;
+    alignas(8) char b[48];
+    int n = snprintf(b, sizeof b, "steer %d %u end\n", g_steer10, now);
+    for (int i = n < 0 ? 0 : n; i < 48; i++)
+      b[i] = 0;
+    const int fd = open("/dev/shmem/nexthud.steer", O_WRONLY | O_CREAT, 0666);
+    if (fd < 0)
+      continue;
+    const long w = write(fd, b, sizeof b);
+    (void)w;
+    close(fd);
+  }
+  return 0;
+}
+void steerStart() {
+  memcpy(g_steerVtbl, g_runVtbl, sizeof g_steerVtbl);
+  g_steerVtbl[4] = (void *)&steerRun;
+  g_steerRunObj.vptr = g_steerVtbl + 2;
+  int t;
+  if (pthread_create(&t, 0, steerThread, 0) != 0)
+    logLine("CarPlayMenu: the steering wheel's angle: its thread could not be started");
 }
 
 bool onVoice(void *, const bmw::Parcel &) {
@@ -3798,7 +4006,7 @@ bool appOnInit(bmw::PluginApp *self) {
     self->addHandler(kCars[k].action, d);
   }
   {  // 1.6.5-lanes7: Lane row tuning, both menus
-    static const Stub tunes[kTuneN][6] = { { onTune00, onTune01, onTune02, onTune03, onTune04 },
+    static const Stub tunes[kTuneN][7] = { { onTune00, onTune01, onTune02, onTune03, onTune04 },
                                            { onTune10, onTune11, onTune12, onTune13 },
                                            { onTune20, onTune21, onTune22, onTune23 },
                                            { onTune30, onTune31, onTune32, onTune33 },
@@ -3816,7 +4024,7 @@ bool appOnInit(bmw::PluginApp *self) {
                                            { onTune150, onTune151, onTune152, onTune153 },
                                            { onTune160, onTune161, onTune162, onTune163 },
                                            { onTune170, onTune171, onTune172, onTune173, onTune174 },
-                                           { onTune180, onTune181, onTune182, onTune183, onTune184, onTune185 },
+                                           { onTune180, onTune181, onTune182, onTune183, onTune184, onTune185, onTune186 },
                                            { onTune190, onTune191, onTune192, onTune193 },
                                            { onTune200, onTune201, onTune202, onTune203 },
                                            { onTune210, onTune211, onTune212, onTune213 },
@@ -3828,7 +4036,10 @@ bool appOnInit(bmw::PluginApp *self) {
                                            { onTune270, onTune271, onTune272, onTune273 },
                                            { onTune280, onTune281, onTune282, onTune283, onTune284 },
                                            { onTune290, onTune291 },
-                                           { onTune300, onTune301, onTune302, onTune303 } };
+                                           { onTune300, onTune301, onTune302, onTune303 },
+                                           { onTune310, onTune311, onTune312, onTune313 },
+                                           { onTune320, onTune321, onTune322, onTune323 },
+                                           { onTune330, onTune331, onTune332, onTune333 } };
     for (int t = 0; t < kTuneN; t++)
       for (int k = 0; k < tuneCount(t); k++) {
         if (!tunes[t][k])
@@ -3891,6 +4102,16 @@ bool appOnInit(bmw::PluginApp *self) {
     x.object = self;
     x.stub = onRemove;
     self->addHandler(kActRemove, x);
+    bmw::ActionDelegate m;  // v1.8: the map
+    m.object = self;
+    m.stub = onMapInfo;
+    self->addHandler(kActMapInfo, m);
+    m.stub = onMapUsb;
+    self->addHandler(kActMapUsb, m);
+    m.stub = onMapDel;
+    self->addHandler(kActMapDel, m);
+    m.stub = onCamRun;
+    self->addHandler(kActCamRun, m);
   }
   bool ok = self->onInit();  // non-virtual call = the base implementation
   cdsStart(self);  // v3.0: the car data for NEXTHUD (CDS), 1.5 s later on the plugin thread
@@ -3915,6 +4136,12 @@ bool appOnInit(bmw::PluginApp *self) {
   for (int f = 0; f < kFlipN; f++)
     self->updateModel(kFlips[f].model, flipOn(f));
   self->updateModel(kModelVoice, voi::ticked());
+  {
+    const int fd = open("/dev/shmem/nexthud.camrun", 0);  // the HMI started again within one start of the car
+    if (fd >= 0)
+      close(fd);
+    self->updateModel(kModelCamRun, fd >= 0);
+  }
   for (int i = 0; i < kLineN; i++) {  // v1.7
     u32 v = lineOf(kLines[i]);
     self->updateModel(kLines[i].model[0], v == 1);

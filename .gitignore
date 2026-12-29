@@ -3,3 +3,5 @@ out/
 tools/sim/out/
 __pycache__/
 *.pyc
+nexthud.map
+nexthud.map.txt

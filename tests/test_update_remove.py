@@ -31,6 +31,7 @@ class Remove(unittest.TestCase):
         self.mm = t / 'opt/conn/bin/carplay/mm-ipod'
         (self.D / 'mm-ipod').write_text('ours'); self.mm.symlink_to(self.D / 'mm-ipod')
         (t / 'var/iap/rghook.log').write_text('x')
+        (t / 'var/opt/nexthud-map').mkdir(); (t / 'var/opt/nexthud-map/nexthud.map').write_text('map')
         (t / 'dev/starter').write_text('')
         (t / 'opt/core/bin').mkdir(parents=True)
         one = t / 'opt/core/bin/OnOffDSICommander'
@@ -55,7 +56,7 @@ class Remove(unittest.TestCase):
             log = (self.t / 'dev/shmem/carplaymenu.log').read_text()
             self.assertEqual(self.ss.read_text(), SYS, log)
             self.assertTrue(os.access(self.ss, os.X_OK))
-            for p in (self.P, self.D, self.B, self.mm, self.t / 'var/iap/rghook.log', self.t / 'var/opt/carplay-advanced-removing'):
+            for p in (self.P, self.D, self.B, self.mm, self.t / 'var/iap/rghook.log', self.t / 'var/opt/nexthud-map', self.t / 'var/opt/carplay-advanced-removing'):
                 self.assertFalse(os.path.lexists(p), '%s\n%s' % (p, log))
             self.assertTrue((self.P.parent / 'Other').is_dir())
             self.assertEqual((self.t / 'restarted').read_text(), 'appreset\n')

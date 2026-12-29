@@ -8,6 +8,10 @@
 // logged when they change, so the first drive tells them; until then 1 = left, 2 = right, 3 = both, any other non-zero = both.
 alignas(8) static int g_carTurn = -1, g_carHead = -1, g_carBright = -1, g_carPark = -1, g_carGear = -1, g_carBrake = -1;
 alignas(8) static u32 g_carTurnOnMs = 0;
+alignas(8) int g_carWay = -1;  // v1.8-test27: the way the car points, degrees from north, also standing (navigation.GPSExtendedInfo)
+alignas(8) int g_posLa = 0, g_posLo = 0;  // v1.8-test29: the car's own place (navigation.GPSPosition)
+alignas(8) u32 g_posN = 0, g_posT = 0;
+alignas(8) int g_rpmN = -1;  // v1.8-test18: how many engine speeds came: the HMI's values are alive while it counts
 alignas(8) int g_carSpeed = -1;  // v3.82
 alignas(8) static int g_carTurnDir = 0;
 
@@ -61,7 +65,7 @@ static bool carNums(const char *b, const char *key, int *out, int n) {
       if (*v < '0' || *v > '9')
         return false;
       int x = 0;
-      while (*v >= '0' && *v <= '9' && x < 100000)
+      while (*v >= '0' && *v <= '9' && x < 100000000)  // v1.8-test29: eight digits and more (a place)
         x = x * 10 + (*v++ - '0');
       out[i] = neg ? -x : x;
     }
@@ -79,6 +83,7 @@ alignas(8) u32 g_lampBeatMs = 0;
 alignas(8) int g_lever = -1, g_leverTaps = 0;  // the lever: 0 the automatic gate, 1 the M/S gate, -1 not known; + / - caught
 alignas(8) int g_rpm = -1, g_torque = -1;  // v3.21: engine.RPMSpeed, engine.torque (-1 not received)
 alignas(8) bool g_torqueOk = false;
+alignas(8) int g_carLang = -1;  // v2.0: the car's language (12 Korean), -1 not known
 alignas(8) int g_tOil = -99, g_tWater = -99, g_range = -1;  // v1.7.8: the oil, the coolant (-99 none), the range in km (-1 none)
 alignas(8) u32 g_gtStart = 0;  // v3.50: the gear lever test's start (CLOCK_MONOTONIC ms, the car file's "gtest"), 0 none  // v3.36: the torque came (a value of -1 is a value)
 
@@ -208,7 +213,7 @@ void carRead(u32 now) {
   if (now && now < nextRead)
     return;
   nextRead = now + 100;
-  alignas(8) static char b[1480];  // test5: CarPlayMenu writes 1344; v3.50: CarPlayMenu writes 1152; v3.58: 1280  // v3.18: 320 -> 448 (CarPlayMenu writes 400); v3.20: 1100 (it writes 1024)
+  alignas(8) static char b[1520];  // v1.8-test37: CarPlayMenu writes 1424; test5: CarPlayMenu writes 1344; v3.50: CarPlayMenu writes 1152; v3.58: 1280  // v3.18: 320 -> 448 (CarPlayMenu writes 400); v3.20: 1100 (it writes 1024)
   int n = readFile("/dev/shmem/nexthud.car", b, sizeof b);
   if (n <= 0 || !startsWith(b, "nexthud-car 1"))
     return;
@@ -259,7 +264,27 @@ void carRead(u32 now) {
   int bk = carNum(b, "brake");  // v3.5: the brake (-1: not known yet)
   int md = carNum(b, "mode");   // v3.11: the drive mode (the drive theme's colours)
   g_rpm = carNum(b, "rpm");      // v3.21: the engine
+  {
+    alignas(8) int rn[2] = { -1, -1 };
+    g_rpmN = carNums(b, "rpm", rn, 2) ? rn[1] : -1;
+  }
+  g_carWay = carNum(b, "ghead");  // v1.8-test27: counted to the left (348 values of 2026-12-27 against the GPS's course: the mirror image, 0.2 degrees off)
+  g_carWay = g_carWay > 0 && g_carWay <= 360 ? 360 - g_carWay : g_carWay == 0 ? 0 : -1;
+  {  // v1.8-test29: the car's own place, 1e-5 degree, once a second while it moves, whether the iPhone asks for one or not
+    alignas(8) int g[3] = { 0, 0, 0 };
+    if (carNums(b, "gpos", g, 3) && g[0] > 3000000 && g[0] < 4500000 && g[1] > 12000000 && g[1] < 13500000 && (u32)g[2] != g_posN)
+      g_posLa = g[0], g_posLo = g[1], g_posN = (u32)g[2], g_posT = now ? now : 1;
+  }
   g_carSpeed = carNum(b, "cspeed");  // v3.82: the car's own speed, km/h (-1 not known: an older CarPlayMenu)
+  {  // v1.8-test14: the HMI held up (2026-12-27: 58 km/h for 50 s at 20 .. 30): a value that stands still far from the GPS's: the GPS's
+    alignas(8) static int raw = -1;
+    alignas(8) static u32 tRaw = 0;
+    if (g_carSpeed != raw)
+      raw = g_carSpeed, tRaw = now;
+    const int far = raw * 10 - g_st.speed;
+    if (raw >= 0 && now - tRaw > 2500 && g_st.lat && g_st.speed >= 0 && (far > 80 || far < -80))
+      g_carSpeed = g_st.speed / 10;
+  }
   {  // v3.36: -1 Nm is a value (idling: -3 .. 0, the 2026-12-18 log); "none" only when its line is missing
     alignas(8) int tq[2] = { 0, 0 };
     g_torque = carNums(b, "torque", tq, 1) ? tq[0] : -1;
@@ -267,6 +292,7 @@ void carRead(u32 now) {
     alignas(8) int te[3] = { -99, -99, -1 };
     if (!carNums(b, "temps", te, 3))
       te[0] = te[1] = -99, te[2] = -1;
+    g_carLang = carNum(b, "lang");
     g_tOil = te[0], g_tWater = te[1], g_range = te[2];
   }
   {  // v3.18: the parking sensors, every change logged (the first 400: units, no-object values, update rate)
@@ -435,11 +461,14 @@ void drawBlink(bool right, bool low = false, int xoff = 0, int yAt = 0, bool m3 
   alignas(8) static const Rgb kMPale[3] = { { 190, 230, 255 }, { 190, 198, 255 }, { 255, 170, 170 } };
   const int yc = yAt ? yAt : low ? 54 : 46, h = low ? 10 : 14;
   int dir = right ? 1 : -1;
-  int tip = right ? W - 17 - xoff : 17 + xoff;  // v3.22: xoff in from the edge (the gear column)
+  // v2.0-test24 (a driver's film, 2026-12-28: the outer one's tip cut at both sides): 22 px in (was 17), never nearer than 20; the three closer together,
+  // so that their inner ends come in by 3 only. v3.22: xoff in from the edge (the gear column)
+  const int in = 22 + (xoff < -2 ? -2 : xoff);
+  int tip = right ? W - in : in;
   u32 e = g_blinkE, t = g_blinkT;
   if (!e)
     return;
-  int gap = low ? 8 : 10, th = low ? 3 : 4;
+  int gap = low ? 7 : 9;
   for (int k = 0; k < 3; k++) {  // k 0 the inner .. 2 the outer (the tip)
     u32 on;
     if (t >= 350)
@@ -458,10 +487,11 @@ void drawBlink(bool right, bool low = false, int xoff = 0, int yAt = 0, bool m3 
     // v3.61 (the driver: "the turn signal's picture in cleaner lines"): a crisp line chevron (two strokes meeting at the tip, round
     // joints) with a faint glow under it, instead of a filled wedge with a second line in it
     P8 T = { t8, yc * 8 }, A = { t8 - dir * h * 8, yc * 8 - h * 8 }, D = { t8 - dir * h * 8, yc * 8 + h * 8 };
-    edge8(A, T, 18, col, on * 3 >> 8), edge8(D, T, 18, col, on * 3 >> 8);   // the glow (w8: half widths, 1/8 px)
-    edge8(A, T, 7, col, on * 16 >> 8), edge8(D, T, 7, col, on * 16 >> 8);    // the line, ~1.8 px
-    edge8(A, T, 2, core, on * 11 >> 8), edge8(D, T, 2, core, on * 11 >> 8);     // its bright core
-    disc8(T.x, T.y, 7, 7, col, on * 16 >> 8);
+    edge8(A, T, 30, col, on * 5 >> 8), edge8(D, T, 30, col, on * 5 >> 8);   // the glow (w8: half widths, 1/8 px)
+    edge8(A, T, 13, col, on * 16 >> 8), edge8(D, T, 13, col, on * 16 >> 8);    // the line, ~3.3 px (v1.8-test15, the driver: stronger)
+    edge8(A, T, 5, core, on * 16 >> 8), edge8(D, T, 5, core, on * 16 >> 8);     // its bright core
+    disc8(T.x, T.y, 13, 13, col, on * 16 >> 8);
+    disc8(T.x, T.y, 5, 5, core, on * 16 >> 8);
   }
 }
 

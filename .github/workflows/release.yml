@@ -69,6 +69,11 @@ jobs:
           if gh release view "$TAG" > /dev/null 2>&1; then
             gh release upload "$TAG" "dist/$NAME" --clobber
           else
-            gh release create "$TAG" "dist/$NAME" --title "$TAG" --notes "$notes" --latest
+            gh release create "$TAG" "dist/$NAME" --title "$TAG" --notes "$notes"
+          fi
+          # 2.0: 지도 zip. map-upload 브랜치에 올려 두면 Release에 붙인다(올린 뒤 그 브랜치는 지운다). 없으면 건너뛴다.
+          if git fetch -q --depth 1 origin map-upload; then
+            git checkout -q FETCH_HEAD -- 'G30_NEXTHUD_map_KR.zip' && sha256sum G30_NEXTHUD_map_KR.zip && unzip -tq G30_NEXTHUD_map_KR.zip
+            gh release upload "$TAG" G30_NEXTHUD_map_KR.zip --clobber
           fi
           echo "### Release $TAG: $NAME" >> "$GITHUB_STEP_SUMMARY"

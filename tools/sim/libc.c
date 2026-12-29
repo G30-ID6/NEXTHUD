@@ -41,6 +41,11 @@ static struct F *make(const char *p) {
   return 0;
 }
 static int islog(const char *p) { size_t n = strlen(p); return n > 4 && streq(p + n - 4, ".log"); }
+// a large file (the map): given by the page, read only
+static unsigned char g_big[8 << 20];
+static int g_bigLen;
+__attribute__((export_name("sim_big"))) unsigned char *sim_big(int len) { g_bigLen = len; return g_big; }
+static int ismap(const char *p) { size_t n = strlen(p); return n > 11 && streq(p + n - 11, "nexthud.map"); }
 int open(const char *p, int fl, ...) {
   int fd = -1;
   for (int i = 3; i < 32; i++) if (!g_d[i].open) { fd = i; break; }
@@ -48,6 +53,7 @@ int open(const char *p, int fl, ...) {
   struct D *d = &g_d[fd];
   d->log = islog(p), d->wr = (fl & 3) != 0, d->pos = 0;
   if (d->log) { d->open = 1; d->f = -1; return fd; }
+  if (ismap(p)) { if (!g_bigLen) return -1; d->open = 1; d->f = -2; return fd; }
   struct F *f = find(p);
   if (!f) { if (!(fl & 0x100)) return -1; f = make(p); if (!f) return -1; }
   if (fl & 0x200) f->len = 0;
@@ -55,7 +61,16 @@ int open(const char *p, int fl, ...) {
   d->f = (int)(f - g_f), d->open = 1;
   return fd;
 }
+long lseek(int fd, long o, int w) {
+  if (fd < 3 || fd >= 32 || !g_d[fd].open) return -1;
+  int len = g_d[fd].f == -2 ? g_bigLen : g_d[fd].f >= 0 ? g_f[g_d[fd].f].len : 0;
+  return g_d[fd].pos = (int)(w == 2 ? len + o : w == 1 ? g_d[fd].pos + o : o);
+}
 long read(int fd, void *b, unsigned long n) {
+  if (fd >= 3 && fd < 32 && g_d[fd].open && g_d[fd].f == -2) {
+    long k = g_bigLen - g_d[fd].pos; if (k < 0) k = 0; if ((unsigned long)k > n) k = (long)n;
+    memcpy(b, g_big + g_d[fd].pos, (size_t)k); g_d[fd].pos += (int)k; return k;
+  }
   if (fd < 3 || fd >= 32 || !g_d[fd].open || g_d[fd].f < 0) return -1;
   struct F *f = &g_f[g_d[fd].f];
   long k = f->len - g_d[fd].pos; if (k < 0) k = 0; if ((unsigned long)k > n) k = (long)n;
