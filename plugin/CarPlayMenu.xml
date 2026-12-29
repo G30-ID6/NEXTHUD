@@ -161,6 +161,10 @@
       <raAction id="1591"/>
       <raAction id="1592"/>
       <raAction id="1593"/>
+      <raAction id="1609"/>
+      <raAction id="1610"/>
+      <raAction id="1611"/>
+      <raAction id="1612"/>
       <raAction id="1253"/>
       <raAction id="1254"/>
       <raAction id="1255"/>
@@ -220,6 +224,7 @@
       <hmiAction id="1274" target="1275"/>
       <hmiAction id="1236" target="1237"/>
       <hmiAction id="1586" target="1587"/>
+      <hmiAction id="1607" target="1608"/>
       <hmiAction id="1424" target="1425"/>
       <hmiAction id="1434" target="1433"/>
       <raAction id="1102"/>
@@ -588,6 +593,10 @@
       <raBoolModel id="1595"/>
       <raBoolModel id="1596"/>
       <raBoolModel id="1597"/>
+      <raBoolModel id="1613"/>
+      <raBoolModel id="1614"/>
+      <raBoolModel id="1615"/>
+      <raBoolModel id="1616"/>
       <raBoolModel id="1519"/>
       <raBoolModel id="1257"/>
       <raBoolModel id="1258"/>
@@ -707,6 +716,11 @@
       <textIdModel id="1601" textId="286"><synonyms/></textIdModel>
       <textIdModel id="1602" textId="287"><synonyms/></textIdModel>
       <textIdModel id="1603" textId="288"><synonyms/></textIdModel>
+      <textIdModel id="1617" textId="289"><synonyms/></textIdModel>
+      <textIdModel id="1618" textId="290"><synonyms/></textIdModel>
+      <textIdModel id="1619" textId="291"><synonyms/></textIdModel>
+      <textIdModel id="1620" textId="292"><synonyms/></textIdModel>
+      <textIdModel id="1621" textId="293"><synonyms/></textIdModel>
       <textIdModel id="1240" textId="199"><synonyms/></textIdModel>
       <textIdModel id="1241" textId="200"><synonyms/></textIdModel>
       <textIdModel id="1242" textId="201"><synonyms/></textIdModel>
@@ -964,6 +978,13 @@
           <radiobutton action="1592" id="1606" model="1596" text="" textModel="1603"/>
         </components>
       </hmiState>
+      <hmiState id="1608" text="Gauge range" textModel="1617">
+        <components>
+          <radiobutton action="1609" id="1622" model="1613" text="" textModel="1619"/>
+          <radiobutton action="1610" id="1623" model="1614" text="" textModel="1620"/>
+          <radiobutton action="1611" id="1624" model="1615" text="" textModel="1621"/>
+        </components>
+      </hmiState>
       <hmiState id="1169" text="M TrackView gauge" textModel="1178">
         <components>
           <radiobutton action="1170" id="1183" model="1174" text="" textModel="1180"/>
@@ -1001,6 +1022,7 @@
           <checkbox action="1440" id="1443" model="1441" text="" textModel="1442"/>
           <button action="1236" id="1251" model="1240" text=""/>
           <button action="1586" id="1589" model="1600" text=""/>
+          <button action="1607" id="1625" model="1618" text=""/>
           <button action="1401" id="1403" model="1405" text=""/>
           <checkbox action="1270" id="1273" model="1271" text="" textModel="1438"/>
           <button action="1000" id="1014" model="1020" text=""/>

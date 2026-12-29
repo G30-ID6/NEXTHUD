@@ -2173,7 +2173,7 @@ struct Tune {
 inline int tuneCount(int t);
 inline unsigned tuneAction(int t, int k);
 inline unsigned tuneModel(int t, int k);
-const int kTuneN = 35, kLaneTuneN = 4;  // v1.3 beta: +nexthud_mtv_gauge  // v1.1 beta: +nexthud_near  // v3.14: +nexthud_route_style  // v3.3: +nexthud_theme  // the first kLaneTuneN: Lane row tuning (its "Recommended settings" resets these only)  // v2.7: +nexthud_greet  // v2.9: +nexthud_gear_line
+const int kTuneN = 36, kLaneTuneN = 4;  // v1.3 beta: +nexthud_mtv_gauge  // v1.1 beta: +nexthud_near  // v3.14: +nexthud_route_style  // v3.3: +nexthud_theme  // the first kLaneTuneN: Lane row tuning (its "Recommended settings" resets these only)  // v2.7: +nexthud_greet  // v2.9: +nexthud_gear_line
 const Tune kTunes[kTuneN] = {
   // info15: a fifth choice, 1 = always and every junction's lanes, as TMAP shows them (rgkombi.cpp readTuning) (action 364, model 366)
   { "kombi_lanes_within", 0, 205, 213, { 300, 500, 800, 0, 1 }, 2, "Lane row from", 364, 366 },
@@ -2241,6 +2241,8 @@ const Tune kTunes[kTuneN] = {
   { "nexthud_map_off", 0, 1567, 1571, { 0, 1, 2, 3 }, 0, "NEXTHUD: real map" },
   // v2.1 (issue #31): the M line's shape: 0 a curve, 1 a thin line, 2 bars aslant; three radios, the fourth unused
   { "nexthud_mhz", 0, 1590, 1594, { 0, 1, 2, 3 }, 0, "NEXTHUD: M line shape" },
+  // v2.0.2 (issue #35): the engine speeds of the M light's and the M line's three parts: 0 as until now, 1 relaxed, 2 sport; the fourth unused
+  { "nexthud_mb_range", 0, 1609, 1613, { 0, 1, 2, 3 }, 0, "NEXTHUD: M light / M line range" },
 };
 const int kTuneRedraw = 8;
 inline int tuneCount(int t) {
@@ -2664,6 +2666,10 @@ TUNE_STUB(34, 0)  // v2.1: the M line's shape
 TUNE_STUB(34, 1)
 TUNE_STUB(34, 2)
 TUNE_STUB(34, 3)
+TUNE_STUB(35, 0)  // v2.0.2: the M light's and the M line's range
+TUNE_STUB(35, 1)
+TUNE_STUB(35, 2)
+TUNE_STUB(35, 3)
 #undef TUNE_STUB
 #define LINE_STUB(i)                                 \
   bool onLineTop##i(void *, const bmw::Parcel &) {   \
@@ -4047,7 +4053,8 @@ bool appOnInit(bmw::PluginApp *self) {
                                            { onTune310, onTune311, onTune312, onTune313 },
                                            { onTune320, onTune321, onTune322, onTune323 },
                                            { onTune330, onTune331, onTune332, onTune333 },
-                                           { onTune340, onTune341, onTune342, onTune343 } };
+                                           { onTune340, onTune341, onTune342, onTune343 },
+                                           { onTune350, onTune351, onTune352, onTune353 } };
     for (int t = 0; t < kTuneN; t++)
       for (int k = 0; k < tuneCount(t); k++) {
         if (!tunes[t][k])

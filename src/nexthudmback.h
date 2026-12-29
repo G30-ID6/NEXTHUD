@@ -5,7 +5,11 @@
 alignas(8) static const Rgb kMbCol[3] = { { 52, 168, 255 }, { 44, 66, 255 }, { 255, 34, 44 } };
 // ---- the beams alone (nexthud_theme 10): the engine speed in three parts, one after another: light blue, blue, red
 #include "nexthudmbeam.h"
-alignas(8) static const short kMbRpm[2][4] = { { 0, 1000, 2000, 4000 }, { 0, 750, 1500, 3000 } };  // each beam's part: petrol (v1.7.1, the driver: his drives stay under 3600: the red was never seen), diesel
+// v2.0.2 (issue #35: standing, the first part nearly full): chosen in the menu (nexthud_mb_range): as until now, relaxed (his figures), sport
+alignas(8) int g_mbRange = 0;
+alignas(8) static const short kMbRpm[3][2][4] = { { { 0, 1000, 2000, 4000 }, { 0, 750, 1500, 3000 } },
+                                                  { { 600, 1200, 2400, 4000 }, { 600, 1100, 1900, 3000 } },
+                                                  { { 600, 1800, 3500, 5500 }, { 600, 1500, 2600, 4000 } } };  // each beam's part: petrol (v1.7.1, the driver: his drives stay under 3600: the red was never seen), diesel
 const int kMbTop = 5, kMbFoot = 82;  // the beams' rows; v1.7: they end above the brake's red line (rows 87 .. 91; they ran over it)
 // len: each beam's lit part 0 .. 256; on: each beam 0 .. 256 (the intro); amber: how far amber (a turn signal on its side) 0 .. 256
 alignas(8) int g_mbBar = 0;  // the stripes' width (nexthud_mbeam): 0 thin, 1 thick (round beams), 2 the M mark's width apart, 3 side by side
@@ -128,7 +132,7 @@ void mbStripes(const int *len, const int *on, const int *amber, int bright, int 
 }
 void mbParts(int rpm, int *len) {  // the engine speed over the three parts
   for (int i = 0; i < 3; i++) {
-    const short *p = kMbRpm[g_diesel ? 1 : 0];
+    const short *p = kMbRpm[g_mbRange][g_diesel ? 1 : 0];
     int a = rpm - p[i], n = p[i + 1] - p[i];
     len[i] = a <= 0 ? 0 : a >= n ? 256 : (int)hud::udiv((u32)a * 256, (u32)n);
   }

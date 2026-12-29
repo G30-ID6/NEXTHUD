@@ -26,7 +26,7 @@ LC_ALL=C
 export LC_ALL
 umask 022
 
-VERSION=G30-NEXTHUD-v2.0.1-beta
+VERSION=G30-NEXTHUD-v2.0.2-beta
 REMOTE_NODE=/net/hu-omap
 STAGE=/fs/sda1/opt/carplay-advanced-upload            # upload folder on hu-omap (runs from a computer), removed afterwards
 SSH_HOST=root@169.254.199.99                          # the head unit over ENET (sshd on hu-jacinto)
@@ -2520,6 +2520,8 @@ fi
 flush_if_available
 echo 'File transaction completed.' > "$BACKUP/COMMITTED"
 ACTIVE=0
+# v2.0.2: where the car was parked is not kept in the backup either
+if [ "$ACTION" = uninstall ] && [ "$KEEP_CONFIG" -eq 0 ]; then rm -f "$BACKUP/settings/nexthud_parks"; fi
 # v2.0: the map of the drive view goes with the patch (--keep-config keeps it, as the settings)
 if [ "$ACTION" = uninstall ] && [ "$KEEP_CONFIG" -eq 0 ] && [ -d "${BACKUPS%/*}/nexthud-map" ]; then
     if rm -rf "${BACKUPS%/*}/nexthud-map"; then say 'Map removed.'; else say "Note: the map was not removed: ${BACKUPS%/*}/nexthud-map"; fi

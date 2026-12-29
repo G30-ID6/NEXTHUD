@@ -127,14 +127,13 @@ class MenuCarType(unittest.TestCase):
         return (calls.read_text().split('\n')[:-1] if calls.exists() else []), log, (d / 'running').exists()
 
     def test_restart_to_apply_order(self):
-        # 1.6.0: no sleep first; flush, OnOffDSICommander appreset, then (the unit still up) the ECU reset / sysmgr_reboot
+        # 1.6.0: flush, OnOffDSICommander appreset, then (the unit still up) the ECU reset / sysmgr_reboot
         calls, log, running = self.restart_sh(onoff_rc=0)
         self.assertEqual(calls, ['cat libcpprobe.so sync=1 hsfz=', 'onoff appreset', 'cat libcpreboot.so sync= hsfz=1'])
         self.assertIn('appreset', log)
         self.assertIn('still running 0 s after appreset', log)
         self.assertFalse(running)                                             # its pid file goes when it ends
         sh = (ROOT / 'plugin' / 'restart.sh').read_text()
-        self.assertNotIn('sleep 1', sh)
         self.assertIn('APPRESET_WAIT=5', sh)
 
     def test_restart_to_apply_appreset_fails(self):

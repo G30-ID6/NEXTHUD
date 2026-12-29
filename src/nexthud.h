@@ -408,6 +408,7 @@ alignas(8) bool g_dvOn = false;  // v1.8: the drive view (nexthud_theme 11)
 extern int g_mbBar;
 extern bool g_mHz;  // v2.1: the M line (nexthud_theme 12): of the M light's family (g_mbLight too), its own gauge
 extern int g_mhShape;
+extern int g_mbRange;  // v2.0.2: the M light's and the M line's engine speeds (nexthudmback.h)
 // the engine (nexthud_engine): a diesel turns slower (the 520d's full power at 4000 rpm, the 520i's at 5000 .. 6500): the gauges, their
 // colours and the shift light on 3/4 of the petrol engine's speeds (full scale 5250 for 7000, the shift light 4500 for 6000)
 alignas(8) bool g_diesel = false;
@@ -5688,7 +5689,8 @@ void pdcArc(bool front, int zone, int v, u32 now) {
 #include "nexthudmap.h"  // v1.8: the real roads under it
 #include "nexthudbuilt.h"  // v1.8-test37: tunnels, bridges, signs
 #include "nexthudplace.h"  // v1.8-test19: where in its lane; a tunnel, a car park
-#include "nexthudcamq.h"  // v1.8-test15: the vehicles around (off at every start)
+#include "nexthudcamq.h"  // v1.8-test15: the vehicles around
+#include "nexthudpark.h"  // v2.0.2: a car park by what is seen
 #include "nexthudway.h"  // v1.8-test13: and under the basic and the M light guidance
 void sportStripMtv(u32 now) {
   extern int g_rpm;
@@ -6272,6 +6274,7 @@ void run() {
       in.mback = in.theme == 10 || in.theme == 12;
       in.hz = in.theme == 12;  // v2.1
       g_mhShape = (int)cfgNum("nexthud_mhz", 0, 2);
+      g_mbRange = (int)cfgNum("nexthud_mb_range", 0, 2);
       in.drive = in.theme == 11;  // v1.8
       g_dvMode = (int)cfgNum("nexthud_drive_zoom", 0, 2);
       g_diesel = cfgNum("nexthud_engine", 0, 2) == 2;  // else petrol (the car's own engine.info says "unknown": 15, 2026-12-24)
@@ -6555,9 +6558,14 @@ void run() {
       tDist = now;
       if (live && st.speed > 0 && dt < 2000)
         distMm += (u32)st.speed * dt / 36;
-      if (live && (st.lat || st.lon) && (!tPlace || now - tPlace >= 5000)) {
+      // v2.0.2 (issue #35: only once a map app ran on the iPhone): the car's own place before the iPhone's: it comes by itself (nexthudcds.h)
+      extern int g_posLa, g_posLo;
+      extern u32 g_posT;
+      const bool own = g_posT && g_posLa && ((int)(now - g_posT) < 5000 || g_carSpeed <= 3 || !(st.lat || st.lon));
+      const int pLa = own ? g_posLa : st.lat, pLo = own ? g_posLo : st.lon;
+      if (live && (pLa || pLo) && (!tPlace || now - tPlace >= 5000)) {
         tPlace = now;
-        int r = geoFind(st.lat, st.lon);
+        int r = geoFind(pLa, pLo);
         if (r >= 0 && r != placeIdx) {
           alignas(8) char b[96];
           snprintf(b, sizeof b, "nexthud: place: %s", kGeoName[r]);

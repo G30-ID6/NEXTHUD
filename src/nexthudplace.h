@@ -641,6 +641,9 @@ int laneSides(u32 now) {
 }
 void bpPlain(bool floor);
 extern bool g_tunRun;
+int parkStep(const State &st, int v, u32 now);  // nexthudpark.h
+extern int g_pkWhy, g_pkLa, g_pkLo, g_pkM;
+int pkFar(int la, int lo, int lb, int lc);
 void placeStep(const State &st, u32 now) {
   alignas(8) static int la = 0, lo = 0, vWas = 0, big = 0;
   alignas(8) static u32 tFix = 0, tSeen = 0, tBack = 0, t0 = 0;
@@ -656,10 +659,14 @@ void placeStep(const State &st, u32 now) {
   // v1.8-test29: the sentences without a fix for 4 s on end. (Until now also "no new place for 4 s": the iPhone does not always ask for the
   // place without a navigation; when the sentences came again, one picture of a tunnel and the map gone: seven times on 2026-12-27)
   alignas(8) static u32 tNo = 0;
+  bool gone = false;
   if (!told || fix)
     tNo = 0;
-  else if (!tNo)
+  else if (!tNo) {
     tNo = now ? now : 1;
+    if (tFix && v < 25)
+      gone = true;  // v2.0.2: down into a garage: what was a road is none for sure now (it was held until P or R: never a car park there)
+  }
   const bool lost = tNo && (int)(now - tNo) > 4000;
   if (fresh) {
     if (!tBack)
@@ -676,11 +683,25 @@ void placeStep(const State &st, u32 now) {
     tBack = 0;
   // v1.8-test27: no fix yet, but the camera sees the lines of a lane at 15 km/h or more: a road, no car park (15:44 .. 15:46 on 2026-12-27)
   alignas(8) static bool road = false;
-  road = g_gear == 'P' || g_gear == 'R' ? false : road || (v >= 15 && g_laneW && (int)(now - g_laneT) < 2500);
+  const bool line = v >= 15 && g_laneW && (int)(now - g_laneT) < 2500;
+  road = g_gear == 'P' || g_gear == 'R' || gone ? false : road || line || v >= 25;  // v2.0.2: 25 km/h: a road (97 s a car park on one, 2026-12-28)
+  const int see = parkStep(st, v, now);
+  alignas(8) static u32 tLine = 0;
+  alignas(8) static int ela = 0, elo = 0, odo = 0, lastM = 0;
+  odo += g_pkM > lastM ? g_pkM - lastM : 0, lastM = g_pkM;
+  if (!line)
+    tLine = 0;
+  else if (!tLine)
+    tLine = now ? now : 1;
   int p = g_dvPlace;
-  if (p == 2 && road)
+  if (see)
+    ela = g_pkLa, elo = g_pkLo, odo = 0;
+  const bool held = p == 2 && g_pkWhy;  // by what is seen, not by the GPS alone
+  if (held && (v >= 25 || (tLine && (int)(now - tLine) > 1500) || odo > 400 || (ela && g_pkM < 60 && pkFar(ela, elo, g_pkLa, g_pkLo) > 250)))
     p = 0;
-  if ((!lost && tBack && (int)(now - tBack) > 1200) || !told || g_tunRun)  // v1.8-test37: the map's tunnel goes on
+  if (p == 2 && !held && road)
+    p = 0;
+  if (((!lost && tBack && (int)(now - tBack) > 1200) || !told || g_tunRun) && !(p == 2 && held && !g_tunRun))  // v1.8-test37: the map's tunnel goes on
     p = 0;
   else if (lost) {
     if ((tFix && v >= 40) || (big == 2 && v >= 8 && vWas >= 15) || (!p && big && vWas >= 30 && v >= 20))
@@ -689,6 +710,22 @@ void placeStep(const State &st, u32 now) {
       p = 2;
     else if (p == 1 && (g_gear == 'P' || g_gear == 'R'))
       p = 2;
+  }
+  if (see && !g_tunRun && p != 1 && v < 25 && !line) {
+    if (p == 2 && !g_pkWhy)
+      g_pkWhy = see;
+    else if (!p)
+      p = 2, g_pkWhy = see;
+  } else if (!p)
+    g_pkWhy = 0;
+  if (p == 2 && p != g_dvPlace && g_pkWhy) {
+    alignas(8) char m[120];
+    snprintf(m, sizeof m, "CARPARK by %s (%d km/h)", g_pkWhy == 1 ? "cars side by side" : g_pkWhy == 2 ? "where it was parked before" : "how it is driven", v);
+    logLine(m);
+    g_dvFade = true, g_dvPlace = p, g_mpOn = false;
+  } else if (p != g_dvPlace && g_dvPlace == 2) {
+    logLine("CARPARK over: a road");
+    g_dvFade = true, g_dvPlace = p, g_mpOn = p ? false : g_mpOn;
   }
   if (p != g_dvPlace) {
     alignas(8) char m[120];

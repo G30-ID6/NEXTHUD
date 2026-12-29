@@ -366,7 +366,7 @@ class InstallTest(Base):
         out = self.run_script('install')
         self.assertNotIn('No complete plugin', out)
         self.assertEqual((self.p['PLUGIN'] / 'update.sh').read_text(), (HERE / 'plugin' / 'update.sh').read_text())
-        self.assertEqual((self.p['PLUGIN'] / 'version').read_text().strip(), 'G30-3.6')
+        self.assertEqual((self.p['PLUGIN'] / 'version').read_text().strip(), (HERE / 'plugin' / 'version').read_text().strip())
 
     def test_v172_an_app_with_the_old_hud_only_file_list(self):
         for f in ('libCarPlayMenu.so', 'CarPlayMenu.xml', 'libcppinch.so', 'update.sh', 'version'):
@@ -432,6 +432,7 @@ class InstallTest(Base):
         self.assertNotIn('mount', ' '.join(self.calls()))                           # the directory was writable
         self.assertNotIn('appreset', ' '.join(self.calls()))
 
+    @unittest.skipIf(os.geteuid() == 0, 'root writes to a read-only folder too: nothing to remount')
     def test_remounts_read_only_system(self):
         (self.root / 'sysbin').chmod(0o555)
         self.addCleanup((self.root / 'sysbin').chmod, 0o755)
@@ -440,6 +441,7 @@ class InstallTest(Base):
         self.assertEqual(self.hooked(), 1)
         self.assertEqual(list((self.root / 'sysbin').glob('.start_screen*')), [])
 
+    @unittest.skipIf(os.geteuid() == 0, 'root writes to a read-only folder too: nothing to remount')
     def test_read_only_system_and_failed_remount(self):
         (self.root / 'sysbin').chmod(0o555)
         self.addCleanup((self.root / 'sysbin').chmod, 0o755)

@@ -11,6 +11,7 @@ void laneNo(const State &st, u32 now);
 // v1.8-test20: the lane we are in (0 the leftmost, -1 not known) of g_lnOf, from the camera's lines and the map (nexthudplace.h)
 alignas(8) int g_lnNo = -1, g_lnOf = 0;
 void placeStep(const State &st, u32 now);
+void dvBays(u32 now);  // nexthudpark.h
 bool mpRoute(const State &st, u32 now, bool known, int turn, int dm, int n, const bool *take, int li, bool ut);
 const char *seaStop(u32 now, bool moving);
 alignas(8) int g_dvDist = 0;  // how far the car has come, 1/256 m of the picture (0.44 of the real way), within 8 m
@@ -1301,6 +1302,8 @@ void dvIdle0(const State &st, const Info &in, u32 now) {
     g_dvHz = hz;
     if (g_dvPlace == 1)
       dvPlaceDraw(now);
+    else if (g_dvPlace == 2)
+      dvBays(now);
   } else
     g_dvRoad = true, first = true;
   const bool gauges = gaugesOn(in);

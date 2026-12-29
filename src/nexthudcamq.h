@@ -34,6 +34,8 @@ struct CqCar {
   u8 n;              // in how many lists
   u8 cls, clsN;      // v2.0-test21: what the camera itself says it does (0 stands, 4 against us, 5 as we do, 7 across, 255 not yet), lists on end
   bool lead;         // it says: the one ahead of us in our lane
+  short mate, bay;   // v2.0.2: the one that stands beside it as in bays (nexthudpark.h), the way its bay goes x 16 (-1 not known), and when seen so last
+  u32 tMate;
   bool on, sure, along, past;  // sure: its way known from its movement
 };
 alignas(8) CqCar g_cqCar[24];
@@ -196,7 +198,7 @@ void cqTake(const u8 *b, u32 n, u32 now) {  // one message of d007
       if (!t) {
         t = old;
         memset(t, 0, sizeof *t);
-        t->cls = 255;
+        t->cls = 255, t->mate = t->bay = -1;
         int rx, rd;
         cqRoad(z, rx, rd);
         t->x = t->px = mx, t->z = t->pz = z, t->id = m[5], t->lane = cqLaneOf(mx - rx), t->l4 = t->lane * 256, t->l16 = t->lane * 4096, t->along = true;
@@ -408,6 +410,21 @@ void cqShow(u32 now) {  // the drive view's vehicles ahead, moving on between th
     const int w = g_laneW ? g_laneW : 820, l = q.lead && tx - rx - g_laneC < w && tx - rx - g_laneC > -w ? 0 : cqLaneOf(tx - rx);  // v2.0-test21: the one ahead of us: in our lane
     if (!q.sure)  // it has stood since we saw it: as its lane goes
       q.deg = ((cqAgainst(l) ? 180 : 0) + rd + 360) % 360 * 16;
+    if (g_dvPark && q.tMate && (!q.sure || (q.cls == 0 && fast < 700))) {  // v2.0.2: in a bay: across the two, away from us, both the same way
+      if (q.mate >= 0 && q.mate < 24 && g_cqCar[q.mate].n && (int)(now - q.tMate) < 300) {
+        const CqCar &m = g_cqCar[q.mate];
+        int nx = m.pz - q.pz, nz = q.px - m.px;
+        if (nx * ((q.px + m.px) >> 1) + nz * ((q.pz + m.pz) >> 1) < 0)
+          nx = -nx, nz = -nz;
+        const int to = cqDeg(nz, -nx) * 16;
+        int e = to - (q.bay < 0 ? to : q.bay);
+        e = e > 2880 ? e - 5760 : e < -2880 ? e + 5760 : e;
+        const int b = (q.bay < 0 ? to : q.bay) + e * dt / 700;
+        q.bay = (short)(b < 0 ? b + 5760 : b >= 5760 ? b - 5760 : b);
+      }
+      if (q.bay >= 0)
+        q.deg = q.bay, q.along = false;
+    }
     // along the road, or turning off it. v1.8-test23 (the driver: a car ahead that turned slid sideways: it was held in its lane, its picture
     // straight, until 40 degrees and 0.3 s). v1.8-test24 (the driver): in its lane it is not turned, a lane change neither; at a junction at
     // once. Away from one only what clearly leaves the road (45 degrees for 0.3 s: into a yard). Without the map as in test23

@@ -192,7 +192,21 @@ void carMedia(State &st, u32 now) {
         else if (f >= 100 && f < 30000)
           snprintf(hz, sizeof hz, "%d kHz", f);
         utf8Cut(song, sizeof song, kind == 1 ? v[0] : v[2][0] ? v[2] : hz);
-        utf8Cut(artist, sizeof artist, kind == 1 ? v[1] : v[2][0] ? hz : "");
+        // v2.0.2 (a user's photo: "FM 99.3 . 99.3 MHz"): without a station's name the car says "FM 99.3": the figure not once more
+        bool twice = false;
+        if (kind != 1 && hz[0]) {
+          int w = 0;
+          while (hz[w] && hz[w] != ' ')
+            w++;
+          for (int i = 0; v[2][i] && !twice; i++) {
+            int j = 0;
+            while (j < w && v[2][i + j] == hz[j])
+              j++;
+            const char e = j == w ? v[2][i + w] : '0', p = i ? v[2][i - 1] : ' ';
+            twice = j == w && (e < '0' || e > '9') && (p < '0' || p > '9');
+          }
+        }
+        utf8Cut(artist, sizeof artist, kind == 1 ? v[1] : v[2][0] && !twice ? hz : "");
         alignas(8) char m[260];
         snprintf(m, sizeof m, "nexthud: the car's own music: %s: %s / %s", kind == 1 ? "a song" : kind == 2 ? "the radio" : "none", song, artist);
         logLine(m);
