@@ -1,5 +1,17 @@
 # Changelog
 
+## G30-NEXTHUD v2.0.1 beta
+
+- **HUD 테마 'M 라인'**: 정보 줄 위의 가로 삼색 게이지 (#31)
+  - 모양 3가지: 곡선, 가는 선, M 사선
+  - 브레이크 때 전체 빨강, 과속은 경고 글자로만
+  - 야간 색: 호박 → 주황 → 빨강
+- **고침**: 드라이브 뷰 길안내 중 과속 경고가 뜨면, 사이드미러 경고가 다른 테마의 주황색 그림으로 나오던 문제
+- **지도**: 바뀌지 않음, 이미 설치했으면 그대로 사용 (처음이면 [v2.0 beta의 지도](https://github.com/G30-ID6/NEXTHUD/releases/download/G30-NEXTHUD-v2.0-beta/G30_NEXTHUD_map_KR.zip))
+
+> M 라인은 시뮬레이터로만 확인, 실차 확인 전
+> Android Auto(NBT-AAD) 실행 시 충돌 가능 (자동 실행 끄기 권장)
+
 ## G30-NEXTHUD v2.0 beta
 
 **드라이브 뷰, 전국 도로 지도, 주변 차량 보기**

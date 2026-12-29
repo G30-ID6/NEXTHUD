@@ -2,7 +2,7 @@
 
 BMW G30(NBT EVO, iDrive 6) 순정 HUD에 iPhone CarPlay 길안내를 그림으로 표시하는 패치
 
-현재 버전: **v2.0 beta** · [내려받기](https://github.com/G30-ID6/NEXTHUD/releases/latest) · [변경 내역](CHANGELOG.md)
+현재 버전: **v2.0.1 beta** · [내려받기](https://github.com/G30-ID6/NEXTHUD/releases/latest) · [변경 내역](CHANGELOG.md)
 
 ![시작 화면, 주변 차량, 길안내, 회전](docs/img/driveview.gif)
 
@@ -10,7 +10,7 @@ BMW G30(NBT EVO, iDrive 6) 순정 HUD에 iPhone CarPlay 길안내를 그림으�
 >
 > - 본인 차량에서만, 본인 책임으로 사용 (어떤 보증도 하지 않음)
 > - 운전 중 조작 금지, 항상 실제 도로와 표지판을 따를 것
-> - v2.0 beta는 제한된 환경에서만 실차 확인
+> - v2.0.1 beta는 제한된 환경에서만 실차 확인
 > - Android Auto(NBT-AAD)와 충돌 가능, 자동 실행 끄기 권장
 
 ## 1. 기능
@@ -47,7 +47,7 @@ BMW G30(NBT EVO, iDrive 6) 순정 HUD에 iPhone CarPlay 길안내를 그림으�
 
 ### 마. HUD 테마
 
-- 드라이브 뷰, 기본, 클로즈업, M TrackView, M 라이트
+- 드라이브 뷰, 기본, 클로즈업, M TrackView, M 라이트, M 라인 (2.0.1)
 - 시간, 날짜, 노래, 지역, 주행시간, 주행거리 표시
 
 ![HUD 테마](docs/img/themes.gif)
@@ -113,7 +113,7 @@ BMW G30(NBT EVO, iDrive 6) 순정 HUD에 iPhone CarPlay 길안내를 그림으�
 ### 가. 처음 설치
 
 1) 준비: 헤드유닛 SSH 접속(ENET, `169.254.199.99`), CarPlay 정상 동작, 앱(A4A) 코딩
-2) [Release](https://github.com/G30-ID6/NEXTHUD/releases/latest)에서 `G30_NEXTHUD_v2.0beta_install.zip` 받기
+2) [Release](https://github.com/G30-ID6/NEXTHUD/releases/latest)에서 `G30_NEXTHUD_v2.0.1beta_install.zip` 받기
 3) 아래 둘 중 하나로 설치
    - Android: [`G30_HUD_Installer_1.1.apk`](https://github.com/G30-ID6/NEXTHUD/releases/download/v1.0-beta/G30_HUD_Installer_1.1.apk)에서 zip 선택
    - Mac, Linux: zip을 풀고 `sh carplay-advanced.sh install`
@@ -125,7 +125,7 @@ BMW G30(NBT EVO, iDrive 6) 순정 HUD에 iPhone CarPlay 길안내를 그림으�
 
 ### 다. 지도
 
-1) `G30_NEXTHUD_map_KR.zip`을 USB 메모리에 풀어 차에 꽂기
+1) [`G30_NEXTHUD_map_KR.zip`](https://github.com/G30-ID6/NEXTHUD/releases/download/G30-NEXTHUD-v2.0-beta/G30_NEXTHUD_map_KR.zip)을 USB 메모리에 풀어 차에 꽂기
 2) 처음 한 번 자동 복사, HUD의 진행 표시가 끝날 때까지 USB를 빼지 말 것
 
 ### 라. 되돌리기와 삭제

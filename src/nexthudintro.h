@@ -506,7 +506,7 @@ void ivStripes(int t, int dx) {
     ivGone(kIvM, seaU(3450, 3950, t), wh, { 150, 170, 255 });
   // the small mark beside it, then the three beams
   const int fo = 256 - (seaE(seaU(4600, 5100, t)) >> 2);
-  const bool wide = g_mbBar > 1;
+  const bool wide = g_mbBar > 1 && !g_mHz;
   for (int i = 0; i < 3; i++) {
     const int o = (2 - i) * 100, up = seaU(1300 + i * 120, 1750 + i * 120, t), p = seaE(seaU(3250 + o, 4150 + o, t));
     if (up <= 0 || fo <= 0)
@@ -514,10 +514,20 @@ void ivStripes(int t, int dx) {
     const int u3 = 1024 - ((1024 - up) * (1024 - up) >> 10);
     const int mid = !wide ? (dx ? 152 : 138) + (i - 1) * (dx ? 56 : 72) : (dx ? (g_mbBar == 3 ? 152 : 154) : 138) + (i - 1) * (g_mbBar == 3 ? 33 : dx ? 46 : 56);
     const int mh = kIvMX.foot - kIvMX.top + 4, bx0 = 150 + i * 62 - mh, tx0 = bx0 + (u3 * mh * 77 >> 15), by0 = (kIvMX.foot + 2) * 8, ty0 = by0 - (u3 * mh * 8 >> 10);
-    const int bx1 = mid * 8 - 125, tx1 = mid * 8 + 138, by1 = 83 * 8, ty1 = 5 * 8;
+    int bx1 = mid * 8 - 125, tx1 = mid * 8 + 138, by1 = 83 * 8, ty1 = 5 * 8;
+    int hz = 0, le = 0, ri = 0;  // le, ri: how much lower its left / right end is (the curve's slope)
+    if (g_mHz) {  // v2.1: they lie down as the gauge's three parts
+      const int w3 = (mhX1() - mhX0()) * 8 * 21846 >> 16, h = g_mhShape == 2 ? 34 : 12;
+      bx1 = tx1 = mhX0() * 8 + w3 * i + w3 / 2, hz = w3 / 2 - 8;
+      by1 = (g_mhShape == 2 ? 79 : g_mhShape == 1 ? 82 : i == 1 ? 63 : 76) * 8 + h, ty1 = by1 - h * 2;
+      if (!g_mhShape && i != 1)
+        le = i ? -90 : 90, ri = -le;
+      le = le * p >> 10, ri = ri * p >> 10;
+      tx1 += g_mhShape == 2 ? 17 : 0, bx1 -= g_mhShape == 2 ? 17 : 0;
+    }
     const int bx = bx0 + ((bx1 - bx0) * p >> 10), tx = tx0 + ((tx1 - tx0) * p >> 10), by = by0 + ((by1 - by0) * p >> 10), ty = ty0 + ((ty1 - ty0) * p >> 10);
-    const int hw1 = wide ? 112 : g_mbBar ? 34 : 14, hw = 22 + ((hw1 - 22) * p >> 10);
-    if (p > 0) {  // its light on both sides, falling off
+    const int hw1 = hz ? hz : wide ? 112 : g_mbBar ? 34 : 14, hw = 22 + ((hw1 - 22) * p >> 10);
+    if (p > 0 && !g_mHz) {  // its light on both sides, falling off
       const int y0 = ty >> 3, y1 = by >> 3, st = hud::udiv(65536, y1 - y0 < 1 ? 1 : y1 - y0), kl = p * fo >> 10;
       for (int y = y0; y < y1; y++) {
         const int xc = tx + ivMul((bx - tx) * (y - y0), st), fy = y - y0 < 8 ? (y - y0) * 32 : y1 - y < 8 ? (y1 - y) * 32 : 256;
@@ -529,13 +539,13 @@ void ivStripes(int t, int dx) {
         }
       }
     }
-    P8 q[4] = { { tx - hw, ty }, { tx + hw, ty }, { bx + hw, by }, { bx - hw, by } };
+    P8 q[4] = { { tx - hw, ty + le }, { tx + hw, ty + ri }, { bx + hw, by + ri }, { bx - hw, by + le } };
     layerBegin();
     fillQuadW(q, wh, 16);
     layerEnd(wide ? kM[i] : mixW(kM[i], p * 110 >> 10), fo, fo);
   }
   int h = ivHump(4150, 4750, t);
-  if (h)
+  if (h && !g_mHz)
     for (int x = 7; x < 270; x++)
       lightAdd(x, 86, wh, (ivG((x - 138) * 37 >> 8) * h >> 8) * 150 >> 8);
   if (t < 4400)

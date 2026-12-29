@@ -406,6 +406,8 @@ void mtvIdle(const struct State &st, const struct Info &in, u32 now);
 alignas(8) bool g_mbLight = false;  // the M beams alone (nexthud_theme 10)
 alignas(8) bool g_dvOn = false;  // v1.8: the drive view (nexthud_theme 11)
 extern int g_mbBar;
+extern bool g_mHz;  // v2.1: the M line (nexthud_theme 12): of the M light's family (g_mbLight too), its own gauge
+extern int g_mhShape;
 // the engine (nexthud_engine): a diesel turns slower (the 520d's full power at 4000 rpm, the 520i's at 5000 .. 6500): the gauges, their
 // colours and the shift light on 3/4 of the petrol engine's speeds (full scale 5250 for 7000, the shift light 4500 for 6000)
 alignas(8) bool g_diesel = false;
@@ -835,6 +837,7 @@ struct Info {
   u8 speedSrc;  // v2.1: the speed warning from 0 the car (its own warning box, read), 1 the police's cameras, 2 the car's, else the cameras
   bool learn;   // v2.1: where the car's warnings come, kept (nexthud_learned) and used with the cameras
   bool mback;  // the M light theme
+  bool hz;     // v2.1: the M line (mback too)
   bool routeM;
   bool gauges;  // the Sport screen's gauges in every drive mode (nexthud_gauges)
   bool drive;  // v1.8: the drive view theme
@@ -1474,7 +1477,8 @@ void nightTone(u32 now, bool view) {
   alignas(8) static u32 last = 0;
   const u32 dt = now - last > 1000u ? 1000u : now - last;
   last = now;
-  const bool on = nightOn() && !g_mbLight && !g_routeM;
+  // v2.1: the M line's too (the driver); a route in the M colours keeps them
+  const bool on = nightOn() && (!g_mbLight || g_mHz) && !g_routeM;
   const int was = e;
   e += on ? (int)(dt * 2 / 5) : -(int)(dt * 2 / 5);
   e = e < 0 ? 0 : e > 256 ? 256 : e;
@@ -6263,9 +6267,11 @@ void run() {
       in.mtvBottom = cfgNum("nexthud_mtv_gauge", 0, 2) != 0;  // v1.3 beta (a kept 2: the bottom one)
       g_mtvBottom = in.mtvBottom;
       in.nearMode = (u8)cfgNum("nexthud_near", 0, 2);  // v1.1 beta  // v2.9: the gear row on 0 off, 1 top, 2 bottom; v3.3: 3 a column left
-      in.theme = (u8)cfgNum("nexthud_theme", 0, 11);  // v3.36: 7 the close-up (the basic theme with the car brought close)
+      in.theme = (u8)cfgNum("nexthud_theme", 0, 12);  // v3.36: 7 the close-up (the basic theme with the car brought close)
       in.mtv = in.theme == 8;  // v1.1 beta: 8 M TrackView (on the basic theme's rules)
-      in.mback = in.theme == 10;
+      in.mback = in.theme == 10 || in.theme == 12;
+      in.hz = in.theme == 12;  // v2.1
+      g_mhShape = (int)cfgNum("nexthud_mhz", 0, 2);
       in.drive = in.theme == 11;  // v1.8
       g_dvMode = (int)cfgNum("nexthud_drive_zoom", 0, 2);
       g_diesel = cfgNum("nexthud_engine", 0, 2) == 2;  // else petrol (the car's own engine.info says "unknown": 15, 2026-12-24)
@@ -6273,7 +6279,7 @@ void run() {
       in.close = in.theme == 7;
       if (!in.close)
         in.theme = 0;  // M TrackView, and the themes no longer there (1 .. 6: a kept one is the basic theme)
-      if (cfgRead && (in.side != info.side || in.rear != info.rear || in.close != info.close || in.theme != info.theme || in.mtv != info.mtv || in.mback != info.mback || in.drive != info.drive) &&
+      if (cfgRead && (in.side != info.side || in.rear != info.rear || in.close != info.close || in.theme != info.theme || in.mtv != info.mtv || in.mback != info.mback || in.hz != info.hz || in.drive != info.drive) &&
           !cfgHas("nexthud_no_intro"))  // v1.1 beta: "show the intro" off: none on a theme change either  // v2.9: the car picture was changed: its entrance again (v3.38: and the theme, in its own look)
         replayAnim = in.side ? 1 : in.rear ? 3 : 2;
       changed = changed || in.gearLine != info.gearLine || in.gearR != info.gearR || in.rg != info.rg || in.gauges != info.gauges;
@@ -6300,7 +6306,7 @@ void run() {
       dbg = cfgHas("hud_debug");  // v2.6: the turn-signal test overlay follows the debug switch
       changed = changed || in.mode[0] != info.mode[0] || in.mode[1] != info.mode[1] || in.side != info.side || in.wheels != info.wheels ||
                 in.rmode[0] != info.rmode[0] || in.rmode[1] != info.rmode[1] || in.speedSrc != info.speedSrc || in.learn != info.learn || in.theme != info.theme || in.routeArrow != info.routeArrow || in.routeM != info.routeM ||
-                in.mtv != info.mtv || in.drive != info.drive || in.routeHide != info.routeHide || in.nearMode != info.nearMode;
+                in.mtv != info.mtv || in.hz != info.hz || in.drive != info.drive || in.routeHide != info.routeHide || in.nearMode != info.nearMode;
       if (changed) {
         alignas(8) char b[400];
         snprintf(b, sizeof b, "nexthud: menu: %s; lines (date time song artist place drive distance) %u %u %u %u %u %u %u, modes %u %u, car %u; "
@@ -6322,6 +6328,7 @@ void run() {
       info = in;
       g_mtv = in.mtv;
       g_mbLight = in.mback;
+      g_mHz = in.hz;
       g_dvOn = in.drive;
       g_routeM = in.routeM;
       g_routeArrow = in.routeArrow != 255 ? in.routeArrow : 0;  // v3.37
@@ -7111,7 +7118,7 @@ void run() {
       }
     }
     g_carDx = 0;  // v1.3 beta: only the idle screen moves the car (screenIdle)
-    blindPlace(info, st.have && st.known, testing || revOn || noting, shown || (g_arrivedUntil && (int)(g_arrivedUntil - now) > 0), now);
+    blindPlace(info, st.have && st.known, testing || revOn || noting, (shown && g_routeArrow != 3) || (g_arrivedUntil && (int)(g_arrivedUntil - now) > 0), now);  // v2.0.1: a speed warning over the drive view: still the drive view (the other themes' picture came over it)
     g_heavy = g_mid = false;
     if (testing)
       screenTest(testStep, now);

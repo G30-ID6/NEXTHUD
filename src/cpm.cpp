@@ -2173,7 +2173,7 @@ struct Tune {
 inline int tuneCount(int t);
 inline unsigned tuneAction(int t, int k);
 inline unsigned tuneModel(int t, int k);
-const int kTuneN = 34, kLaneTuneN = 4;  // v1.3 beta: +nexthud_mtv_gauge  // v1.1 beta: +nexthud_near  // v3.14: +nexthud_route_style  // v3.3: +nexthud_theme  // the first kLaneTuneN: Lane row tuning (its "Recommended settings" resets these only)  // v2.7: +nexthud_greet  // v2.9: +nexthud_gear_line
+const int kTuneN = 35, kLaneTuneN = 4;  // v1.3 beta: +nexthud_mtv_gauge  // v1.1 beta: +nexthud_near  // v3.14: +nexthud_route_style  // v3.3: +nexthud_theme  // the first kLaneTuneN: Lane row tuning (its "Recommended settings" resets these only)  // v2.7: +nexthud_greet  // v2.9: +nexthud_gear_line
 const Tune kTunes[kTuneN] = {
   // info15: a fifth choice, 1 = always and every junction's lanes, as TMAP shows them (rgkombi.cpp readTuning) (action 364, model 366)
   { "kombi_lanes_within", 0, 205, 213, { 300, 500, 800, 0, 1 }, 2, "Lane row from", 364, 366 },
@@ -2204,7 +2204,7 @@ const Tune kTunes[kTuneN] = {
   { "nexthud_greet", 0, 960, 965, { 0, 1, 5, 7 }, 0, "NEXTHUD: greeting phrase" },  // v2.9: 0 random (of 8), else a fixed phrase (1 행복한 하루, 5 풀악셀 안전, 7 GOOD VIBES)
   { "nexthud_gear_line", 0, 1001, 1005, { 0, 1, 2, 3 }, 0, "NEXTHUD: gear row" },   // v2.9: 0 off, 1 top line, 2 bottom line; v3.3: 3 a column left
   // 0 basic, 8 M TrackView (action 1044), 7 the close-up; 10 the M light (action 1042); the id 1043 defined, never shown
-  { "nexthud_theme", 0, 1041, 1045, { 0, 10, 11, 8, 7 }, 0, "NEXTHUD: HUD theme", 1121, 1122 },  // v1.8: 11 the drive view (action 1043)
+  { "nexthud_theme", 0, 1041, 1045, { 0, 10, 11, 8, 7, 12 }, 0, "NEXTHUD: HUD theme", 1121, 1122, 1584, 1585 },  // v2.1: 12 the M line  // v1.8: 11 the drive view (action 1043)
   // v3.14: a route: 1 the KOMBI's own arrows (NEXTHUD closed during a route); two radios, the other ids unused
   // v1.1 beta: a fifth choice 9 = not shown (the usual screen stays during a route) (action 1143, model 1144)
   { "nexthud_route_style", 0, 1090, 1094, { 5, 1, 6, 7, 9, 10, 11 }, 0, "NEXTHUD: route guidance", 1143, 1144, 1234, 1235, 1518, 1519 },  // v3.37: 5 basic (the carpet), 1 KOMBI, 6 floating, 7 cards; none / 0: basic
@@ -2239,6 +2239,8 @@ const Tune kTunes[kTuneN] = {
   { "nexthud_lang", 0, 1461, 1465, { 0, 1, 2, 3 }, 0, "NEXTHUD: language" },
   // v2.0-test15: the real map on the HUD: 0 on, 1 off (the file stays); two radios, the other ids unused
   { "nexthud_map_off", 0, 1567, 1571, { 0, 1, 2, 3 }, 0, "NEXTHUD: real map" },
+  // v2.1 (issue #31): the M line's shape: 0 a curve, 1 a thin line, 2 bars aslant; three radios, the fourth unused
+  { "nexthud_mhz", 0, 1590, 1594, { 0, 1, 2, 3 }, 0, "NEXTHUD: M line shape" },
 };
 const int kTuneRedraw = 8;
 inline int tuneCount(int t) {
@@ -2340,7 +2342,7 @@ int tuneLevel(int t) {
     char q[128];
     cfgPath(kTunes[t].file, q, sizeof q);
     u32 kept = flagGet(q) ? flagNum(q, 0, 0, 100000) : 0;
-    if (kept != 7 && kept != 8 && kept != 10 && kept != 11)
+    if (kept != 7 && kept != 8 && kept != 10 && kept != 11 && kept != 12)
       return 0;
   }
   char p[128];
@@ -2645,6 +2647,7 @@ TUNE_STUB(17, 1)
 TUNE_STUB(17, 2)
 TUNE_STUB(17, 3)  // M TrackView
 TUNE_STUB(17, 4)  // v3.36: close-up
+TUNE_STUB(17, 5)  // v2.1: the M line
 TUNE_STUB(31, 0)
 TUNE_STUB(31, 1)
 TUNE_STUB(31, 2)
@@ -2657,6 +2660,10 @@ TUNE_STUB(33, 0)  // v2.0-test15: the real map on / off
 TUNE_STUB(33, 1)
 TUNE_STUB(33, 2)
 TUNE_STUB(33, 3)
+TUNE_STUB(34, 0)  // v2.1: the M line's shape
+TUNE_STUB(34, 1)
+TUNE_STUB(34, 2)
+TUNE_STUB(34, 3)
 #undef TUNE_STUB
 #define LINE_STUB(i)                                 \
   bool onLineTop##i(void *, const bmw::Parcel &) {   \
@@ -4023,7 +4030,7 @@ bool appOnInit(bmw::PluginApp *self) {
                                            { onTune140, onTune141, onTune142, onTune143 },
                                            { onTune150, onTune151, onTune152, onTune153 },
                                            { onTune160, onTune161, onTune162, onTune163 },
-                                           { onTune170, onTune171, onTune172, onTune173, onTune174 },
+                                           { onTune170, onTune171, onTune172, onTune173, onTune174, onTune175 },
                                            { onTune180, onTune181, onTune182, onTune183, onTune184, onTune185, onTune186 },
                                            { onTune190, onTune191, onTune192, onTune193 },
                                            { onTune200, onTune201, onTune202, onTune203 },
@@ -4039,7 +4046,8 @@ bool appOnInit(bmw::PluginApp *self) {
                                            { onTune300, onTune301, onTune302, onTune303 },
                                            { onTune310, onTune311, onTune312, onTune313 },
                                            { onTune320, onTune321, onTune322, onTune323 },
-                                           { onTune330, onTune331, onTune332, onTune333 } };
+                                           { onTune330, onTune331, onTune332, onTune333 },
+                                           { onTune340, onTune341, onTune342, onTune343 } };
     for (int t = 0; t < kTuneN; t++)
       for (int k = 0; k < tuneCount(t); k++) {
         if (!tunes[t][k])

@@ -134,6 +134,7 @@ void mbParts(int rpm, int *len) {  // the engine speed over the three parts
   }
 }
 alignas(8) int g_mbRpm = 0;
+#include "nexthudmhz.h"  // v2.1: the M line
 void mbeamIdle(const State &st, u32 now) {
   extern int g_rpm;
   int target = g_rpm > 0 ? g_rpm > 9999 ? 9999 : g_rpm : 0, was = g_mbRpm;
@@ -142,6 +143,12 @@ void mbeamIdle(const State &st, u32 now) {
     g_mbRpm = target;
   if (g_mbRpm != was)
     g_fastUntil = now + 200;
+  if (g_mHz) {  // v2.1
+    alignas(8) int n[3];
+    mbParts(g_mbRpm, n);
+    mhIdle(st, n, now);
+    return;
+  }
   mtvOverStep(mtvSpeeding(st.speed), now);
   int len[3], on[3] = { 256, 256, 256 }, amber[3] = { 0, 0, 0 };
   mbParts(g_mbRpm, len);
