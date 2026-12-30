@@ -58,7 +58,7 @@ jobs:
           echo "name=$name" >> "$GITHUB_OUTPUT"
           ls -l dist
 
-      - name: Release 만들기 (있으면 파일만 바꾼다)
+      - name: Release 만들기 (있으면 설치 zip이 없을 때만 붙인다)
         env:
           GH_TOKEN: ${{ github.token }}
           NAME: ${{ steps.zip.outputs.name }}
@@ -67,7 +67,12 @@ jobs:
           notes=$(awk -v t="$h" 'index($0,"## ")==1 { if (on) exit; if ($0 == "## " t) { on=1; next } } on' CHANGELOG.md)
           [ -n "$notes" ] || notes="$TAG"
           if gh release view "$TAG" > /dev/null 2>&1; then
-            gh release upload "$TAG" "dist/$NAME" --clobber
+            # v2.0.2: 직접 올린(점검한) 설치 zip이 이미 있으면 그대로 둔다. 여기서 만든 것은 clang 버전이 달라 같은 소스라도 내용이 다르다
+            if gh release view "$TAG" --json assets --jq '.assets[].name' | grep -qxF "$NAME"; then
+              echo "이미 있음: $NAME (바꾸지 않음)"
+            else
+              gh release upload "$TAG" "dist/$NAME"
+            fi
           else
             gh release create "$TAG" "dist/$NAME" --title "$TAG" --notes "$notes"
           fi
