@@ -441,12 +441,13 @@ void mtvEngine(u32 now, int up, int down) {  // the rows' tops: the torque's, th
     if (!has)
       text(kSmall, x, down + 10, "--", grey);
     else if (k < 2) {
-      snprintf(b, sizeof b, "%d°", v);
+      snprintf(b, sizeof b, "%d°", g_us ? (v * 9 + (v < 0 ? -2 : 2)) / 5 + 32 : v);
       text(kSmall, x, down + 10, b, kWhite);
       part = (v - 40) * w / 100;  // 40 .. 140
     } else {
-      snprintf(b, sizeof b, "%d", v > 9999 ? 9999 : v);
-      mtvUnit(x, down + (v > 999 ? 15 : 10), b, "km", v > 999 ? 12 : 16, kSmall);
+      const int far = g_us ? mphOf(v > 9999 ? 9999 : v) : v > 9999 ? 9999 : v;  // km -> mi as km/h -> mph
+      snprintf(b, sizeof b, "%d", far);
+      mtvUnit(x, down + (far > 999 ? 15 : 10), b, g_us ? "mi" : "km", far > 999 ? 12 : 16, kSmall);
       part = (v > 800 ? 800 : v) * w / 800;
     }
     mtvEngBar(x, down + 38, w, part < 0 ? 0 : part > w ? w : part, k < 2 ? amber : blue);

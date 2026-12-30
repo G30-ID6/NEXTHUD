@@ -289,6 +289,7 @@ void carRead(u32 now) {
     if (carNums(b, "gpos", g, 3) && g[0] > 3000000 && g[0] < 4500000 && g[1] > 12000000 && g[1] < 13500000 && (u32)g[2] != g_posN)
       g_posLa = g[0], g_posLo = g[1], g_posN = (u32)g[2], g_posT = now ? now : 1;
   }
+  g_carNight = carNum(b, "night");  // (-1 also without the line: an older CarPlayMenu)
   g_carSpeed = carNum(b, "cspeed");  // v3.82: the car's own speed, km/h (-1 not known: an older CarPlayMenu)
   {  // v1.8-test14: the HMI held up (2026-12-27: 58 km/h for 50 s at 20 .. 30): a value that stands still far from the GPS's: the GPS's
     alignas(8) static int raw = -1;

@@ -16,6 +16,7 @@ alignas(8) bool g_cqDone = false;  // the driving part ended itself: not again t
 alignas(8) u32 g_cqRunMs = 0, g_cqLanes = 0, g_cqLaneT = 0, g_cqGapMax = 0;
 extern int g_rpmN;  // nexthudcds.h: how many engine speeds came
 struct CqCar {
+  int back;          // v2.0.2: how surely its back is to us (0 .. 12): the camera's mark 3 (2026-12-28/30: on 86 of 100 seen from behind, 7 from the front, 0 from the side)
   int x, z;          // where it is drawn (1/256 m, x to the right)
   int px, pz, vx, vz;  // where it is and how it moves against us (1/256 m, a second), smoothed over the camera's lists
   int l16, lv;       // that place finer (lanes x 4096) and how fast it changes
@@ -214,6 +215,8 @@ void cqTake(const u8 *b, u32 n, u32 now) {  // one message of d007
       if (m[1] != t->cls)
         t->cls = m[1], t->clsN = 0;
       t->clsN = t->clsN < 200 ? t->clsN + 1 : 200, t->lead = m[4] == 1 && m[2] == 3;
+      if (m[0] == 2)
+        t->back = m[2] == 3 ? (t->back < 12 ? t->back + 1 : 12) : t->back > 0 ? t->back - 1 : 0;
       const bool still = g_carSpeed <= 0;
       if (t->n && ms > 0 && t->seen != now) {
         {  // v2.0-test21: round with our own turning first, then on as it goes: what is left is its own movement
@@ -407,6 +410,13 @@ void cqShow(u32 now) {  // the drive view's vehicles ahead, moving on between th
         }
       }
     }
+    // v2.0.2 (the driver's film, 2026-12-30 08:19: the one before us at the lights, its back to us, drawn with its headlights on): seen from behind
+    // it goes our way, whatever its places say
+    if (q.back >= 6 && q.sure) {
+      const int b = cqTurn((q.deg >> 4) - rd);
+      if (b > 60 || b < -60 || fast < 512)
+        q.deg = ((rd + 360) % 360) * 16, q.cand = q.deg >> 4, q.tFlip = 0, q.tRot = 0, q.rot = false;
+    }
     const int w = g_laneW ? g_laneW : 820, l = q.lead && tx - rx - g_laneC < w && tx - rx - g_laneC > -w ? 0 : cqLaneOf(tx - rx);  // v2.0-test21: the one ahead of us: in our lane
     if (!q.sure)  // it has stood since we saw it: as its lane goes
       q.deg = ((cqAgainst(l) ? 180 : 0) + rd + 360) % 360 * 16;
@@ -599,7 +609,7 @@ void camAsk(u32 now) {  // every turn of the loop while the HUD is ours
       if (want != (g_cqRun == 1)) {
         g_cqRun = want ? 1 : 0;
         if (want)
-          cqSay("주변 차량 보기 켜짐|80km/h 이하 · 시험 중\n", now);
+          cqSay(g_us ? "주변 차량 보기 켜짐|50mph 이하 · 시험 중\n" : "주변 차량 보기 켜짐|80km/h 이하 · 시험 중\n", now);
         else {
           if (g_cqState == 1)
             cqEnd("switched off", now);

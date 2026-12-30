@@ -5,6 +5,7 @@ directions in HUD" switched off = cancel, Loading / Locating keeps the arrow, th
 shown), an earlier session's left-over arrow cleared first, and the yield to a BMW navigation route seen in the system log (a file
 here instead of sloginfo). (MOST cars get the plain librghook.so: tests/test_rghook_lanes.py.)"""
 import os
+import re
 import shutil
 import struct
 import subprocess
@@ -745,6 +746,38 @@ class RgKombi(unittest.TestCase):
     def native(self):
         body = bytes.fromhex('000000c811000000110000003b000000011100000011bff000000000000000bb00000006feff0030000003ffff')
         return self.tcpdump_x(self.someip(0x09, body))
+
+    @unittest.skipUnless(os.path.isdir('/dev/shmem') and os.access('/dev/shmem', os.W_OK), 'no /dev/shmem')
+    def test_v202_the_whole_of_maneuver_0_counted(self):
+        """issue #37: under its warning the BMW navigation writes its words alone (0x1D) or the whole of maneuver 0 (0x0F too, the car's
+        record of 2026-12-27 11:11): counted apart (nexthud.state warn_n / warn_f)"""
+        words = bytes.fromhex('000000c81d0000081d0000002e000000041d0000081d00407f8000000000000000000500000000000000000afeff003300350030000003ffffffffffffffff')
+        whole = bytes.fromhex('000000c80f0000000f00000031000000010f0000000f0000ffffffff00ffffffff002800000022000000ffffffff1d00000000000004250000030000000000000000')
+        alert = self.dir / 'alert'
+        alert.write_text('')
+        self.car('G30-NBTEvo-0717')
+        self.start()
+        self.msg(0x5202, maneuver(0, 1, 'Main Street'))
+        self.msg(0x5201, update())
+        time.sleep(0.5)
+
+        def state():
+            t = Path('/dev/shmem/nexthud.state').read_text()
+            return [int(re.search(r'^%s=(\d+)$' % k, t, re.M).group(1)) for k in ('warn_n', 'warn_f')]
+
+        def feed(*bodies):
+            with alert.open('a') as f:
+                for b in bodies:
+                    f.write(self.tcpdump_x(self.someip(0x0A, b)))
+            time.sleep(1.2)
+        with alert.open('a') as f:
+            f.write(self.native() + self.warning('80 km/h구간'))
+        time.sleep(1.2)
+        n, w = state()
+        feed(words)
+        self.assertEqual(state(), [n + 1, w], self.logtext())
+        feed(words, whole)
+        self.assertEqual(state(), [n + 3, w + 1], self.logtext())
 
     def test_car_warning_watch_resends_when_it_ends(self):
         """info13 (a G30 drive's KOMBI record): the car's warning is the BMW navigation's text to the KOMBI (method 0x0D), and the same

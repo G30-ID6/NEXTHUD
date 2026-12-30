@@ -166,6 +166,7 @@ struct State {
   u32 t;
   int bmw, have, rs, known, type, angle, side, dist, units, rem, remU, nl, warn, play, gen, speed;  // speed km/h x10, -1 unknown
   int angTxt, laneM;  // v1.5.2: the angle read from the maneuver's words ("1시 방향"); metres to the lanes' own junction when it is not the turn's (0: the turn's)
+  u32 warnF;  // v2.0.2 (issue #37): how often the BMW navigation wrote the whole of maneuver 0 under its warning
   u32 warnE;  // v1.7: how many of the car's warnings ended
   u32 warnN, laneLive, laneOwn;  // v3.5: the BMW navigation's rewrites under its warning; the lanes: the iPhone's own now, their junction
   int lat, lon;  // v1.0: where the car is, 1e-5 degree (0 0 unknown)
@@ -315,6 +316,8 @@ bool readState(State &st) {
         st.warnE = (u32)toInt(v);
       else if (NH_KEY("warn_n"))
         st.warnN = (u32)toInt(v);
+      else if (NH_KEY("warn_f"))
+        st.warnF = (u32)toInt(v);
       else if (NH_KEY("warn_d"))
         st.warnD = toInt(v);
       else if (NH_KEY("lane_live"))
@@ -794,7 +797,7 @@ void civilDate(u32 t, u32 &y, u32 &m, u32 &d) {
 }
 #include "nexthudlang.h"  // v2.0: the HUD in English
 // the local date and time (the plugin's own clock setting, kombi_clock_utc, rgkombi.cpp): "12.16 (수)", "17:11"
-void dateTime(char *date, u32 dcap, char *tm, u32 tcap) {
+void dateTime(char *date, u32 dcap, char *tm, u32 tcap, bool log = false) {  // log: for a log, never the US way
   u32 tz = cfgNum("kombi_clock_utc", 9, 14);
   u32 t = epochSec() + tz * 3600;
   u32 days = t / 86400, sec = t % 86400;
@@ -804,10 +807,16 @@ void dateTime(char *date, u32 dcap, char *tm, u32 tcap) {
   alignas(8) static const char *const kMon[12] = { "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" };
   alignas(8) static const char *const kDay[7] = { "목", "금", "토", "일", "월", "화", "수" };  // 1970-01-01 was a Thursday
   // v1.7.7 (the driver): the info letters normal: 2026.12.16.(수), large: 26.12.16.(수)
-  if (g_en)  // v2.0: "Mon 28 Dec 2026"; large without the year
+  if (g_dateUs && !log)  // v2.0.2 (issue #36): 12/30/2026; large 12/30/26
+    snprintf(date, dcap, g_infoBig ? "%02u/%02u/%02u" : "%02u/%02u/%u", m, d, g_infoBig ? y % 100 : y);
+  else if (g_en)  // v2.0: "Mon 28 Dec 2026"; large without the year
     snprintf(date, dcap, g_infoBig ? "%s %u %s" : "%s %u %s %u", kDayE[days % 7], d, kMon[(m ? m - 1 : 0) % 12], y);
   else
   snprintf(date, dcap, g_infoBig ? "%02u.%u.%u.(%s)" : "%u.%u.%u.(%s)", g_infoBig ? y % 100 : y, m, d, kDay[days % 7]);
+  if (g_dateUs && !log) {  // v2.0.2 (issue #36): 9:23 AM, 12:10 AM, 2:05 PM
+    const u32 h = sec / 3600, h12 = h % 12;
+    snprintf(tm, tcap, "%u:%02u %s", h12 ? h12 : 12, sec / 60 % 60, h < 12 ? "AM" : "PM");
+  } else
   snprintf(tm, tcap, "%02u:%02u", sec / 3600, sec / 60 % 60);
 }
 
@@ -902,6 +911,10 @@ u32 lineItemsCfg(const State &st, const Info &in, const u8 *cfg, int line, const
     } else if (it == kItDrive)
       snprintf(d, cap, tr("주행시간 %u:%02u"), in.driveMin / 60, in.driveMin % 60);
     else
+      if (g_us) {  // v2.0.2
+        const u32 mi10 = in.distM < 400000000u ? (in.distM * 10 + 804) / 1609 : 0;
+        snprintf(d, cap, tr("주행거리 %u.%umi"), mi10 / 10, mi10 % 10);
+      } else
       snprintf(d, cap, tr("주행거리 %u.%ukm"), in.distM / 1000, in.distM / 100 % 10);
     g_itName[n] = it == kItPlace;
     g_itDate[n] = it == kItDate;
@@ -1470,7 +1483,11 @@ void dvGear(int x, int y);
 // v1.7.7 (issue #23: "the car's own HUD turns from blue to red with the lights on"; measured on a driver's photo): in comfort with the
 // lights on our blues become the car's red orange, white, yellow, green and red stay. The M colours are their own: as they are
 alignas(8) bool g_nightOpt = true;  // nexthud_night: 1 automatic, 0 off
-bool nightOn() { return g_nightOpt && g_lights && modeKind(g_driveMode) == 0 && !modeAdaptive(); }
+// v2.0.2 (the driver: "it is day, why the night's colours": the headlights on till 08:24, the car itself at day since 08:16): the car's own day and
+// night, as it tells CarPlay (nexthud.car "night"); the headlights only until it has
+alignas(8) int g_carNight = -1;
+bool nightNow() { return g_carNight >= 0 ? g_carNight != 0 : g_lights; }
+bool nightOn() { return g_nightOpt && nightNow() && modeKind(g_driveMode) == 0 && !modeAdaptive(); }
 // v1.8-test37: view: the drive view: only its letters (the gear, the distance), not the road, the cars and the signs: brown roads, brown
 // green boards, and our lane as red as at a warning
 void nightTone(u32 now, bool view) {
@@ -1855,7 +1872,7 @@ void ownUpdate(const State &st, const Info &in, u32 now) {
 // v3.43: a warning's limit from its text ("30 km/h구간", " 80km/h"): the number before "km/h"; 0 none
 int warnLimOf(const char *s) {
   for (const char *p = s; *p; p++)
-    if (startsWith(p, "km/h")) {
+    if (startsWith(p, "km/h") || startsWith(p, "mph")) {  // v2.0.2: a US car's own
       const char *b = p;
       while (b > s && b[-1] == ' ')
         b--;
@@ -1865,6 +1882,8 @@ int warnLimOf(const char *s) {
       int v = 0;
       for (const char *q = a; q < b; q++)
         v = v * 10 + (*q - '0');
+      if (*p == 'm')
+        v = (v * 1609 + 500) / 1000;
       return v >= 10 && v <= 130 ? v : 0;
     }
   return 0;
@@ -1880,14 +1899,14 @@ bool hasWord(const char *s, const char *w) {
 }
 void warnForms(int lim, int kind, int dist) {  // kind 0 a camera, 1 a section, 2 a school zone, 3 neither (no distance)
   if (kind == 1)
-    snprintf(g_w.text, sizeof g_w.text, tr("%dkm/h 구간"), lim);
+    snprintf(g_w.text, sizeof g_w.text, tr("%s 구간"), speedText(lim).s);
   else if (kind == 2)
-    snprintf(g_w.text, sizeof g_w.text, tr("%dkm/h 보호구역"), lim);
+    snprintf(g_w.text, sizeof g_w.text, tr("%s 보호구역"), speedText(lim).s);
   else if (kind == 0 && dist > 0)
-    snprintf(g_w.text, sizeof g_w.text, "%dkm/h · %dm", lim, dist);
+    snprintf(g_w.text, sizeof g_w.text, "%s · %s", speedText(lim).s, distText(dist).s);
   else
-    snprintf(g_w.text, sizeof g_w.text, tr("%dkm/h 단속"), lim);
-  snprintf(g_w.shortT, sizeof g_w.shortT, kind == 2 ? tr("%dkm/h 보호") : tr("%dkm/h 단속"), lim);
+    snprintf(g_w.text, sizeof g_w.text, tr("%s 단속"), speedText(lim).s);
+  snprintf(g_w.shortT, sizeof g_w.shortT, kind == 2 ? tr("%s 보호") : tr("%s 단속"), speedText(lim).s);
 }
 // test9 (the driver: "the average speed in a section check"): from a section's start camera passed (its pair in kSec, the car's course
 // towards its end) the way and the time by the car's own speed, until its end camera is passed; the average = way / time. It ends too
@@ -1996,8 +2015,8 @@ void warnPick(const State &st, const Info &in) {
       g_w.on = g_w.avg = true;
       g_w.lim = lim;
       g_w.red = g_w.over = av > lim;  // test12 (the driver: "red though the average is under 80"): by the average alone, not the speed now
-      snprintf(g_w.text, sizeof g_w.text, tr("평균 %dkm/h"), av);
-      snprintf(g_w.shortT, sizeof g_w.shortT, tr("평균 %d"), av);
+      snprintf(g_w.text, sizeof g_w.text, tr("평균 %s"), speedText(av).s);
+      snprintf(g_w.shortT, sizeof g_w.shortT, tr("평균 %d"), speedNum(av));
       return;
     }
   }
@@ -2087,9 +2106,9 @@ bool warnLine(int x, int w, int y) {
   if (g_w.avg)
     snprintf(f[n++], sizeof f[0], g_en ? "Avg speed %s" : "평균 속도 %s", g_w.text + (g_en ? 4 : 7));  // past "평균 "
   if (d > 0) {
-    snprintf(f[n++], sizeof f[0], "%s %dm", g_w.text, d);
+    snprintf(f[n++], sizeof f[0], "%s %s", g_w.text, distText(d).s);
     if (g_w.lim > 0)
-      snprintf(f[n++], sizeof f[0], "%dkm/h %dm", g_w.lim, d);
+      snprintf(f[n++], sizeof f[0], "%s %s", speedText(g_w.lim).s, distText(d).s);
   }
   snprintf(f[n++], sizeof f[0], "%s", g_w.text);
   snprintf(f[n++], sizeof f[0], "%s", g_w.shortT);
@@ -2100,7 +2119,7 @@ bool warnLine(int x, int w, int y) {
   while (g_tz > 16 && textWidth(kSmall, f[k]) > w - gap)
     g_tz--;
   if (g_w.lim > 0 && !g_w.avg && textWidth(kSmall, f[k]) > w - gap) {  // v1.7.8: no room even so (the gear column and both blind spots): the limit alone, whole
-    snprintf(f[k], sizeof f[0], "%dkm/h", g_w.lim);
+    snprintf(f[k], sizeof f[0], "%s", speedText(g_w.lim).s);
     g_tz = g_warnBig ? 20 : 16;
     while (g_tz > 13 && textWidth(kSmall, f[k]) > w - gap)
       g_tz--;
@@ -2120,9 +2139,9 @@ const char *warnText(int cw) {
   alignas(8) static char d[64];
   if (g_w.car && !g_w.avg && g_warnDist > 0) {
     if (g_w.lim > 0)
-      snprintf(d, sizeof d, "%dkm/h %dm", g_w.lim, g_warnDist);
+      snprintf(d, sizeof d, "%s %s", speedText(g_w.lim).s, distText(g_warnDist).s);
     else
-      snprintf(d, sizeof d, "%s %dm", g_w.shortT, g_warnDist);
+      snprintf(d, sizeof d, "%s %s", g_w.shortT, distText(g_warnDist).s);
     if (textWidth(kSmall, d) <= cw)
       return d;
   }
@@ -3257,6 +3276,19 @@ int metersOf(const char *distS, int num, int units) {  // v3.43: shownM for any 
   return m;
 }
 int remShownM(const State &st) { return st.remS[0] ? metersOf(st.remS, st.rem, st.remU) : -1; }  // v3.43: what is left of the route, m; -1 none
+// v2.0.2 (issue #36): US units on the HUD and an iPhone that gives km and m: its distances changed as they come in; ft and mi stay as they are
+void usRoute(State &st) {
+  if (!g_us)
+    return;
+  if (st.units == 0 || st.units == 2) {
+    st.units = usDist(shownM(st), st.distS, sizeof st.distS);
+    st.dist = toInt(st.distS);
+  }
+  if (st.remS[0] && (st.remU == 0 || st.remU == 2)) {
+    st.remU = usDist(remShownM(st), st.remS, sizeof st.remS);
+    st.rem = toInt(st.remS);
+  }
+}
 void boxFill(int x0, int y0, int x1, int y1, Rgb c, u32 a) {
   for (int y = y0; y <= y1; y++) {
     int in = y - y0 < 3 ? 3 - (y - y0) : y1 - y < 3 ? 3 - (y1 - y) : 0;  // the corners cut round
@@ -4231,6 +4263,9 @@ void screenRoute(const State &st, const Info &in, u32 now) {
   bool farNext = !nearEnd && !arrT && shownM(st) > g_farTurnM;
   int unitsShown = st.units;
   if (nearEnd)
+    if (g_us)
+      unitsShown = usDist(remM, num, sizeof num);
+    else
     snprintf(num, sizeof num, "%d", remM), unitsShown = 2;
   int w = 0, uw = 0;
   if (farNext) {
@@ -4308,14 +4343,14 @@ void screenRoute(const State &st, const Info &in, u32 now) {
     alignas(8) char a[32], b2[16];
     b2[0] = 0;
     if (g_w.lim > 0 && !g_w.avg) {  // v1.7.7 (issue #24): the camera's sign and the limit, how far it is under them
-      snprintf(a, sizeof a, "%dkm/h", g_w.lim);
+      snprintf(a, sizeof a, "%s", speedText(g_w.lim).s);
       wt = a;
       if (g_w.car && g_warnDist > 0)
-        snprintf(b2, sizeof b2, "%dm", g_warnDist);
+        snprintf(b2, sizeof b2, "%s", distText(g_warnDist).s);
     } else if (g_w.car && g_w.over) {
       wt = g_w.shortT;
       if (g_warnDist > 0)
-        snprintf(b2, sizeof b2, "%dm", g_warnDist);
+        snprintf(b2, sizeof b2, "%s", distText(g_warnDist).s);
     }
     int lw = textWidth(kSmall, wt);
     while (g_tz > 16 && lw + kCamGap > cw)
@@ -4661,7 +4696,7 @@ void screenWarning(const char *warnS, int lim, bool blink, u32 now, int ownLim =
     g_carSignal = true;
   const char *kmh = 0;
   for (const char *p = warnS; *p; p++)
-    if (startsWith(p, "km/h")) {
+    if (startsWith(p, speedUnit())) {
       kmh = p;
       break;
     }
@@ -4684,15 +4719,15 @@ void screenWarning(const char *warnS, int lim, bool blink, u32 now, int ownLim =
     if (startsWith(p, "구간"))
       section = true;
   if (lim > 0) {  // v2.1: a camera: its limit's sign always
-    snprintf(num, sizeof num, "%d", lim);
+    snprintf(num, sizeof num, "%d", speedNum(lim));
     section = true;
   }
   bool cur = false;
   if (!num[0] && ownLim > 0) {  // v3.3: no number in the car's text: the limit there, if known
-    snprintf(num, sizeof num, "%d", ownLim);
+    snprintf(num, sizeof num, "%d", speedNum(ownLim));
     section = true;
   } else if (!num[0] && speed10 >= 0) {  // v3.3: else the car's own speed now
-    snprintf(num, sizeof num, "%d", (speed10 + 5) / 10);
+    snprintf(num, sizeof num, "%d", speedNum((speed10 + 5) / 10));
     cur = true;
   }
   const int cx = 210, cy = 50, R = 42;  // v3.7: 8 px clear of the top (the HUD cut the sign's top off at cy 46, R 46)
@@ -4709,7 +4744,7 @@ void screenWarning(const char *warnS, int lim, bool blink, u32 now, int ownLim =
     textCentre(kSmall, cx, 2, cur ? tr("현재 속도") : tr("평균"), cur ? kRed : kWhite, 120);
     int w = textWidth(kBig, num);
     text(kBig, cx - w / 2, 26, num, cur ? kRed : kWhite);
-    textCentre(kSmall, cx, 72, "km/h", kWhite, 120);
+    textCentre(kSmall, cx, 72, speedUnit(), kWhite, 120);
   }
   if (!num[0] || section || cur)
     textCentre(kSmall, W / 2, kInfoY, warnS, lim > 0 && blink ? kRed : kAmber, kRight - kLeft);
@@ -5068,13 +5103,19 @@ void alive(u32 now) {
 // the captured route start again on our guidance instance: maneuver 0's description (our picture) back after the car's warning
 // v1.8-test20: our picture over the BMW navigation's box without the route start's moment of blank: only what that box took for itself
 // (maneuver 0 with our picture, the list of the maneuvers, the position), as the route start gives it last
-bool coverRoute() {
+// v2.0.2 (issue #37: a right turn's arrow in place of our picture for a minute before a section check): that is the captured route start's own
+// arrow (frame 29), seen when maneuver 0 has no picture. The BMW navigation writes its words alone (then our picture is still in its place) or the
+// whole of maneuver 0 (17 times in 45 s, 2026-12-27 11:11): then its picture too (frame 27: our resource; 25: its view), as the route start gives them
+bool coverRoute(bool whole) {
 #ifdef NEXTHUD_SIM
+  (void)whole;
   return true;
 #endif
-  alignas(8) static const u8 kF[6] = { 4, 26, 28, 29, 93, 96 };
+  alignas(8) static const u8 kF[8] = { 4, 25, 26, 27, 28, 29, 93, 96 };
   alignas(8) static u8 b[512];
   for (u32 i = 0; i < sizeof kF; i++) {
+    if (!whole && (kF[i] == 25 || kF[i] == 27))
+      continue;
     u32 n = 0;
     u16 m;
     alive(nowMs());
@@ -5131,7 +5172,7 @@ void failNote(u32 fails) {
     return;
   alignas(8) static char p[128], old[8192], line[520];
   alignas(8) char d[24], tm[16];
-  dateTime(d, sizeof d, tm, sizeof tm);
+  dateTime(d, sizeof d, tm, sizeof tm, true);
   snprintf(p, sizeof p, "%s/nexthud_fail.log", kCfgDirs[0]);
   snprintf(line, sizeof line, "%s %s, %u s up, try %u:%s\n", d, tm, nowMs() / 1000u, fails, g_why[0] ? g_why : " (no reason logged)");
   int n = readFile(p, old, sizeof old);
@@ -5880,7 +5921,7 @@ void screenReverse(u32 now) {
     int ca = hud::icos(a), sa = hud::isin(a);
     int lx = g_revX + (ca * r * 74 >> 16), ly = by + (sa * r * 48 >> 16);
     alignas(8) char lab[12];
-    snprintf(lab, sizeof lab, "%dcm", best);
+    snprintf(lab, sizeof lab, "%s", nearText(best).s);
     int lw = textWidth(kSmall, lab);
     // v3.57 (the driver: "nothing overlapping"): the label clear of the car and every arc, at the screen's side the zone is on (zones
     // 0 .. 2 the left, 3 .. 5 the right), level with the arc's middle, a fine leader line from the arc to it
@@ -6002,7 +6043,7 @@ void fwdMini(const State &st, const Info &in, int turn, u32 now) {
       }
     }
   alignas(8) char t[12];
-  snprintf(t, sizeof t, "%dcm", kept);
+  snprintf(t, sizeof t, "%s", nearText(kept).s);
   Rgb c = pdcCol(kept);
   c = { (u8)(c.r * a >> 8), (u8)(c.g * a >> 8), (u8)(c.b * a >> 8) };
   textCentre(kSmall, X + kW / 2, Y + kH - 6, t, c, kW);
@@ -6240,6 +6281,8 @@ void run() {
       g_mtvEng = cfgHas("nexthud_mtv_engine");
       g_infoBig = cfgNum("nexthud_info_size", 0, 1);
       g_warnBig = cfgNum("nexthud_warn_size", 0, 1);
+      g_us = cfgNum("nexthud_units", 0, 1) != 0;            // v2.0.2 (issue #36)
+      g_dateUs = cfgNum("nexthud_date_style", 0, 1) != 0;
       g_mapOff = cfgNum("nexthud_map_off", 0, 1) != 0;
       {  // v2.0: the HUD's language: the menu's, else the car's (kept for the next start; not known: Korean)
         extern int g_carLang;
@@ -6370,6 +6413,7 @@ void run() {
     bool got = readState(fresh);
     if (got)
       warnStale(fresh);
+      usRoute(fresh);
     if (got)
       st = fresh;
     if (got) {  // v1.5.2: the route kept as the KOMBI's arrows keep it: Loading / Locating within a route (60 s at most), a maneuver named
@@ -6762,7 +6806,7 @@ void run() {
       if (diff && st.have && st.nl > 0 && laneLogs < 400) {
         laneLogs++;
         alignas(8) char d[24], tm[16], b[400];
-        dateTime(d, sizeof d, tm, sizeof tm);
+        dateTime(d, sizeof d, tm, sizeof tm, true);
         snprintf(b, sizeof b, "nexthud: lanes %s at %d.%05d,%d.%05d, %d m (type %d, %d): %s%s", tm, st.lat / 100000, st.lat % 100000,
                  st.lon / 100000, st.lon % 100000, shownM(st), st.type, st.angle, sig,
                  st.laneOwn != 2 ? "" : " (not drawn: another junction's)");
@@ -6805,6 +6849,13 @@ void run() {
     static u32 warnNSeen = 0;
     bool rewrote = warn && st.warnN != warnNSeen;
     warnNSeen = st.warnN;
+    alignas(8) static u32 warnFSeen = 0, wholes = 0;
+    alignas(8) static bool whole = false;  // the whole of maneuver 0 written since our last cover
+    if (!warn)
+      whole = false;
+    else if (st.warnF != warnFSeen)
+      whole = true, rewrote = true;
+    warnFSeen = st.warnF;
     // v3.48 .. v1.8-test19: only when it came, and at a new text at most every 15 s (each route start blanks the HUD a moment): the box, drawn
     // anew every 1 .. 2 s, stayed over our picture. v1.8-test20 (the driver: "watch, and cover it at once"): after each of its writes (it writes
     // for 90 ms, we hear of it after some 200) our picture goes back over it without that blank (coverRoute); the route start itself when it comes, at a new text
@@ -6815,6 +6866,8 @@ void run() {
     bool full = warn && !prevWarn;
     if (warn && newText && !full)
       full = now - tReclaim >= 15000u;
+    if (warn && whole && !full)  // v2.0.2: should the short way not do there, the route start itself now and then
+      full = now - tReclaim >= 20000u;
     if (!warn)
       coverAt = 0, due = false;
     else if (rewrote || newText) {
@@ -6828,20 +6881,21 @@ void run() {
       coverAt = 0, due = true;
       if (shortOff)
         full = (int)(now - tReclaim) >= 1000;
-      else if (!coverRoute()) {
+      else if (!coverRoute(whole)) {
         shortOff = full = true;
         logLine("nexthud: the short way over the car's box refused: the route start from now on");
       } else {
         lastHash = 0;
-        if (++covers <= 60) {
-          alignas(8) char m[96];
-          snprintf(m, sizeof m, "nexthud: the car's box written again: our picture over it (%u)", covers);
+        if (whole ? ++wholes <= 60 : ++covers <= 60) {
+          alignas(8) char m[120];
+          snprintf(m, sizeof m, "nexthud: the car's box written again%s: our picture over it (%u)", whole ? ", the whole of it" : "", whole ? wholes : covers);
           logLine(m);
         }
+        whole = false;
       }
     }
     if (full) {
-      tReclaim = now, coverAt = 0, due = false;
+      tReclaim = now, coverAt = 0, due = false, whole = false;
       if (!replayRoute()) {
         closeWhy("the route start under the warning refused", st);
         closeAll(!g_ss.broken && !st.bmw);

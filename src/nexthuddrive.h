@@ -953,7 +953,7 @@ void nightStep(u32 now) {
   alignas(8) static u32 last = 0;
   const u32 dt = now - last > 200 ? 200 : now - last;
   last = now;
-  const int to = g_lights && g_nightOpt ? 256 : 0, s = (int)dt * 256 / 1500 + 1, d = to - g_dvNight;
+  const int to = nightNow() && g_nightOpt ? 256 : 0, s = (int)dt * 256 / 1500 + 1, d = to - g_dvNight;
   g_dvNight += d > s ? s : d < -s ? -s : d;
   if (d)
     g_fastUntil = now + 100;

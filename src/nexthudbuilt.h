@@ -748,7 +748,7 @@ void bpCard(int x0, int y0, int w, int h, int m, int fa) {
   if (g_sgExit[0])
     snprintf(b, sizeof b, tr("출구 %s"), g_sgExit);
   else
-    snprintf(b, sizeof b, "%dm", m);
+    snprintf(b, sizeof b, "%s", distText(m).s);
   g_tz = 14;
   text(kSmall, tx, y0 + h * 76 / 100 - 15 * g_tz / 16 + 1, b, Rgb{ 130, 190, 255 }, tw);
   g_tz = was;

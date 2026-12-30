@@ -4,9 +4,9 @@
 alignas(8) bool g_en = false;
 struct Word { const char *ko, *en; };
 alignas(8) static const Word kWords[] = {
-  { "주행시간 %u:%02u", "Time %u:%02u" }, { "주행거리 %u.%ukm", "Trip %u.%ukm" },
-  { "%dkm/h 구간", "%dkm/h zone" }, { "%dkm/h 보호구역", "%dkm/h school" }, { "%dkm/h 단속", "%dkm/h camera" }, { "%dkm/h 보호", "%dkm/h school" },
-  { "평균 %dkm/h", "Avg %dkm/h" }, { "평균 %d", "Avg %d" }, { "과속주의", "Slow down" }, { "평균", "Average" }, { "현재 속도", "Your speed" },
+  { "주행시간 %u:%02u", "Time %u:%02u" }, { "주행거리 %u.%ukm", "Trip %u.%ukm" }, { "주행거리 %u.%umi", "Trip %u.%umi" },
+  { "%s 구간", "%s zone" }, { "%s 보호구역", "%s school" }, { "%s 단속", "%s camera" }, { "%s 보호", "%s school" },
+  { "평균 %s", "Avg %s" }, { "평균 %d", "Avg %d" }, { "과속주의", "Slow down" }, { "평균", "Average" }, { "현재 속도", "Your speed" },
   { "다음 회전", "Next turn" }, { "다음 안내", "Next" }, { "남은 거리 %s%s", "%s%s left" }, { "%s%s 남음", "%s%s left" }, { "출구 %s %s", "Exit %s %s" },
   { "출구 %s", "Exit %s" }, { "왼쪽 출구", "Exit left" }, { "오른쪽 출구", "Exit right" }, { "출구", "Exit" }, { "진입로", "Ramp" },
   { "왼쪽 유지", "Keep left" }, { "오른쪽 유지", "Keep right" }, { "페리", "Ferry" }, { "왼쪽 도착", "On the left" }, { "오른쪽 도착", "On the right" },
@@ -25,6 +25,49 @@ const char *tr(const char *ko) {
         return kWords[i].en;
     }
   return ko;
+}
+// v2.0.2 (issue #36): the units: metric, or US (mph, ft, mi, F, in; nexthud_units 1). Everything is kept and compared in metric, only what is
+// written is changed. No division by a variable
+alignas(8) bool g_us = false;
+alignas(8) bool g_dateUs = false;  // the date as 12/30/2026 (nexthud_date_style 1)
+int mphOf(int kmh) { return (kmh * 1000 + 804) / 1609; }
+int speedNum(int kmh) { return g_us ? mphOf(kmh) : kmh; }
+const char *speedUnit() { return g_us ? "mph" : "km/h"; }
+struct alignas(8) UnitText { char s[24]; };
+UnitText speedText(int kmh) {
+  UnitText t;
+  snprintf(t.s, sizeof t.s, "%d%s", speedNum(kmh), speedUnit());
+  return t;
+}
+// a distance the US way: feet (by 10, from 200 on by 50) under 1000, else miles, a tenth under 10. The unit as the iPhone's: 4 ft, 1 mi
+int usDist(int m, char *num, u32 cap) {
+  const int ft = m * 3281 / 1000, r = ft < 200 ? (ft + 5) / 10 * 10 : (ft + 25) / 50 * 50;
+  if (m < 100000 && r < 1000) {
+    snprintf(num, cap, "%d", r);
+    return 4;
+  }
+  const int t = m < 100000000 ? (m * 10 + 804) / 1609 : m / 161;
+  if (t < 100)
+    snprintf(num, cap, "%d.%d", t / 10, t % 10);
+  else
+    snprintf(num, cap, "%d", (t + 5) / 10);
+  return 1;
+}
+UnitText distText(int m) {
+  UnitText t;
+  if (!g_us) {
+    snprintf(t.s, sizeof t.s, "%dm", m);
+    return t;
+  }
+  alignas(8) char n[16];
+  const int u = usDist(m, n, sizeof n);
+  snprintf(t.s, sizeof t.s, "%s%s", n, u == 4 ? "ft" : "mi");
+  return t;
+}
+UnitText nearText(int cm) {  // the parking sensors'
+  UnitText t;
+  snprintf(t.s, sizeof t.s, g_us ? "%din" : "%dcm", g_us ? (cm * 100 + 127) / 254 : cm);
+  return t;
 }
 // the notes of the install, the map and the options ("title|message", written by the scripts too): each known piece replaced, the longer
 // ones first in the table

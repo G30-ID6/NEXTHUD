@@ -2087,6 +2087,7 @@ struct AlertState {
   bool on;          // a warning shows
   u32 endAt, ends;  // when the last one ended (nowMs), how many ended this session
   u32 warnId;       // G30-3.6: the warning model the BMW navigation named last (0x0D, 0x25nnnnnn; 0 = none seen)
+  u32 bmwWhole;     // v2.0.2 (issue #37): how many times it wrote the whole of maneuver 0 (its 0x0F model), not its words alone
   u32 bmwDesc;      // v3.5: how many 0x0A the BMW navigation (client 1) wrote while its warning showed (it writes again every ~3 s)
 };
 // G30-3.6 (the menu's "Lanes under the car's warning (test)", off by default; file kombi_warn_lanes). The KOMBI records of every

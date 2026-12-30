@@ -2173,7 +2173,7 @@ struct Tune {
 inline int tuneCount(int t);
 inline unsigned tuneAction(int t, int k);
 inline unsigned tuneModel(int t, int k);
-const int kTuneN = 36, kLaneTuneN = 4;  // v1.3 beta: +nexthud_mtv_gauge  // v1.1 beta: +nexthud_near  // v3.14: +nexthud_route_style  // v3.3: +nexthud_theme  // the first kLaneTuneN: Lane row tuning (its "Recommended settings" resets these only)  // v2.7: +nexthud_greet  // v2.9: +nexthud_gear_line
+const int kTuneN = 38, kLaneTuneN = 4;  // v1.3 beta: +nexthud_mtv_gauge  // v1.1 beta: +nexthud_near  // v3.14: +nexthud_route_style  // v3.3: +nexthud_theme  // the first kLaneTuneN: Lane row tuning (its "Recommended settings" resets these only)  // v2.7: +nexthud_greet  // v2.9: +nexthud_gear_line
 const Tune kTunes[kTuneN] = {
   // info15: a fifth choice, 1 = always and every junction's lanes, as TMAP shows them (rgkombi.cpp readTuning) (action 364, model 366)
   { "kombi_lanes_within", 0, 205, 213, { 300, 500, 800, 0, 1 }, 2, "Lane row from", 364, 366 },
@@ -2243,6 +2243,9 @@ const Tune kTunes[kTuneN] = {
   { "nexthud_mhz", 0, 1590, 1594, { 0, 1, 2, 3 }, 0, "NEXTHUD: M line shape" },
   // v2.0.2 (issue #35): the engine speeds of the M light's and the M line's three parts: 0 as until now, 1 relaxed, 2 sport; the fourth unused
   { "nexthud_mb_range", 0, 1609, 1613, { 0, 1, 2, 3 }, 0, "NEXTHUD: M light / M line range" },
+  // v2.0.2 (issue #36): the units (0 metric, 1 US: mph, ft, F) and the date (0 as until now, 1 12/30/2026), one page; two radios each, the others unused
+  { "nexthud_units", 0, 1628, 1632, { 0, 1, 2, 3 }, 0, "NEXTHUD: units" },
+  { "nexthud_date_style", 0, 1636, 1640, { 0, 1, 2, 3 }, 0, "NEXTHUD: date" },
 };
 const int kTuneRedraw = 8;
 inline int tuneCount(int t) {
@@ -2670,6 +2673,14 @@ TUNE_STUB(35, 0)  // v2.0.2: the M light's and the M line's range
 TUNE_STUB(35, 1)
 TUNE_STUB(35, 2)
 TUNE_STUB(35, 3)
+TUNE_STUB(36, 0)
+TUNE_STUB(36, 1)
+TUNE_STUB(36, 2)
+TUNE_STUB(36, 3)
+TUNE_STUB(37, 0)
+TUNE_STUB(37, 1)
+TUNE_STUB(37, 2)
+TUNE_STUB(37, 3)
 #undef TUNE_STUB
 #define LINE_STUB(i)                                 \
   bool onLineTop##i(void *, const bmw::Parcel &) {   \
@@ -3124,7 +3135,7 @@ void cdsWrite() {
                    "pdcf %s %u\npdcr %s %u\npdcs %d %u\n"
                    // v3.20: the raw values as they came (the first drive's car log was empty; v3.19's front / rear and mode never came)
                    "rawf %.70s\nrawr %.70s\nraws %.50s\nrawm %.50s\nrawf2 %.90s\nrawr2 %.90s\nrawsh %.50s\nrawds %.50s\n"  // v3.37: the second pair; v3.38: the shift indicator
-                   "rpm %d %u\ntorque %d %u\nrawe %.60s | %.60s\nrawm35 %.60s\ncspeed %d %u\ntemps %d %d %d\nlang %d\nend\n",  // v3.21; v3.82: the car's speed
+                   "rpm %d %u\ntorque %d %u\nrawe %.60s | %.60s\nrawm35 %.60s\ncspeed %d %u\ntemps %d %d %d\nlang %d\nnight %d\nend\n",  // v3.21; v3.82: the car's speed
                    g_gtStart, g_cdsBeat, mir::leverNow(hud::nowMs()), mir::g_taps, mir::lampNow(false, hud::nowMs()), mir::lampNow(true, hud::nowMs()), g_lampBeat, turnOut(hud::nowMs()), g_cdsCount[kCdsTurn] + (g_hazLatch ? 1000000u : 0u), cdsNum(g_cdsVal[kCdsHead], "headlights"),
                    g_cdsCount[kCdsHead], cdsNum(g_cdsVal[kCdsLights], "brights"), cdsNum(g_cdsVal[kCdsLights], "parking"),
                    cdsNum(g_cdsVal[kCdsGear], "gear"), g_cdsCount[kCdsGear], cdsAny(g_cdsVal[kCdsBrake]), g_cdsCount[kCdsBrake],
@@ -3141,7 +3152,7 @@ void cdsWrite() {
                    cdsNum(g_cdsVal[kCdsSpeed], "speedActual"), g_cdsCount[kCdsSpeed],
                    g_cdsVal[kCdsTemp][0] && !cdsError(g_cdsVal[kCdsTemp]) ? cdsNum(g_cdsVal[kCdsTemp], "oil") : -99,  // v1.7.8: -99 none
                    g_cdsVal[kCdsTemp][0] && !cdsError(g_cdsVal[kCdsTemp]) ? cdsNum(g_cdsVal[kCdsTemp], "engine") : -99, cdsNum(g_cdsVal[kCdsFuel], "range"),
-                   cdsNum(g_cdsVal[kCdsUnits], "language"));
+                   cdsNum(g_cdsVal[kCdsUnits], "language"), (int)hud::g_night);  // v2.0.2: the night mode the car gives CarPlay: -1 not told yet, 0 day, 1 night
   if (n <= 0)
     return;
   // v3.1: one fixed record written over the old one at offset 0, NUL padded (as rghook.c's route file): QNX's /dev/shmem has no
@@ -4054,7 +4065,9 @@ bool appOnInit(bmw::PluginApp *self) {
                                            { onTune320, onTune321, onTune322, onTune323 },
                                            { onTune330, onTune331, onTune332, onTune333 },
                                            { onTune340, onTune341, onTune342, onTune343 },
-                                           { onTune350, onTune351, onTune352, onTune353 } };
+                                           { onTune350, onTune351, onTune352, onTune353 },
+                                           { onTune360, onTune361, onTune362, onTune363 },
+                                           { onTune370, onTune371, onTune372, onTune373 } };
     for (int t = 0; t < kTuneN; t++)
       for (int k = 0; k < tuneCount(t); k++) {
         if (!tunes[t][k])

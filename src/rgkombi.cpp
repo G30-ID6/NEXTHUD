@@ -494,10 +494,10 @@ __attribute__((noinline)) void nhWrite(u32 now, const char *cfg, bool got, bool 
   rg_devname_get(who, sizeof who);  // v1.0: the iPhone's name, for the greeting
   if (n > 0 && (u32)n + 400 < sizeof buf)
     n += snprintf(buf + n, sizeof buf - (u32)n, "warn=%d\nwarn_s=%s\nsong=%s\nartist=%s\nplay=%u\ngen=%u\nspeed=%d\nlat=%d\nlon=%d\ncourse=%d\nwho=%s\n"
-                  "warn_n=%u\nlane_live=%u\nlane_own=%u\nwarn_d=%d\nang_txt=%u\nlane_m=%u\nwarn_e=%u\ngps=%d\n",  // v3.5: the BMW navigation's rewrites under its warning; the lanes' kind
+                  "warn_n=%u\nlane_live=%u\nlane_own=%u\nwarn_d=%d\nang_txt=%u\nlane_m=%u\nwarn_e=%u\ngps=%d\nwarn_f=%u\n",  // v3.5: the BMW navigation's rewrites under its warning; the lanes' kind
                   kombi::alert().on ? 1 : 0, kombi::alert().on ? g_nhWarn : "", title, artist, stat, g_nhGen, speed, lat, lon, crs, who,
                   kombi::alert().bmwDesc, got ? v->lanes_live : 0u, got ? v->lanes_own : 0u, kombi::alert().on ? g_nhWarnD : -1,
-                  got ? v->angle_txt : 0u, got ? v->lanes_m : 0u, kombi::alert().ends, gps);  // warn_e: v1.7, how many warnings ended
+                  got ? v->angle_txt : 0u, got ? v->lanes_m : 0u, kombi::alert().ends, gps, kombi::alert().bmwWhole);  // warn_e: v1.7, how many warnings ended
   if (n <= 0 || (u32)n + 24 >= sizeof buf)
     return;
   bool same = true;  // no memcmp: nothing new imported into mm-ipod
@@ -819,6 +819,8 @@ struct Alert {
       // warning showed, over NEXTHUD's picture): counted, so NEXTHUD puts its picture back after each (nexthud.state warn_n)
       if (sid == 0xb006 && mt == 0 && mid == 0x0a && be(m + 8, 2) == 0x0001 && kombi::alert().on)
         kombi::alert().bmwDesc++;
+      if (sid == 0xb006 && mt == 0 && mid == 0x0a && be(m + 8, 2) == 0x0001 && kombi::alert().on && bn > 8 && m[16 + 4] == 0x0f)
+        kombi::alert().bmwWhole++;  // v2.0.2 (issue #37): maneuver 0 itself anew: our picture's place in it gone
       if (sid == 0xb006 && mt == 0 && mid == 0x0a && be(m + 8, 2) == 0x0001 && bn > 28 && m[16 + 4] == 0x1d)
         warnDistAny(m + 16, bn, now);
       if (sid == 0xb006 && mt == 0 && mid == 0x0d) {

@@ -165,6 +165,14 @@
       <raAction id="1610"/>
       <raAction id="1611"/>
       <raAction id="1612"/>
+      <raAction id="1628"/>
+      <raAction id="1629"/>
+      <raAction id="1630"/>
+      <raAction id="1631"/>
+      <raAction id="1636"/>
+      <raAction id="1637"/>
+      <raAction id="1638"/>
+      <raAction id="1639"/>
       <raAction id="1253"/>
       <raAction id="1254"/>
       <raAction id="1255"/>
@@ -597,6 +605,14 @@
       <raBoolModel id="1614"/>
       <raBoolModel id="1615"/>
       <raBoolModel id="1616"/>
+      <raBoolModel id="1632"/>
+      <raBoolModel id="1633"/>
+      <raBoolModel id="1634"/>
+      <raBoolModel id="1635"/>
+      <raBoolModel id="1640"/>
+      <raBoolModel id="1641"/>
+      <raBoolModel id="1642"/>
+      <raBoolModel id="1643"/>
       <raBoolModel id="1519"/>
       <raBoolModel id="1257"/>
       <raBoolModel id="1258"/>
@@ -721,6 +737,10 @@
       <textIdModel id="1619" textId="291"><synonyms/></textIdModel>
       <textIdModel id="1620" textId="292"><synonyms/></textIdModel>
       <textIdModel id="1621" textId="293"><synonyms/></textIdModel>
+      <textIdModel id="1646" textId="296"><synonyms/></textIdModel>
+      <textIdModel id="1647" textId="297"><synonyms/></textIdModel>
+      <textIdModel id="1648" textId="298"><synonyms/></textIdModel>
+      <textIdModel id="1649" textId="299"><synonyms/></textIdModel>
       <textIdModel id="1240" textId="199"><synonyms/></textIdModel>
       <textIdModel id="1241" textId="200"><synonyms/></textIdModel>
       <textIdModel id="1242" textId="201"><synonyms/></textIdModel>
@@ -1066,6 +1086,10 @@
           <radiobutton action="1461" id="1474" model="1465" text="" textModel="1477"/>
           <radiobutton action="1462" id="1475" model="1466" text="" textModel="1478"/>
           <radiobutton action="1463" id="1476" model="1467" text="" textModel="1479"/>
+          <radiobutton action="1628" id="1650" model="1632" text="" textModel="1646"/>
+          <radiobutton action="1629" id="1651" model="1633" text="" textModel="1647"/>
+          <radiobutton action="1636" id="1652" model="1640" text="" textModel="1648"/>
+          <radiobutton action="1637" id="1653" model="1641" text="" textModel="1649"/>
         </components>
       </hmiState>
       <hmiState id="1324" text="Text size" textModel="1325">
