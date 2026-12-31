@@ -4,7 +4,7 @@ BMW G30(NBT EVO, iDrive 6) 순정 HUD에 iPhone CarPlay 길안내를 그림으�
 
 현재 버전: **v2.0.3 beta** · [내려받기](https://github.com/G30-ID6/NEXTHUD/releases/latest) · [변경 내역](CHANGELOG.md)
 
-![시작 화면, 주변 차량, 길안내, 회전, 와이드뷰, 크루즈 오로라](docs/img/driveview-3.gif)
+![시작 화면, 주변 차량, 길안내, 회전, 와이드뷰, 크루즈 오로라](docs/img/driveview-4.gif)
 
 > **주의**
 >
@@ -29,11 +29,12 @@ BMW G30(NBT EVO, iDrive 6) 순정 HUD에 iPhone CarPlay 길안내를 그림으�
 - 다음 안내와 도착 시각, 검은색 차 선택 (2.0.3)
 - 크루즈 컨트롤이 작동하면 길이 오로라 색으로 (2.0.3, 차가 신호를 보낼 때만)
 
-![드라이브 뷰](docs/img/drive-3.gif)
+![드라이브 뷰](docs/img/drive-4.gif)
 
+- 위의 평상시 장면은 와이드뷰를 켠 화면 (끄면 시계와 음악 없이 도로만)
 - 2.0.3에서 새로 들어온 화면
 
-![와이드뷰, 크루즈 오로라, 구간단속 남은 거리, 검은색 차](docs/img/new-203.gif)
+![와이드뷰, 크루즈 오로라, 구간단속 남은 거리, 검은색 차](docs/img/new-203b.gif)
 
 ### 나. 전국 도로 지도 (2.0, 선택)
 
