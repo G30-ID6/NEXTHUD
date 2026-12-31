@@ -358,7 +358,7 @@ struct rgs_lanes {
   } l[8];
 };
 static struct {
-  u32 route_state, maneuver_state, dist, dist_units, rem, rem_units, eta, cur_idx, has_cur, next_idx, has_next;
+  u32 route_state, maneuver_state, dist, dist_units, rem, rem_units, eta, left_s, cur_idx, has_cur, next_idx, has_next;
   char road[128], dest[128], dist_s[32], rem_s[32], src[64];
   struct rgs_man man[RG_MANS];
   /* lane guidance: RouteGuidanceUpdate 16 LaneGuidanceIndex, 18 LaneGuidanceShowing; LaneGuidanceInformation (0x5204) sets, by index */
@@ -1179,6 +1179,9 @@ static void on_rg_locked(u32 mid, const u8 *p, u32 n) {
           break;
         case 5:
           st.eta = uint_be(d, dn);
+          break;
+        case 6: /* v2.0.2-test53 (issue #40): TimeRemainingToDestination, s */
+          st.left_s = uint_be(d, dn);
           break;
         case 7:
           st.rem = uint_be(d, dn);
@@ -2001,6 +2004,18 @@ int rg_view_get(struct rg_view *v) {
     v->rem = st.rem; /* 1.6.5-lanes9: the destination's distance, for the KOMBI's destination info */
     v->rem_units = st.rem_units;
     copy_z(v->rem_s, sizeof v->rem_s, st.rem_s);
+    v->left_s = st.left_s;
+    { /* v2.0.2-test49 (issue #40): the maneuver after this one, as publish() tells it (not the start marker) */
+      u32 nx = cur == st.cur_idx && st.has_next ? st.next_idx : cur + 1;
+      const struct rgs_man *N = man_get(nx);
+      if (nx != cur && N->used && N->type != 11 && N->dist) {
+        v->next_known = 1;
+        v->next_type = N->type;
+        v->next_side = N->side;
+        v->next_dist = N->dist;
+        v->next_angle = N->exit_angle;
+      }
+    }
     v->side = M->side;
     v->angle = M->exit_angle;
     v->angle_txt = M->angle_src == 1;

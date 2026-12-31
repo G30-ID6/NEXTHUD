@@ -757,6 +757,7 @@ void bpCard(int x0, int y0, int w, int h, int m, int fa) {
       for (int i = (y * W + (x0 - 2 < 0 ? 0 : x0 - 2)) * 4, e = (y * W + (x0 + w + 2 > W ? W : x0 + w + 2)) * 4; i < e; i++)
         g_hud[i] = (u8)((g_hud[i] * fa + under[i] * (256 - fa)) >> 8);
 }
+alignas(8) u32 g_sgSeen = 0;  // v2.0.2-test38: a card is there
 void bpSigns(u32 now) {  // over the cars: nearer than most of them
   if (!g_sgT || (int)(now - g_sgT) > 300)
     return;
@@ -765,7 +766,7 @@ void bpSigns(u32 now) {  // over the cars: nearer than most of them
     int y = dvP(0, g_hiJ).y / 8 + 8;
     y = y < 56 ? 56 : y > 68 ? 68 : y;
     if (fa > 0)
-      bpCard(266 - w, y, w, h, g_topM > 0 && g_topM < m + 70 && g_topM > m - 70 ? g_topM : (m + 5) / 10 * 10, fa > 256 ? 256 : fa);
+      g_sgSeen = now ? now : 1, bpCard(266 - w, y, w, h, g_topM > 0 && g_topM < m + 70 && g_topM > m - 70 ? g_topM : (m + 5) / 10 * 10, fa > 256 ? 256 : fa);
     return;
   }
   for (int i = 0; i < 2; i++) {
@@ -808,6 +809,7 @@ void bpSigns(u32 now) {  // over the cars: nearer than most of them
       const P8 a[4] = { { px - pw, yb * 8 }, { px + pw, yb * 8 }, { px + pw, foot }, { px - pw, foot } };
       bpMix(a, 4, pole, fa);
     }
+    g_sgSeen = now ? now : 1;
     bpCard(x0, yt, w, h, g_topM > 0 && g_topM < 1000 ? g_topM : kSgAt[i], fa);  // v2.0-test20: the same distance as at the top
   }
 }

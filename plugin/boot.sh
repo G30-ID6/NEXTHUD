@@ -581,10 +581,14 @@ if [ -z "$ONLY" ] && [ -z "$CPM_DIR" ]; then
       a=; b=; [ -f $D/nexthud_theme ] && read -r a < $D/nexthud_theme; [ -f $D/nexthud_route_style ] && read -r b < $D/nexthud_route_style
       if [ "$a" = 11 ] || [ "$b" = 11 ]; then
         c0=$SECONDS
+        # v2.0.3: the camera's base message, 4 a second: what its pace is judged by (nexthudplace.h). Begun and ended with the lanes'
+        $T -p -n -U -s 80 -c 9600 -i vlan73 -w /dev/shmem/nexthud.cycle 'udp and src host 160.48.199.93 and udp[8:4]=0xd0228002' < /dev/null > /dev/null 2>&1 &
+        CY=$!
         $T -p -n -U -s 400 -c 2400 -i vlan73 -w /dev/shmem/nexthud.lane 'udp and src host 160.48.199.93 and udp[8:4]=0xd0248001' < /dev/null > /dev/null 2>&1
+        kill $CY 2>/dev/null; wait $CY 2>/dev/null
         [ $((SECONDS - c0)) -lt 5 ] && sleep 60
       else
-        rm -f /dev/shmem/nexthud.lane; sleep 30
+        rm -f /dev/shmem/nexthud.lane /dev/shmem/nexthud.cycle; sleep 30
       fi
     done
   ) > /dev/null 2>&1 < /dev/null &

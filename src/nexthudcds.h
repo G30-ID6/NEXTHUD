@@ -12,6 +12,7 @@ alignas(8) int g_carWay = -1;  // v1.8-test27: the way the car points, degrees f
 alignas(8) int g_posLa = 0, g_posLo = 0;  // v1.8-test29: the car's own place (navigation.GPSPosition)
 alignas(8) u32 g_posN = 0, g_posT = 0;
 alignas(8) int g_rpmN = -1;  // v1.8-test18: how many engine speeds came: the HMI's values are alive while it counts
+alignas(8) int g_cruise = -1;  // v2.0.3: controls.cruiseControl: 0 off, 1 waiting, 2 on, 7 not known, -1 none came
 alignas(8) int g_carSpeed = -1;  // v3.82
 alignas(8) static int g_carTurnDir = 0;
 
@@ -227,7 +228,7 @@ void carRead(u32 now) {
   if (now && now < nextRead)
     return;
   nextRead = now + 100;
-  alignas(8) static char b[1520];  // v1.8-test37: CarPlayMenu writes 1424; test5: CarPlayMenu writes 1344; v3.50: CarPlayMenu writes 1152; v3.58: 1280  // v3.18: 320 -> 448 (CarPlayMenu writes 400); v3.20: 1100 (it writes 1024)
+  alignas(8) static char b[1552];  // v1.8-test37: CarPlayMenu writes 1424; test5: CarPlayMenu writes 1344; v3.50: CarPlayMenu writes 1152; v3.58: 1280  // v3.18: 320 -> 448 (CarPlayMenu writes 400); v3.20: 1100 (it writes 1024)
   int n = readFile("/dev/shmem/nexthud.car", b, sizeof b);
   if (n <= 0 || !startsWith(b, "nexthud-car 1"))
     return;
@@ -251,7 +252,7 @@ void carRead(u32 now) {
     }
     g_carFileOk = !old;
     if (old) {
-      g_gear = '-', g_carTurn = 0, g_carTurnOnMs = 0, g_brake = false, g_rpm = -1, g_carSpeed = -1, g_carGear = -1;
+      g_gear = '-', g_carTurn = 0, g_carTurnOnMs = 0, g_brake = false, g_rpm = -1, g_carSpeed = -1, g_carGear = -1, g_cruise = -1;
       g_lamp[0] = g_lamp[1] = 0;
       for (int i = 0; i < 6; i++)
         g_pdcF[i] = g_pdcR[i] = -1;
@@ -275,6 +276,17 @@ void carRead(u32 now) {
     g_lamp[0] = v[0] >= 1 && v[0] <= 4 ? v[0] : 0;  // 0D a fault, FF invalid: nothing
     g_lamp[1] = v[1] >= 1 && v[1] <= 4 ? v[1] : 0;
   }
+  {
+    alignas(8) int cr[3] = { -1, -1, 0 };
+    alignas(8) static int crLogged = 0;
+    const int c = carNums(b, "cruise", cr, 3) && cr[2] > 0 ? cr[0] : -1;
+    if (c != g_cruise && crLogged < 200) {
+      alignas(8) char m[80];
+      snprintf(m, sizeof m, "CRUISE status %d, set %d km/h, at %d km/h", c, cr[1], g_carSpeed);
+      logLine(m), crLogged++;
+    }
+    g_cruise = c;
+  }
   int bk = carNum(b, "brake");  // v3.5: the brake (-1: not known yet)
   int md = carNum(b, "mode");   // v3.11: the drive mode (the drive theme's colours)
   g_rpm = carNum(b, "rpm");      // v3.21: the engine
@@ -288,6 +300,12 @@ void carRead(u32 now) {
     alignas(8) int g[3] = { 0, 0, 0 };
     if (carNums(b, "gpos", g, 3) && g[0] > 3000000 && g[0] < 4500000 && g[1] > 12000000 && g[1] < 13500000 && (u32)g[2] != g_posN)
       g_posLa = g[0], g_posLo = g[1], g_posN = (u32)g[2], g_posT = now ? now : 1;
+  }
+  {  // v2.0.2-test39: its clock
+    alignas(8) int c[8] = { 0, 0, 0, 0, 0, 0, 999, 0 };
+    alignas(8) static int cn = 0;
+    if (carNums(b, "clock", c, 8) && c[7] != cn)
+      cn = c[7], clockTake(c);
   }
   g_carNight = carNum(b, "night");  // (-1 also without the line: an older CarPlayMenu)
   g_carSpeed = carNum(b, "cspeed");  // v3.82: the car's own speed, km/h (-1 not known: an older CarPlayMenu)

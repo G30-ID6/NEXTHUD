@@ -356,9 +356,23 @@ int mtvUnit(int x, int y, const char *n, const char *u, int tz, const Font &f) {
   g_tz = tz;
   const int w = text(f, x, y, n, kWhite);
   g_tz = 12;
-  const int w2 = text(kSmall, x + w + 2, y + (&f == &kMid ? 8 : tz < 16 ? 0 : 5), u, grey);
+  const int w2 = text(kSmall, x + w + 2, y + (&f == &kMid ? (tz < 12 ? 5 : 8) : tz < 16 ? 0 : 5), u, grey);
   g_tz = 16;
   return w + 2 + w2;
+}
+// v2.0.2-test39 (issue #38): the place, the drive's time and way in the drive mode's colour too, a pale one (the red is a warning's): over with
+// the gauge's in a second. Comfort by night in the night's colours, as before
+Rgb mtvInfoCol(Rgb plain, bool song) {
+  // v2.0.3 (the driver: "but for sport they look the same"; the song's too): the gauge's own: comfort an icy white, sport orange, eco pro blue, adaptive violet; comfort by night as before (the night's tone)
+  alignas(8) static const Rgb kI[5] = { { 214, 232, 255 }, { 255, 132, 60 }, { 56, 160, 255 }, { 190, 158, 255 }, { 0, 0, 0 } };
+  alignas(8) static const Rgb kS[5] = { { 255, 224, 130 }, { 255, 190, 110 }, { 110, 238, 226 }, { 240, 190, 235 }, { 0, 0, 0 } };
+  const Rgb *kC = song ? kS : kI;
+  if (g_moodA < 0 || g_moodA > 4 || g_moodB < 0 || g_moodB > 4)
+    return plain;
+  const Rgb a = kC[g_moodA].r ? kC[g_moodA] : plain, b = kC[g_moodB].r ? kC[g_moodB] : plain;
+  const u32 el = nowMs() - g_moodT;
+  const int k = el >= 1000u ? 256 : (int)(el * 256u / 1000u);
+  return Rgb{ (u8)(a.r + ((b.r - a.r) * k >> 8)), (u8)(a.g + ((b.g - a.g) * k >> 8)), (u8)(a.b + ((b.b - a.b) * k >> 8)) };
 }
 void mtvEngine(u32 now, int up, int down) {  // the rows' tops: the torque's, the temperatures'
   extern int g_rpm;
@@ -413,18 +427,18 @@ void mtvEngine(u32 now, int up, int down) {  // the rows' tops: the torque's, th
   alignas(8) char b[16];
   const int nm = (g_mtvTq + 8) >> 4, rpm = g_rpm > 0 ? (g_rpm > 9999 ? 9999 : g_rpm) : 0;
   if (g_torqueOk)
-    snprintf(b, sizeof b, "%d", nm);
-  const int tz = nm > 999 ? 10 : 12;
+    snprintf(b, sizeof b, "%d", tqShown(nm));
+  const int tz = nm > 999 || g_us ? 10 : 12;
   if (g_torqueOk)
-    mtvUnit(69, up + 3, b, "Nm", tz, kMid);
+    mtvUnit(69, up + 3, b, tqUnit(), tz, kMid);
   if (g_torqueOk && g_rpm >= 0) {
-    snprintf(b, sizeof b, "%d", (int)(((u32)nm * (u32)rpm * 7u + 33421u) / 66843u));  // Nm x rpm / 9549 kW
-    g_tz = 12;
+    snprintf(b, sizeof b, "%d", (int)(g_us ? ((u32)nm * (u32)rpm + 3560u) / 7121u : ((u32)nm * (u32)rpm * 7u + 33421u) / 66843u));  // Nm x rpm / 9549 kW
+    g_tz = g_us ? 10 : 12;
     int w = textWidth(kMid, b);
     g_tz = 12;
-    w += 2 + textWidth(kSmall, "kW");
+    w += 2 + textWidth(kSmall, g_us ? "hp" : "kW");
     g_tz = 16;
-    mtvUnit(203 - w, up + 3, b, "kW", 12, kMid);
+    mtvUnit(203 - w, up + 3, b, g_us ? "hp" : "kW", g_us ? 10 : 12, kMid);
   }
   if (warnLine(44, 189, down + 8))
     return;

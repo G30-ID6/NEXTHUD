@@ -10,7 +10,7 @@ alignas(8) static const Word kWords[] = {
   { "다음 회전", "Next turn" }, { "다음 안내", "Next" }, { "남은 거리 %s%s", "%s%s left" }, { "%s%s 남음", "%s%s left" }, { "출구 %s %s", "Exit %s %s" },
   { "출구 %s", "Exit %s" }, { "왼쪽 출구", "Exit left" }, { "오른쪽 출구", "Exit right" }, { "출구", "Exit" }, { "진입로", "Ramp" },
   { "왼쪽 유지", "Keep left" }, { "오른쪽 유지", "Keep right" }, { "페리", "Ferry" }, { "왼쪽 도착", "On the left" }, { "오른쪽 도착", "On the right" },
-  { "도착", "Arrived" }, { "목적지", "Destination" }, { "유턴", "U-turn" }, { "회전교차로", "Roundabout" }, { "안내", "Ahead" },
+  { "도착", "Arrived" }, { "도착 예정", "Arrival" }, { "목적지", "Destination" }, { "유턴", "U-turn" }, { "회전교차로", "Roundabout" }, { "안내", "Ahead" },
   { "왼쪽 급회전", "Sharp left" }, { "좌회전", "Turn left" }, { "왼쪽 방향", "Bear left" }, { "오른쪽 급회전", "Sharp right" }, { "우회전", "Turn right" },
   { "오른쪽 방향", "Bear right" }, { "직진", "Straight on" }, { "물체 없음", "All clear" }, { "센서 대기 중", "No sensor data" },
   { "오일", "Oil" }, { "냉각수", "Coolant" }, { "주행가능", "Range" },
@@ -30,6 +30,8 @@ const char *tr(const char *ko) {
 // written is changed. No division by a variable
 alignas(8) bool g_us = false;
 alignas(8) bool g_dateUs = false;  // the date as 12/30/2026 (nexthud_date_style 1)
+int tqShown(int nm) { return g_us ? (nm * 7376 + (nm < 0 ? -5000 : 5000)) / 10000 : nm; }  // test39 (issue #36): lb-ft
+const char *tqUnit() { return g_us ? "lb-ft" : "Nm"; }
 int mphOf(int kmh) { return (kmh * 1000 + 804) / 1609; }
 int speedNum(int kmh) { return g_us ? mphOf(kmh) : kmh; }
 const char *speedUnit() { return g_us ? "mph" : "km/h"; }

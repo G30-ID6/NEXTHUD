@@ -1,4 +1,4 @@
-// v2.0.2 (the driver: "cars standing side by side: that is a car park"): a car park also under the open sky. Until now only a lost GPS told
+// v2.0.1-test30 (the driver: "cars standing side by side: that is a car park"): a car park also under the open sky. Until now only a lost GPS told
 // one. By what is seen, the surest first:
 // 1 two standing vehicles 1.7 .. 2.9 m from each other: bays (2.2 m seen on 2026-12-29 08:29:58); in lanes they are 3 m and more apart, one behind
 //   the other 5 m and more. Only while "the vehicles around" is on

@@ -2,16 +2,17 @@
 
 BMW G30(NBT EVO, iDrive 6) 순정 HUD에 iPhone CarPlay 길안내를 그림으로 표시하는 패치
 
-현재 버전: **v2.0.2 beta** · [내려받기](https://github.com/G30-ID6/NEXTHUD/releases/latest) · [변경 내역](CHANGELOG.md)
+현재 버전: **v2.0.3 beta** · [내려받기](https://github.com/G30-ID6/NEXTHUD/releases/latest) · [변경 내역](CHANGELOG.md)
 
-![시작 화면, 주변 차량, 길안내, 회전](docs/img/driveview.gif)
+![시작 화면, 주변 차량, 길안내, 회전, 와이드뷰, 크루즈 오로라](docs/img/driveview-3.gif)
 
 > **주의**
 >
 > - 본인 차량에서만, 본인 책임으로 사용 (어떤 보증도 하지 않음)
 > - 운전 중 조작 금지, 항상 실제 도로와 표지판을 따를 것
-> - v2.0.2 beta는 제한된 환경에서만 실차 확인
+> - v2.0.3 beta는 제한된 환경에서만 실차 확인
 > - Android Auto(NBT-AAD)와 충돌 가능, 자동 실행 끄기 권장
+> - **드라이브 뷰의 주변 차량 보기와 관련된 이슈는 받지 않음** ([안내](#2-주변-차량-보기-안내))
 
 ## 1. 기능
 
@@ -24,15 +25,22 @@ BMW G30(NBT EVO, iDrive 6) 순정 HUD에 iPhone CarPlay 길안내를 그림으�
 - 깜빡이, 비상등, 브레이크를 내 차의 램프로 표시
 - 밤에는 밤 화면, 제한속도를 넘으면 빨간 길
 - 주차장에서는 차로를 지우고, 나란히 선 차 사이에 주차 칸 선 표시 (2.0.2)
+- 와이드뷰: 넓게 보고, 길안내 때 옆에 지도 표시 (2.0.3)
+- 다음 안내와 도착 시각, 검은색 차 선택 (2.0.3)
+- 크루즈 컨트롤이 작동하면 길이 오로라 색으로 (2.0.3, 차가 신호를 보낼 때만)
 
-![드라이브 뷰](docs/img/drive-2.gif)
+![드라이브 뷰](docs/img/drive-3.gif)
+
+- 2.0.3에서 새로 들어온 화면
+
+![와이드뷰, 크루즈 오로라, 구간단속 남은 거리, 검은색 차](docs/img/new-203.gif)
 
 ### 나. 전국 도로 지도 (2.0, 선택)
 
 - 지도를 넣으면 실제 도로 모양, 차로 수, 교차로, 회전교차로, 터널·지하차도·고가도로·요금소를 표시
 - 터널, 지하차도, 고가도로, 요금소 표시
 
-![도로 표시](docs/img/road-2.gif)
+![도로 표시](docs/img/road-3.gif)
 
 - **지도는 선택 사항입니다.** 넣지 않아도 패치는 그대로 작동하고, 드라이브 뷰·길안내·주변 차량 보기도 모두 나옵니다.
 - 넣지 않으면 길이 단순한 곧은 길로 그려지고, 차로 수·교차로·터널 표시가 빠집니다.
@@ -56,7 +64,7 @@ BMW G30(NBT EVO, iDrive 6) 순정 HUD에 iPhone CarPlay 길안내를 그림으�
 - 드라이브 뷰, 기본, 클로즈업, M TrackView, M 라이트, M 라인 (2.0.1)
 - 시간, 날짜, 노래, 지역, 주행시간, 주행거리 표시
 
-![HUD 테마](docs/img/themes.gif)
+![HUD 테마](docs/img/themes-3.gif)
 
 - **M 라인 (2.0.1)**: 엔진 회전수에 따라 왼쪽부터 차오르는 가로 삼색 게이지
   - 모양 3가지: 곡선, 가는 선, M 사선 (HUD 테마 > M 라인 모양)
@@ -84,15 +92,15 @@ BMW G30(NBT EVO, iDrive 6) 순정 HUD에 iPhone CarPlay 길안내를 그림으�
 - 회전수, 토크, 출력, 기어, 오일·냉각수 온도, 주행가능거리
 - 드라이브 모드마다 다른 색과 분위기
 
-![게이지와 드라이브 모드](docs/img/gauge-2.gif)
+![게이지와 드라이브 모드](docs/img/gauge-3.gif)
 
 ### 아. 경고
 
-- 과속: 제한속도, 남은 거리, 구간단속 평균 속도
+- 과속: 제한속도, 남은 거리, 구간단속 평균 속도와 남은 거리 (2.0.3)
 - 사이드미러: 옆 차 경고 (**보조 표시용**, 표시가 없어도 차가 있을 수 있음)
 - 주차 센서: 후진과 저속 전진 때 거리 표시
 
-![경고](docs/img/warning-2.gif)
+![경고](docs/img/warning-3.gif)
 
 ### 자. 그 밖에
 
@@ -107,12 +115,12 @@ BMW G30(NBT EVO, iDrive 6) 순정 HUD에 iPhone CarPlay 길안내를 그림으�
 >
 > - 긴급제동에도 쓰이는 전방 카메라의 데이터를 사용, **켰을 때 긴급제동이 평소처럼 작동하는지 확인하지 못함**
 > - **안전장치가 아님**: 늦게 나오거나, 나오지 않거나, 다른 자리에 나올 수 있음
-> - 예고 없이 바뀌거나 없어질 수 있음, 이 기능의 이슈는 받지 않음
+> - 예고 없이 바뀌거나 없어질 수 있음, **드라이브 뷰의 주변 차량 보기와 관련된 이슈는 받지 않음**
 > - **예외**: 운전자 보조 경고가 뜨거나 제동이 평소와 다르면 안전한 곳에 세워 바로 끄고 다시 켜지 말 것, 이때만 이슈로 알릴 것 (차종, 연식, 경고 문구만)
 
 - 켜는 곳: HUD 테마 > 주변 차량 보기 (드라이브 뷰)
 - 80 km/h 이하에서만 작동
-- 시동 한 번에 주행 중 10분, 정차 포함 20분까지
+- 시동 한 번에 주행 중 30분, 정차 포함 60분까지
 - 시동을 다시 걸면 꺼짐
 
 ## 3. 지원 차량
@@ -126,7 +134,7 @@ BMW G30(NBT EVO, iDrive 6) 순정 HUD에 iPhone CarPlay 길안내를 그림으�
 ### 가. 처음 설치
 
 1) 준비: 헤드유닛 SSH 접속(ENET, `169.254.199.99`), CarPlay 정상 동작, 앱(A4A) 코딩
-2) [Release](https://github.com/G30-ID6/NEXTHUD/releases/latest)에서 `G30_NEXTHUD_v2.0.2beta_install.zip` 받기
+2) [Release](https://github.com/G30-ID6/NEXTHUD/releases/latest)에서 `G30_NEXTHUD_v2.0.3beta_install.zip` 받기
 3) 아래 둘 중 하나로 설치
    - Android: [`G30_HUD_Installer_1.1.apk`](https://github.com/G30-ID6/NEXTHUD/releases/download/v1.0-beta/G30_HUD_Installer_1.1.apk)에서 zip 선택
    - Mac, Linux: zip을 풀고 `sh carplay-advanced.sh install`

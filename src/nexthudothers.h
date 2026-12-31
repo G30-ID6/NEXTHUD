@@ -17,6 +17,9 @@ struct DvCar1 {
   int a;         // its strength, of 256
   bool red;
   int id;        // whose picture is remembered, -1 none
+  // v2.0.2-test44 (the driver: "they still go sideways"): a place "so far along our way" bends with it: one going straight on beyond the junction
+  // where we turn lay on our turning and slid along it as we came near. There by where it really is from us
+  int px = 0, pz = 0, fr = 0;  // to the right, ahead; how much by that, of 256
 };
 alignas(8) DvCar1 g_dvCars[24];
 alignas(8) int g_dvCarN = 0;
@@ -81,9 +84,72 @@ void otDraw(const OtPic &p, bool mirror, int cx, int fy, int sc, int lean, bool 
     }
   }
 }
+void mpReal(int x, int z, int &vx, int &vz);
+void mpBack(int vx, int vz, int &x, int &y);
+void mpFwd(int x, int y, int &vx, int &vz);
+int mpTile();
+void mpUnit(int x, int y, int &ux, int &uy);
+// v2.0.2-test46: a vehicle rolls on its wheels: ahead or back, across only as it rolls (up to 17 degrees aside of the way it points), whatever the
+// camera's distance and our own place correct meanwhile. Its place on the map is kept and goes after the told one like that; too far off: at once
+void dvRoll(const DvCar1 &c, int &vx, int &vz) {
+  struct Roll {
+    u32 t;
+    int x, y, tile;  // x 16
+  };
+  alignas(8) static Roll g_roll[28];
+  Roll &r = g_roll[c.id];
+  int wx, wy;
+  mpBack(vx, vz, wx, wy);
+  int hx, hz;  // the way it points, in the view
+  if (c.k != 99) {
+    int ax, az, bx, bz;
+    dvAt(c.k, c.x, c.z, ax, az), dvAt(c.k, c.x, c.z + 700, bx, bz);
+    hx = bx - ax, hz = (bz - az) * 2;
+    if (c.deg > 90 && c.deg < 270)  // against us
+      hx = -hx, hz = -hz;
+  } else
+    hx = -hud::isin(c.deg % 360) >> 3, hz = hud::isin((c.deg + 90) % 360) >> 3;
+  int ox, oy, ux, uy;
+  mpBack(0, 0, ox, oy), mpBack(hx, hz >> 1, ux, uy);
+  mpUnit(ux - ox, uy - oy, ux, uy);
+  const int dt = (int)(g_dvT - r.t), tile = mpTile();
+  int ex = wx - (r.x >> 4), ey = wy - (r.y >> 4);
+  const bool on = r.t && dt >= 0 && dt < 400 && r.tile == tile && ex < 1800 && ex > -1800 && ey < 1800 && ey > -1800;
+  if (!on)
+    r.x = wx * 16, r.y = wy * 16;
+  else if (dt) {
+    int al = (ex * ux + ey * uy) >> 12;
+    const int bk = -(al < -1000 ? dt * 3 / 2 : dt * 3 / 4);  // backwards at most 3 m a second (6 from 4 m off): its distance was told too large before
+    al = al < bk ? bk : al;
+    const int ac = (ex * uy - ey * ux) >> 12, m = al < 0 ? -al : al, b = ac < 0 ? -ac : ac;
+    const int by = m * 77 / 256 * 16 + dt * (b > 700 ? 6 : 1);  // across at most, x 16: 0.24 m a second besides, 1.5 when more than 2.7 m off
+    const int go = ac * 16 * dt / 250, g2 = go > by ? by : go < -by ? -by : go;
+    r.x += (al * 16 * (ux >> 2) >> 10) + (g2 * (uy >> 2) >> 10), r.y += (al * 16 * (uy >> 2) >> 10) - (g2 * (ux >> 2) >> 10);
+  }
+  r.t = g_dvT, r.tile = tile;
+  const int tx = vx;
+  mpFwd(r.x >> 4, r.y >> 4, vx, vz);
+  // beside us it never touches us (2.5 m aside at least where it is told beside us, as large as the pictures are): from 25 m ahead on, more and more; hardly aside of us: only where it would touch, it may stand before us
+  const int at = tx < 0 ? -tx : tx, far1 = at > 420 ? 3500 : 1412, nr = vz > far1 ? 0 : at > 420 ? (vz < 1500 ? 256 : (3500 - vz) >> 3) : (vz < 900 ? 256 : (1412 - vz) >> 1), need = 660 * nr >> 8, is = tx < 0 ? -vx : vx;
+  if (nr && at > 220 && is < need) {
+    const int st = on && dt < 400 ? dt * 5 / 4 : 2000, to = is + st < need ? is + st : need;  // over at 5 m a second at most
+    vx = tx < 0 ? -to : to;
+    mpBack(vx, vz, wx, wy);
+    r.x = wx * 16, r.y = wy * 16;
+  }
+}
 void dvCarAt(const DvCar1 &c) {
   int vx, vz;
   dvAt(c.k, c.x, c.z, vx, vz);
+  if (c.fr && g_dvMap) {
+    int tx, tz;
+    mpReal(c.px, c.pz, tx, tz);
+    vx += (tx - vx) * c.fr >> 8, vz += (tz - vz) * c.fr >> 8;
+  }
+  int rox = -vx, roz = -vz;
+  if (g_dvMap && c.id >= 0 && c.id < 28)
+    dvRoll(c, vx, vz);
+  rox += vx, roz += vz;  // how far from the told place it is drawn
   const int vz0 = vz;
   const int d = vz + g_dvD0;
   if (d < 700 || vz0 > 11000)
@@ -130,7 +196,7 @@ void dvCarAt(const DvCar1 &c) {
   if (along) {
     int wx, wz, tx, ty;
     dvAt(c.k, c.x, c.z + 700, wx, wz);
-    at(wx, wz, tx, ty);
+    at(wx + rox, wz + roz, tx, ty);
     lean = sy - ty > 3 ? dvPart(sx - tx, sy - ty) : 0;  // x to y going down, towards us
     if (!g_dvMap && deg < 90 && deg > -90) {  // v2.0-test20: without the map we look from nearer: the lanes lean more, the cars looked turned
       lean = lean * 5 >> 3;
@@ -222,6 +288,7 @@ void dvCarAt(const DvCar1 &c) {
 struct DvSide {
   u32 goT;  // since when it goes on after the lamp
   u32 seen, first, lampT, lit0, past;  // lit0: since when the lamp is lit; past: a car last fell back beside us there
+  int w, rz, tk;                       // test60: how fast it comes, 1/256 m a second; its place finer (x 1000); how long the lamp was lit
   int cm, z, a, go;                    // go: after the lamp: 1 on ahead, -1 back
   bool mute;                           // the camera has it: not from this lighting of the lamp again
 };
@@ -240,6 +307,15 @@ bool dvSideTake(int s, int &z) {
 void dvSidePast(int s, u32 now) { g_dvSide[s].past = now ? now : 1; }
 bool dvSideRed(int s) { return g_dvSide[s].a > 40 && (g_turnNow == s + 1); }
 extern int g_cqRun;  // nexthudcamq.h: the menu's "vehicles around"
+bool dvPicked(int s, int z) {  // v2.0.2-test37: one is drawn on that side of us at z
+  for (int i = 0; i < g_dvObjN; i++) {
+    const DvObj &o = g_dvObj[i];
+    const int x = s ? o.x : -o.x, d = o.z - z;
+    if (x > 200 && x < 1700 && o.a > 60 && d < 700 && d > -700)
+      return true;
+  }
+  return false;
+}
 void dvSides(u32 now) {
   alignas(8) static u32 was = 0;
   int dt = (int)(now - was);
@@ -285,6 +361,7 @@ void dvSides(u32 now) {
       v.lit0 = now ? now : 1, v.go = 0;
     if (!lit && v.lit0) {
       v.go = v.past && (int)(v.lit0 - v.past) < 5000 ? -1 : 1, v.goT = now ? now : 1;
+      v.tk = (int)(now - v.lit0);
       v.lit0 = 0, v.lampT = 0;
     }
     if (near)
@@ -306,11 +383,33 @@ void dvSides(u32 now) {
       v.z = g_dvMap ? -1900 : -1000;
       if (carT[s] && now - carT[s] < 700)  // the one just carried on past us: on from there
         v.z = carZ[s], v.a = 200;
+      v.w = 420, v.rz = v.z * 1000;
+    }
+    // v2.0.2-test60 (the driver: "let it keep moving; now it stands and then darts off"): nothing tells how fast it comes. While the lamp is lit it
+    // comes up on us without ever standing, slower the nearer; after it on past us by how long the lamp was lit: about 28 m in that time
+    // (14 cars of 30 and 31 Dec found again by the camera 17 m ahead: 4 s: 7 .. 15 m/s faster, 7 s: 3 .. 5), eased
+    const bool come = !near && !there && to && ((lit && !(v.past && (int)(v.lit0 - v.past) < 5000)) || (!lit && v.go > 0));
+    if (come) {
+      int want = v.z < -1100 ? 460 : v.z < -600 ? 290 : v.z < -150 ? 150 : v.z < 300 ? 60 : 20;
+      if (!lit) {
+        const int t = v.tk < 1500 ? 1500 : v.tk > 12000 ? 12000 : v.tk;
+        want = (int)hud::udiv(7168000u, (u32)t);
+        want = want > 2600 ? 2600 : want < 640 ? 640 : want;
+        want = v.z > 4000 ? 120 : want;
+      }
+      v.w += (want - v.w) * dt / 450;
+      if (v.rz / 1000 - v.z > 60 || v.z - v.rz / 1000 > 60)
+        v.rz = v.z * 1000;
+      v.rz += v.w * dt, v.z = v.rz / 1000;
+      if (!g_dvMap && v.z < -800)
+        v.z = -800, v.rz = -800000;
+      tz = v.z;
+      g_fastUntil = now + 200;
     }
     if (!near && !lit && v.go) {  // steadily, fading at the end
       // v2.0-test21 (a film of 2026-12-28 13:32: a car passed us slowly at our left, ours had run on ahead of it and was gone): on ahead at 2 m/s, and beside
       // our front until the camera sees it, 5 s at most
-      v.z += v.go > 0 ? (v.z < 1500 ? dt / 2 : 0) : -dt * 7 / 4;
+      v.z += v.go > 0 ? 0 : -dt * 7 / 4;
       if (v.go > 0 ? (int)(now - v.goT) > 5000 : v.z < -1200)
         to = 0;
       if (v.a < 8 && !to)
@@ -330,7 +429,7 @@ void dvOthers(u32 now) {  // far ones first
   g_dvCarN = 0;
   for (int i = 0; i < g_dvObjN; i++) {
     const DvObj &o = g_dvObj[i];
-    g_dvCars[g_dvCarN++] = DvCar1{ o.k, o.x, o.z, o.deg, o.a, false, o.id };
+    g_dvCars[g_dvCarN++] = DvCar1{ o.k, o.x, o.z, o.deg, o.a, false, o.id, o.px, o.pz, o.fr };
   }
   if (g_blKind == kBlDrive)
     dvSides(now);

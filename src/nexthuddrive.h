@@ -12,12 +12,13 @@ void laneNo(const State &st, u32 now);
 alignas(8) int g_lnNo = -1, g_lnOf = 0;
 void placeStep(const State &st, u32 now);
 void dvBays(u32 now);  // nexthudpark.h
+void mpTrue();  // nexthudmap.h
 bool mpRoute(const State &st, u32 now, bool known, int turn, int dm, int n, const bool *take, int li, bool ut);
 const char *seaStop(u32 now, bool moving);
 alignas(8) int g_dvDist = 0;  // how far the car has come, 1/256 m of the picture (0.44 of the real way), within 8 m
 // v1.8-test19: the vehicles ahead (nexthudcamq.h): to our right, ahead (1/256 m), the lane from ours (99: in none), where it goes, its strength
 alignas(8) bool g_simCam = false;
-struct DvObj { int x, z, k, deg, a, id; };  // id: which of the camera's, -1: none (its picture is remembered by it)
+struct DvObj { int x, z, k, deg, a, id, px = 0, pz = 0, fr = 0; };  // px, pz: where it really is from us; fr: how much by that, of 256  // id: which of the camera's, -1: none (its picture is remembered by it)
 
 alignas(8) DvObj g_dvObj[16];
 alignas(8) int g_dvObjN = 0;
@@ -101,6 +102,20 @@ alignas(8) extern int g_dvNight;
 alignas(8) int g_slN = 0, g_slX[12], g_slZ[12];  // the street lamps drawn: where their light falls
 alignas(8) int g_ovE = 0;  // of 256: how far over to red
 extern bool g_dvMap, g_dvPaint;
+// v2.0.3 (the driver chose it): by night, in comfort, the way is a deep amber, as the car's own instruments are lit; not blue, and no white in it
+alignas(8) const Rgb kNightLane = { 104, 58, 14 }, kNightBand = { 149, 97, 36 };
+bool wayNight() { return g_dvNight > 0 && g_lkTo == 1; }
+Rgb wayMix(Rgb a, Rgb b) {
+  return Rgb{ (u8)(a.r + ((b.r - a.r) * g_dvNight >> 8)), (u8)(a.g + ((b.g - a.g) * g_dvNight >> 8)), (u8)(a.b + ((b.b - a.b) * g_dvNight >> 8)) };
+}
+extern int g_cruise;  // nexthudcds.h
+extern int g_fasOn;  // nexthudcrz.h
+// v2.0.3 (the driver: "with the driver assistance on a rainbow way as Tesla's"; of three he chose the quiet aurora): while the cruise control holds the
+// speed our lane and the way on it go slowly through blue, violet and pink. It uses the red's way in and out (g_ovE): what is red then is
+// turned into its colour by auPaint; g_auK, of 256: how much. Over the limit it is red as ever
+alignas(8) int g_auK = 0;
+alignas(8) int g_icX0 = 0, g_icX1 = 0, g_icY1 = 0;  // v2.0.3 (the driver: "the camera's icon is dyed too"): where a camera's sign and its limit are
+alignas(8) bool g_auDone = false;  // done under the gauges in this picture: their own red stays
 void lkStep(u32 now) {
   alignas(8) static Look clean;
   alignas(8) static bool have = false;
@@ -109,17 +124,27 @@ void lkStep(u32 now) {
     g_lkNow = clean;
   lkStep0(now);
   clean = g_lkNow, have = true;
-  const bool over = g_lampWarn && !g_lampGreen;
+  if (wayNight())
+    g_lkNow.lane = wayMix(g_lkNow.lane, kNightLane), g_lkNow.band = wayMix(g_lkNow.band, kNightBand);
+  const bool red1 = g_lampWarn && !g_lampGreen, au = g_cruise == 2 || g_fasOn == 1, over = red1 || au;
   const u32 dt = now - last > 200 ? 200 : now - last;
   last = now;
   if (over && !g_ovE)
-    t0 = now;
+    t0 = now, g_auK = red1 ? 0 : 256;
+  if (over) {
+    if (red1 && g_auK == 256)
+      t0 = now;
+    g_auK += red1 ? -(int)dt * 2 / 3 : (int)dt * 2 / 3;
+    g_auK = g_auK < 0 ? 0 : g_auK > 256 ? 256 : g_auK;
+  }
   g_ovE += over ? (int)dt * 2 / 5 : -(int)dt * 2 / 5;
   g_ovE = g_ovE < 0 ? 0 : g_ovE > 256 ? 256 : g_ovE;
   if (!g_ovE)
     return;
-  g_fastUntil = now + 200;
-  const int ph = (int)((now - t0) % 1800u) / 5, br = 212 + (44 * hud::isin((ph + 90) % 360) >> 10);  // 1.8 s a breath
+  if (g_ovE < 256 || g_auK < 256)  // the aurora itself asks for no more pictures than the drive has
+    g_fastUntil = now + 200;
+  const int ph = (int)((now - t0) % 1800u) / 5, br0 = 212 + (44 * hud::isin((ph + 90) % 360) >> 10);  // 1.8 s a breath
+  const int br = br0 + ((256 - br0) * g_auK >> 8);
   const Rgb rd = g_lkNow.road, grey = { (u8)(rd.r * 3), (u8)(rd.g * 3), (u8)(rd.b * 3) }, none = { 0, 0, 0 };
   const Rgb red[2] = { { 134, 14, 20 }, { 255, 62, 46 } };
   for (int i = 0; i < 2; i++) {
@@ -158,7 +183,8 @@ void dvCam(u32 now, bool close) {  // close: a junction or a roundabout near
   if (close && v < 80)
     g_dvWide = (now + 1200) | 1;
   const bool w = g_dvWide && (int)(g_dvWide - now) > 0;
-  const int to = (g_dvMode == 1 ? 256 : g_dvMode == 2 ? 164 : w ? 256 : far) * 64;
+  // test54 (the driver: "the road view not too far, the map farther"): in the wide view the map tells what is far, the road what is near
+  const int to = (g_dvMode == 1 ? 256 : g_dvMode == 2 ? 164 : w ? 256 : g_wide && far < 208 ? 208 : far) * 64;
   u32 dt = now - g_dvCamT;
   if (!g_dvCamT || dt > 3000)
     g_dvCam1 = g_dvCam2 = to;  // not seen for a while: at once
@@ -188,6 +214,10 @@ void dvHigh(int dist, u32 now) {
     const int m = (dist >> 4) + 35 * 16 + more;
     to = to > m ? m : to;
     to = to < kLow ? kLow : to;
+  }
+  if (g_wide && !g_dvMode) {  // test54: 125 m of road at 30 km/h, 160 at 60, 210 at 100
+    const int most = 1520 + v * 18;
+    to = to > most ? most : to;
   }
   u32 dt = now - was;
   if (!was || dt > 3000)
@@ -301,6 +331,10 @@ Rgb dvBandCol(int s, u32 now) {  // light running along it
   int k = d * d >> 8;
   k = k * d >> 9;  // 0 .. 54
   k = g_look > 0 ? k * 3 >> 2 : k * 2;  // calmer: no steps across the way
+  if (wayNight() && !g_ovE) {  // a little more of the colour, not of white
+    const Rgb t = wayMix(Rgb{ 255, 255, 255 }, Rgb{ 226, 150, 62 });
+    return { (u8)(c.r + ((t.r - c.r) * k >> 8)), (u8)(c.g + ((t.g - c.g) * k >> 8)), (u8)(c.b + ((t.b - c.b) * k >> 8)) };
+  }
   return { (u8)(c.r + ((255 - c.r) * k >> 8)), (u8)(c.g + ((255 - c.g) * k >> 8)), (u8)(c.b + ((255 - c.b) * k >> 8)) };
 }
 bool dvSideRed(int s);
@@ -627,8 +661,9 @@ void dvAdd(int x, int z) {
 }
 int dvLen(int x, int z) {
   u32 v = (u32)(x * x) + (u32)(z * z), b = 1u << 30, o = 0;
-  while (b > v)
-    b >>= 2;
+  if (!v)
+    return 0;
+  b = 1u << ((31 - __builtin_clz(v)) & 30);
   for (; b; b >>= 2)
     if (v >= o + b)
       v -= o + b, o = (o >> 1) + b;
@@ -825,7 +860,9 @@ void dvPic(const Rp &p, bool left, u32 k) {  // a picture of a car at the camera
       rpDraw(p, 0, 0, k);
     return;
   }
-  const u8 *o = rpOpen(p, 1);
+  g_carKeep = false;
+  const u8 *o = rpOpen(p, 1), *pal = carPal(p.pal);
+  g_carKeep = true;
   const int inv = (int)hud::udiv(65536u * 16u, (u32)K);  // the picture's px a screen px x 4096
   const int px = left ? W - p.x - p.w : p.x;
   int x0 = (138 * 256 + 128 + ((px * 2 - W) * K >> 1)) >> 8, x1 = ((138 * 256 + 128 + (((px + p.w) * 2 - W) * K >> 1)) >> 8) + 1;
@@ -847,7 +884,7 @@ void dvPic(const Rp &p, bool left, u32 k) {  // a picture of a car at the camera
         u = left ? p.w - 1 - u : u;
         for (int j = 0; j < 4; j++)
           if (v[j] >= 0) {
-            const u8 *a = p.pal + o[v[j] + u] * 4;
+            const u8 *a = pal + o[v[j] + u] * 4;
             t[0] += a[0], t[1] += a[1], t[2] += a[2], t[3] += a[3];
           }
       }
@@ -980,6 +1017,11 @@ void dvBeams() {
     for (int x = 2; x < W - 2; x++) {
       if (y < 48 && x > 190 && g_w.on)
         break;  // the warning's second line
+      if (g_auDone && y > 76 && (x < 81 || x > W - 82)) {  // issue #41: the gauges are no part of the road: not darker by night
+        const int ax = x < 81 ? x - 40 : x - (W - 40), ay = y - 114;
+        if (ax * ax + ay * ay < 32 * 32)
+          continue;
+      }
       const int gx = ((x - 138) * 8 * inv >> 8) - (z > 0 ? z * sn >> 9 : 0);  // across, at that depth; the beam turns with the car
       int l = 0;
       if (bi)
@@ -997,10 +1039,19 @@ void dvBeams() {
       u8 *p = g_hud + (y * W + x) * 4;
       int dk = 128 - (l * 128 >> 8);
       const int blue = p[0] - p[2], red2 = p[2] - p[0];  // the way's light (blue, or red over the limit) stays as it is
-      const int own = blue > red2 ? blue : g_ovE || g_lkTo == 4 ? red2 : 0;
+      int own = blue > red2 ? blue : g_ovE || g_lkTo == 4 ? red2 : 0;
+      if (g_auK && g_ovE > 128) {  // the aurora: whatever is coloured
+        const int hi = p[0] > p[2] ? p[0] : p[2];
+        own = hi - (p[1] < hi ? p[1] : hi);
+        own = own > 40 ? own * 2 : own;
+      } else if (wayNight() && !g_ovE && red2 > 0) {  // the amber way: by its own colour, however bright
+        const int v = p[2], e0 = p[0] * kNightBand.r - kNightBand.b * v, e1 = p[1] * kNightBand.r - kNightBand.g * v;
+        const int e = (e0 < 0 ? -e0 : e0) + (e1 < 0 ? -e1 : e1);
+        own = v > 40 && x > 60 && x < 268 && y > 36 ? e < v * 53 ? v : e < v * 88 ? v / 2 : 0 : 0;
+      }
       back = own > 70 ? back / 4 : own > 30 ? back * (90 - own) / 75 : back;
       dk = own > 70 ? dk / 5 : own > 30 ? dk * (90 - own) / 75 : dk;
-      const int k = 256 - ((g_dvNight * dk >> 8) * soft >> 8), w = l * g_dvNight >> 8;
+      const int k = 256 - ((g_dvNight * dk >> 8) * soft >> 8), w = (wayNight() || g_auK ? l * (200 - (own > 200 ? 200 : own)) / 200 : l) * g_dvNight >> 8;  // our beams lie on the road, not on the way's light
       const int b = (p[0] * k >> 8) + (w * 42 >> 8), g = (p[1] * k >> 8) + (w * 49 >> 8), r = (p[2] * k >> 8) + (w * 52 >> 8) + (back * g_dvNight >> 10);
       p[0] = (u8)(b > 255 ? 255 : b), p[1] = (u8)(g > 255 ? 255 : g), p[2] = (u8)(r > 255 ? 255 : r);
     }
@@ -1024,8 +1075,108 @@ void dvPools() {  // the street lamps' light on the road, at night
       }
   }
 }
+// v2.0.2-test60 (the driver: "richer"): green, cyan, blue, violet and pink flow away from us, bent to and fro across the lane like a curtain, brighter and
+// darker in folds; a streak of light runs ahead on it every 2.4 s, and it glows over the lane's edges onto the road beside
+Rgb auHue(int h) {  // h of 1536
+  alignas(8) static const Rgb kAu[7] = { { 36, 240, 168 }, { 30, 206, 255 }, { 62, 112, 255 }, { 148, 72, 255 }, { 255, 72, 208 }, { 126, 92, 255 }, { 36, 240, 168 } };
+  const Rgb a = kAu[h >> 8], b = kAu[(h >> 8) + 1];
+  const int k = h & 255;
+  return Rgb{ (u8)(a.r + ((b.r - a.r) * k >> 8)), (u8)(a.g + ((b.g - a.g) * k >> 8)), (u8)(a.b + ((b.b - a.b) * k >> 8)) };
+}
+void auPaint(u32 now) {
+  if (g_ovE <= 128 || !g_auK) {
+    g_icX1 = 0;
+    return;
+  }
+  const int nk = 330 - (g_dvNight * 90 >> 8);  // by night deeper
+  const int run = 900 + (int)(now % 2400u) * 9;       // how far ahead the streak is
+  const int glow = g_auK * (g_ovE - 128) >> 7;
+  const int begin = (int)(now % 2400u) < 400 ? (int)(now % 2400u) * 256 / 400 : 256;
+  const int ix0 = g_icX0, ix1 = g_icX1, iy1 = g_icY1;
+  g_icX1 = 0;  // of this picture only
+  int l16 = 0, r16 = 0, dl = 0, dr = 0;  // its sides, 1/16 px, and how they go from row to row: no jags
+  for (int y = 14; y < 152; y++) {
+    const int up = y * 8 - g_dvHz;
+    int d = up > 8 ? (int)hud::udiv((u32)g_dvNum, (u32)up) : 40000;
+    d = d > 40000 ? 40000 : d;
+    // the words, their arrows and lines are as they are
+    const int end = y < 58 && g_w.on ? 160 : g_wdA[1] && y > 36 ? 212 : W, x0 = y < 34 ? (g_topX < end ? g_topX : end) : 17;
+    u8 *row = g_hud + y * W * 4;
+    int l = -1, r = -1;  // the lane in this row
+    const int i0 = y < iy1 ? ix0 : W, i1 = y < iy1 ? ix1 : W;  // the camera's icon and its limit: as they are
+    for (int x = x0; x < end; x++) {
+      if (x >= i0 && x < i1)
+        continue;
+      const u8 *p = row + x * 4;
+      if (p[2] - (p[0] < p[1] ? p[0] : p[1]) >= 64)
+        l = l < 0 ? x : l, r = x;
+    }
+    if (l >= 0 && y >= 60 && r16) {
+      const int nl = l16 + dl, nr = r16 + dr, el = l * 16 - nl, er = r * 16 - nr;
+      dl += (el > 32 ? 32 : el < -32 ? -32 : el) / 16, dr += (er > 32 ? 32 : er < -32 ? -32 : er) / 16;
+      l16 = nl + (el > 48 ? 48 : el < -48 ? -48 : el) / 4, r16 = nr + (er > 48 ? 48 : er < -48 ? -48 : er) / 4;
+      l = l16 >> 4, r = r16 >> 4;
+      l = l < x0 ? x0 : l, r = r >= end ? end - 1 : r;
+    } else if (l >= 0)
+      l16 = l * 16, r16 = r * 16;
+    if (r <= l)
+      l = r = -1;
+    const int wide = r - l + 1, inv = l < 0 ? 0 : (int)hud::udiv(65536u, (u32)wide);
+    const int far = (int)((u32)d / 6u), t4 = (int)(now / 3u);
+    const int sway = hud::isin((int)(((u32)d / 40u + now / 14u) % 360u));                       // -1024 .. 1024
+    const int fold0 = (int)(((u32)d / 22u + 7200u - now / 9u % 7200u) % 360u);
+    int sd = d - run;
+    sd = sd < 0 ? -sd : sd;
+    const int streak = sd < 1500 ? ((1500 - sd) * 190 / 1500) * begin >> 8 : 0;
+    for (int x = x0; x < end; x++) {
+      if (x >= i0 && x < i1)
+        continue;
+      u8 *p = row + x * 4;
+      const int mn = p[0] < p[1] ? p[0] : p[1], s = p[2] - mn;
+      if (s < 12)
+        continue;
+      const int u = l < 0 ? 128 : x < l ? 0 : x > r ? 255 : (x - l) * inv >> 8;  // across the lane, of 256
+      const int h = (far + t4 + (sway * (u - 128) >> 9) + 1536) % 1536;
+      const Rgb c = auHue(h);
+      const int fa = fold0 + u * 5 / 4, fold = hud::isin(fa >= 360 ? fa - 360 : fa);
+      int q = s * nk >> 8;
+      q = q * (214 + (fold * 66 >> 10)) >> 8;
+      q = q > 300 ? 300 : q;
+      const int e = u < 128 ? u : 255 - u, w = streak * (e > 64 ? 256 : e * 4) >> 8;  // the streak in the lane's middle
+      const int v[3] = { mn + (c.b * q >> 8), mn + (c.g * q >> 8), mn + (c.r * q >> 8) };
+      for (int i = 0; i < 3; i++) {
+        int n = v[i] > 255 ? 255 : v[i];
+        n += (255 - n) * w >> 9;
+        p[i] = (u8)(p[i] + ((n - p[i]) * g_auK >> 8));
+      }
+    }
+    if (wide >= 5 && y >= 36) {  // its light beside it
+      const int R = 3 + wide * 3 / 10, iv = (int)hud::udiv(65536u, (u32)R);
+      const int ff = y > 138 ? (152 - y) * 18 : 256;
+      for (int sgn = -1; sgn <= 1; sgn += 2) {
+        const Rgb c = auHue((far + t4 + (sway * sgn >> 2) + 1536) % 1536);
+        for (int k = 1; k < R; k++) {
+          const int x = sgn < 0 ? l - k : r + k;
+          if (x < x0 || x >= end || (x >= i0 && x < i1))
+            break;
+          const int e = 256 - (k * iv >> 8), a = ((e * e >> 8) * glow >> 8) * (ff > 256 ? 256 : ff) >> 8;
+          u8 *p = row + x * 4;
+          const int b[3] = { c.b, c.g, c.r };
+          for (int i = 0; i < 3; i++) {
+            const int n = p[i] + (b[i] * a * 5 >> 11);
+            p[i] = (u8)(n > 255 ? 255 : n);
+          }
+        }
+      }
+    }
+  }
+}
 void dvCar(u32 now) {  // a car beside while its mirror's lamp is lit (the blind spot's warning), then ours with its lamps
+  if (!g_auDone)
+    auPaint(now);
   dvBeams(), dvPools();
+  g_lodKind = (g_auDone ? 3 : wideNow(false) ? 2 : 1) + (g_auK && g_ovE > 128 ? 4 : 0);
+  g_auDone = false;
   dvShadow();
   dvSignal(false);
   dvHazard();
@@ -1065,11 +1216,18 @@ void dvCar(u32 now) {  // a car beside while its mirror's lamp is lit (the blind
 }
 int dvWarnSides(u32 now) { return g_blKind == kBlDrive ? (blindLamp(0, now) ? 1 : 0) | (blindLamp(1, now) ? 2 : 0) : 0; }
 // the sport gauges at both sides, the engine speed over the right one
+void auPaint(u32 now);
+int luxT(int x, int base, const char *t, int z, Rgb c, int maxW);  // nexthudwide.h
+int luxW(const char *t, int z);
+void luxMetal(int x0, int y0, int x1, int y1);
+extern const Rgb kLxLab, kLxW;
+void ringSeg(int cx, int cy, int ri, int ro, int a, int b, Rgb c, u32 a16);
 void dvGauges(u32 now) {
+  auPaint(now), g_auDone = true;
   extern int g_rpm, g_torque;
   extern bool g_torqueOk;
   const ModeLook ml = modeLook();
-  alignas(8) const Rgb grey = { 140, 146, 156 }, black = { 0, 0, 0 };
+  alignas(8) const Rgb black = { 0, 0, 0 };
   const int target = g_rpm > 0 ? (g_rpm > 9999 ? 9999 : g_rpm) : 0;
   g_rpmShown += (target - g_rpmShown) * 96 >> 8;
   if (target - g_rpmShown < 30 && g_rpmShown - target < 30)
@@ -1078,56 +1236,53 @@ void dvGauges(u32 now) {
     g_fastUntil = now + 400, g_heavy = true;
   if (g_rpmShown >= g_rpmPeak || now - g_rpmPeakT > 1000)
     g_rpmPeak = g_rpmShown, g_rpmPeakT = now;
-  const int lx = 40, rx = W - 40, ly = 114, r = 26;
-  for (int y = ly - 33; y <= ly + 33; y++)  // the road's edges out of their way
+  // v2.0.3 (issue #41: "the rpm's figures too small, hard to see"; of seven designs the driver chose the fine arc): an arc open below that fills with
+  // light, a white mark at its end, the figure in it, the gear in its gap. The driver: "their size as it was, only easy to see": the rings' and the
+  // figures' old size, pure white on black
+  const int lx = 40, rx = W - 40, cy = 114;
+  for (int y = cy - 33; y <= cy + 33; y++)  // the road's edges out of their way
     for (int x = -33; x <= 33; x++) {
-      const int d = x * x + (y - ly) * (y - ly);
+      const int d = x * x + (y - cy) * (y - cy);
       if (d < 33 * 33) {
         const u32 k = d < 28 * 28 ? 256 : (u32)(33 * 33 - d) * 256 / 305;
         blend256(lx + x, y, black, k), blend256(rx + x, y, black, k);
       }
     }
   const bool shift = rpmEq(g_rpmShown) >= 6000, flash = shift && ((now / 100) & 1);
-  if (g_torqueOk) {
-    const int tq = g_torque < 0 ? 0 : g_torque > 500 ? 500 : g_torque;
-    ringGauge(lx, ly, r, tq * 30 * 16 / 500, -1, false, false, ml);
-    alignas(8) char ts[8];
-    snprintf(ts, sizeof ts, "%d", g_torque > 9999 ? 9999 : g_torque < -999 ? -999 : g_torque);
-    g_tz = 12;
-    textCentre(kSmall, lx, ly - 19, ts, kWhite, 46);
-    textCentre(kSmall, lx, ly - 4, "Nm", grey, 46);
-    g_tz = 16;
-  }
-  const int pk = rpmEq(g_rpmPeak) >= 7000 ? 29 : rpmEq(g_rpmPeak) * 30 / 7000;
-  ringGauge(rx, ly, r, rr2(g_rpmShown) * 30 * 16 / 7000, pk, true, flash, ml);
-  if (g_gear != '-') {
-    const bool dn = g_gear >= '1' && g_gear <= '8';
-    alignas(8) char gs[4] = { gearLetter(), dn ? g_gear : (char)0, 0, 0 };
-    textCentre(kSmall, rx, ly - 14, gs, ml.b, 46);
-  }
-  alignas(8) char rs[8];
-  snprintf(rs, sizeof rs, "%d", g_rpmShown);
-  g_tz = 13;
-  textCentre(kSmall, rx, ly - 49, rs, shift ? Rgb{ 255, 60, 60 } : kWhite, 60);
-  g_tz = 16;
-}
-void dvGear(int x, int y) {  // D3, right against x
-  if (g_gear == '-')
-    return;
-  const bool dn = g_gear >= '1' && g_gear <= '8';
-  alignas(8) char gs[4] = { gearLetter(), dn ? g_gear : (char)0, 0, 0 };
-  const int x0 = x - textWidth(kSmall, gs);
-  if (y > 20)  // v2.0-test20: on a route it stands over the road: the way's light, the cars dimmed softly behind it
-    for (int j = y - 6; j < y + 24; j++)
-      for (int i = 0; i < x + 14; i++) {
-        const int a = i > x + 1 ? i - x - 1 : 0, b = j < y ? y - j : j > y + 17 ? j - y - 17 : 0, d = a * 20 > b * 40 ? a * 20 : b * 40;
-        if (d < 256)
-          for (int c = 0; c < 3; c++) {
-            u8 &q = g_hud[(j * W + i) * 4 + c];
-            q = (u8)(q * d >> 8);
-          }
+  const Rgb ac = nightOn() ? Rgb{ 255, 142, 80 } : ml.b, track = { 62, 68, 80 };
+  alignas(8) char q[8];
+  for (int s = g_torqueOk ? 0 : 1; s < 2; s++) {
+    const int cx = s ? rx : lx, v = s ? rr2(g_rpmShown) : g_torque < 0 ? 0 : g_torque > 500 ? 500 : g_torque;
+    const int f = s ? v * 256 / 7000 : v * 256 / 500, pk = s ? rr2(g_rpmPeak) * 256 / 7000 : 0;  // of 256
+    for (int i = 0; i < 48; i++) {
+      const int a = 150 + i * 5, u = i * 256 / 48;
+      ringSeg(cx, cy, 24, 26, a, a + 5, track, 8);
+      if (u < f) {
+        const Rgb c = !s ? ac : flash ? kWhite : u >= 220 ? Rgb{ 255, 58, 50 } : u >= 175 ? Rgb{ 255, 176, 52 } : ac;  // 4800, 6000 of 7000
+        ringSeg(cx, cy, 23, 26, a, a + 5, c, 16), ringSeg(cx, cy, 26, 29, a, a + 5, c, 4);
       }
-  text(kSmall, x0, y, gs, Rgb{ 120, 200, 255 });
+    }
+    if (pk > f + 8) {  // the highest of the last second
+      const int e = 150 + (pk * 240 >> 8);
+      ringSeg(cx, cy, 23, 27, e - 2, e + 2, ac, 12);
+    }
+    if (f > 2) {
+      const int e = 150 + (f * 240 >> 8);
+      ringSeg(cx, cy, 23, 29, e - 3, e + 3, kWhite, 16);
+    }
+    snprintf(q, sizeof q, "%d", s ? g_rpmShown : tqShown(g_torque > 9999 ? 9999 : g_torque < -999 ? -999 : g_torque));
+    const int z = s ? 13 : 12;
+    luxT(cx - luxW(q, z) / 2, 118, q, z, s && shift ? Rgb{ 255, 70, 60 } : kWhite, 0);
+  }
+  if (g_torqueOk)
+    luxT(lx - luxW(tqUnit(), 9) / 2, 130, tqUnit(), 9, Rgb{ 178, 186, 200 }, 0);
+  if (g_gear != '-') {
+    alignas(8) char l[2] = { gearLetter(), 0 }, n[2] = { g_gear >= '1' && g_gear <= '8' ? g_gear : (char)0, 0 };
+    const int z = n[0] ? 9 : 12, w1 = luxW(l, z), x = rx - (w1 + (n[0] ? luxW(n, 13) + 2 : 0)) / 2;
+    luxT(x, 133, l, z, n[0] ? Rgb{ 178, 186, 200 } : kWhite, 0);
+    if (n[0])
+      luxT(x + w1 + 2, 133, n, 13, kWhite, 0);
+  }
 }
 // v1.8-test32 (the driver: "the opening's end and the view's start do not quite meet"): the opening ended on its own wide lane under a lower horizon,
 // and the next picture was another road at once. Now the view fades in over the opening's last picture in 0.8 s, our car in its place; the same
@@ -1247,8 +1402,7 @@ void dvFirst(u32 now, bool gear) {  // called once the first real road is drawn:
   memcpy(keep, g_hud, sizeof keep);
   clear();
   dvCar(now);
-  if (gear)
-    dvGear(265, 4);
+  (void)gear;
   memcpy(g_dvOld, g_hud, sizeof g_dvOld);
   memcpy(g_hud, keep, sizeof keep);
   g_dvFirst = true;
@@ -1257,6 +1411,7 @@ void dvIdle0(const State &st, const Info &in, u32 now) {
   g_dvPaint = false;
   dvMove(now);
   dvSky(64, now);
+  mpTrue();
   laneRead(now), placeStep(st, now);
   dvOpenStep(now);
   g_dvMap = false;
@@ -1313,11 +1468,11 @@ void dvIdle0(const State &st, const Info &in, u32 now) {
   if (gauges)
     dvGauges(now);
   dvCar(now);
-  if (!warnLine(12, 210, 4)) {
+  if (!warnLine(12, 246, 4)) {
   // v1.8-test15 (the driver): the whole HUD for the road: no date, no song
   }
   if (!gauges)
-    dvGear(265, 4);
+    luxGear(0, 265);  // v2.0.3: back, D small and its number large (nexthudwide.h)
   if (first)
     dvFirst(now, !gauges);
 }
@@ -1350,6 +1505,7 @@ void dvRoute0(const State &st, u32 now, bool known, int turn, int dm, int n, con
   // v1.8: a U-turn and a roundabout on the road itself
   const bool lht = st.side == 1, ut = near && !known && (st.type == 4 || st.type == 18 || st.type == 26 || (st.type < 6 && am == 0 && (st.angle >= 160 || st.angle <= -160)));
   const bool rb = near && !known && (st.type == 6 || st.type == 7 || st.type == 19 || (st.type >= 28 && st.type <= 46));
+  mpTrue();
   laneRead(now), placeStep(st, now);
   g_dvMap = false;
   const bool onMap = mpRoute(st, now, known, turn, dm, n, take, li, ut);
@@ -1587,9 +1743,7 @@ void dvIntro(u32 &seq, const State &st, const Info &in) {
         memcpy(keep, g_hud, sizeof keep);
         clear();
         const u32 fast = g_fastUntil;
-        warnLine(12, 210, 4);  // v1.8-test15: no date / song lines in the drive view
-        if (!gaugesOn(in))
-          dvGear(265, 4);
+        warnLine(12, 246, 4);  // v1.8-test15: no date / song lines in the drive view
         g_fastUntil = fast;
         memcpy(text, g_hud, sizeof text);
         memcpy(g_hud, keep, sizeof keep);

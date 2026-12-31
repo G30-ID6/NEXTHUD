@@ -56,14 +56,20 @@ inline int icos(int d) {
 }
 // a / b for a >= 0, b > 0, by shift and subtract: clang turns a counting loop back into a division (__aeabi_uidiv, not in the head
 // unit's libc). All 31 bits: addLaneGlyph divides w * 1024.
+// v2.0.2-test58: the first bits of the quotient that can only be 0 are not walked through (31 steps each until now; the drive view's real roads
+// divide thousands of times a picture). The same results
 inline int udiv(int a, int b) {
-  unsigned q = 0, r = 0;
-  for (int i = 30; i >= 0; i--) {
-    r = (r << 1) | (((unsigned)a >> i) & 1u);
-    if (r >= (unsigned)b) {
-      r -= (unsigned)b;
-      q |= 1u << i;
-    }
+  unsigned n = (unsigned)a & 0x7fffffffu, d = (unsigned)b, q = 0;
+  if (!d)
+    return 0x7fffffff;
+  if (n < d)
+    return 0;
+  int s = __builtin_clz(d) - __builtin_clz(n);
+  d <<= s;
+  for (; s >= 0; s--, d >>= 1) {
+    q <<= 1;
+    if (n >= d)
+      n -= d, q |= 1u;
   }
   return (int)q;
 }
@@ -1242,13 +1248,17 @@ const u32 kTinyHole = 12;          // square units
 const int kGEps = 2;               // cells (half a unit)
 const u32 kLoopMax = 2048;  // corners of a traced edge (the largest arrow: about 1600); longer: 1.4.8's join
 inline u32 udiv32(u32 a, u32 b) {  // b > 0
-  u32 q = 0, r = 0;
-  for (int i = 31; i >= 0; i--) {
-    r = (r << 1) | ((a >> i) & 1u);
-    if (r >= b) {
-      r -= b;
-      q |= 1u << i;
-    }
+  u32 q = 0;
+  if (!b)
+    return 0xffffffffu;
+  if (a < b)
+    return 0;
+  int s = __builtin_clz(b) - __builtin_clz(a);
+  b <<= s;
+  for (; s >= 0; s--, b >>= 1) {
+    q <<= 1;
+    if (a >= b)
+      a -= b, q |= 1u;
   }
   return q;
 }

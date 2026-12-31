@@ -50,6 +50,10 @@ alignas(8) int g_mpBad = 0, g_mpSwitch = 0, g_mpFixLa = 0, g_mpFixLo = 0, g_mpFi
 alignas(8) int g_mpExit = 0;  // 1 out at the right, -1 at the left
 alignas(8) u32 g_mpExitT = 0;
 alignas(8) int g_mpHold = 0, g_mpHoldDash = 0;  // on the road beside: which side it lies; the dashes seen since at the main road's side
+// v2.0-test28 (the film of 2026-12-29 16:36:03): into the pocket for turning right, a street behind the guard rail beside it: taken for the road beside,
+// 4 s of a road with one lane. Only where a road does leave ours at that side: how far ago the last one was passed (cm), 0 left, 1 right
+alignas(8) int g_mpFork[2] = { 1 << 28, 1 << 28 };
+alignas(8) u32 g_mpForkT = 0;
 alignas(8) u32 g_mpT = 0, g_mpFixT = 0, g_mpGoodT = 0, g_mpDrawAvg = 0;
 alignas(8) bool g_mpLite = false;
 // what the route asks: the turn (degrees) at g_mpTs along the way; its junction once found
@@ -602,7 +606,7 @@ void mpAgain() {
 }
 void mpAhead() {
   // 160 m; v2.0-test15: to the turn asked for and 50 m on
-  const int far = g_mpAsk && !g_mpAskRing && g_mpTs + 12800 > g_mpS + 40960 ? (g_mpTs > g_mpS + 260000 ? g_mpS + 260000 : g_mpTs) + 12800 + ((g_mpTs - g_mpS) >> 4) : g_mpS + 40960;
+  const int far = g_mpAsk && !g_mpAskRing && g_mpTs + 12800 > g_mpS + 40960 ? (g_mpTs > g_mpS + 260000 ? g_mpS + 260000 : g_mpTs) + (g_wide ? 51200 : 12800) + ((g_mpTs - g_mpS) >> 4) : g_mpS + (g_wide ? 204800 : 40960);  // test54: the wide view's map: 800 m, and 200 m past the turn
   const int keep = g_mpNv;
   const bool seen = g_mpGot;
   if (seen && g_mpGs <= g_mpV[keep - 1].s) {  // its junction is reached: the way on from it as it is
@@ -621,7 +625,7 @@ void mpAhead() {
   int best = 0x7fffffff, bs = -1, bx = 0, by = 0;
   // 25 m and an eighth of the way; v1.8-test19: near and still not found (2026-12-27: a left turn at a junction the map has): 45 m, 48 degrees
   const bool wide = g_mpTs - g_mpS < 28160;
-  const int tol = (wide ? 11520 : 6400) + ((g_mpTs - g_mpS) >> 3);
+  const int tol = (wide ? 11520 : 6400) + ((g_mpTs - g_mpS) * 3 >> 6);  // v2.0.2-test48: a twentieth of the way (an eighth until now: a junction 80 m before the right one)
   for (int k = keep > 1 ? keep - 1 : 1; k < g_mpNv; k++) {
     const MpV &v = g_mpV[k];
     int off = v.s - g_mpTs;
@@ -914,11 +918,67 @@ void tunStep(const State &st, bool own, u32 now) {
       mpLoad(ty, tx), was = g_mpS;
   }
 }
+// roads that begin at ours and leave it at a side, going our way: passed within the last 300 m? (x, y the car, ux, uy its way x 4096)
+void mpForks(int x, int y, int ux, int uy, int v, u32 now) {
+  const u32 dt = g_mpForkT && now - g_mpForkT < 5000 ? now - g_mpForkT : 0;
+  g_mpForkT = now;
+  const int on = (int)hud::udiv((u32)(v > 0 ? v : 0) * dt, 36u);
+  for (int k = 0; k < 2; k++)
+    if (g_mpFork[k] < 1 << 27)
+      g_mpFork[k] += on;
+  const int ly = g_mpR[g_mpV[mpAt(g_mpS) + 1].r].ly;
+  for (int q = 0; q < g_mpNr; q++) {
+    const MpRoad &w = g_mpR[q];
+    if (w.np < 2 || w.ly != ly || x < w.x0 - 8000 || x > w.x1 + 8000 || y < w.y0 - 8000 || y > w.y1 + 8000)
+      continue;
+    for (int e = 0; e < (w.ow ? 1 : 2); e++) {
+      const int a = e ? w.first + w.np - 1 : w.first, st = e ? -1 : 1;
+      const int px = g_mpX[a] - x, py = g_mpY[a] - y;
+      if (px > 8000 || px < -8000 || py > 8000 || py < -8000)
+        continue;
+      const int al = (px * (ux >> 2) + py * (uy >> 2)) >> 10, lat = (px * (uy >> 2) - py * (ux >> 2)) >> 10;
+      if (al > 7680 || al < -7680 || lat > 1152 || lat < -1152)
+        continue;
+      int b = a;
+      for (int k = 1; k < w.np; k++) {  // 40 m on, or its end
+        b = a + k * st;
+        const int gx = g_mpX[b] - g_mpX[a], gy = g_mpY[b] - g_mpY[a];
+        if (gx > 10240 || gx < -10240 || gy > 10240 || gy < -10240)
+          break;
+      }
+      int gx = g_mpX[b] - g_mpX[a], gy = g_mpY[b] - g_mpY[a];
+      gx = gx > 120000 ? 120000 : gx < -120000 ? -120000 : gx, gy = gy > 120000 ? 120000 : gy < -120000 ? -120000 : gy;
+      const int fw = (gx * (ux >> 2) + gy * (uy >> 2)) >> 10, sd = (gx * (uy >> 2) - gy * (ux >> 2)) >> 10;
+      if (fw < 2048 || (sd < 512 && sd > -512) || (sd < 0 ? -sd : sd) > fw)
+        continue;
+      bool ours = false;
+      for (int k = 0; k < g_mpNv && !ours; k++)
+        ours = g_mpV[k].r == q;
+      if (!ours)
+        g_mpFork[sd > 0] = 0;
+    }
+  }
+}
 // where the car is now: each new fix, the speed in between. true: on a road of the map
 extern bool g_dvFade;
+void mpForks(int x, int y, int ux, int uy, int v, u32 now);
 void mpWidenAgain();
 alignas(8) bool g_mpJump = false;  // v2.0-test20: found on another road or 40 m off: the new picture straight, faded in over the old one
+// v2.0.3 (the driver: "tell the turn a little earlier"): on a route the whole picture runs ahead of where we are: 9 m and 0.2 s of the way. Our place itself
+// (the roads found, the steering wheel) stays the true one: put on for the drawing alone, off again before anything is worked out
+alignas(8) int g_mpLead = 0, g_mpLeadOn = 0;  // how far now; what g_mpS has of it now
+void mpTrue() { g_mpS -= g_mpLeadOn, g_mpLeadOn = 0; }
+void mpLeadStep(bool route) {  // it grows and goes with the way driven: a quarter of it, no jump
+  alignas(8) static int was = 0;
+  const int go = g_mpS - was, want = route ? 2304 + (g_carSpeed > 0 ? g_carSpeed * 14 : 0) : 0;
+  was = g_mpS;
+  if (go <= 0 || go > 12800)
+    return;
+  const int most = (go >> 2) + 1, d = want - g_mpLead;
+  g_mpLead += d > most ? most : d < -most ? -most : d;
+}
 bool mpMove(const State &st, u32 now) {
+  mpTrue();
   if (!mpOpen(now))
     return false;
   const u32 dt = g_mpT ? (now - g_mpT > 1000 ? 1000 : now - g_mpT) : 0;
@@ -1000,8 +1060,12 @@ bool mpMove(const State &st, u32 now) {
       x += on * ux >> 12, y += on * uy >> 12;
     }
     if (dir)  // v1.8-test19 (the driver: "the junction a little farther than it is"): the aerial is on the roof's back; 3 m to the bumper
-      x += 768 * ux >> 12, y += 768 * uy >> 12;
+      x += 1792 * ux >> 12, y += 1792 * uy >> 12;  // v2.0.3: 7 m, as until test59: 13 and 16 m (test60, 62) had us past a junction before the wheel turned: without a
+       // route the picture went straight on for 2 s, or took another road (the drive of 2026-12-30 16:46). A route's turn comes earlier by g_mpLead
+       // v2.0.2-test48: 4 m more (the drive of 2026-12-30: still 6 .. 9 m behind at a turn)
     int err = 0, off = -1, r = -1, i = 0, d = 1, sc = -1;
+    if (g_mpOn && dir)
+      mpForks(x, y, ux, uy, v, now);
     if (g_mpOn && dir && now - g_stTook > 1500) {
       // onto our own way first: within 60 m of where we think we are
       int best = 0x7fffffff, bs = 0, side = 0, along = 0;  // side: the fix to the right of our way
@@ -1031,6 +1095,10 @@ bool mpMove(const State &st, u32 now) {
           g_mpHold = 0;
         else if (side * g_mpHold < 0 && off < 6400)
           best -= off, off = 0;
+      }
+      if (g_mpExit && !g_mpHold && g_mpFork[g_mpExit > 0] > 30000) {
+        logLine("LANE no road leaves ours there: a lane more, not the road beside");
+        g_mpExit = seen = 0;
       }
       if (g_mpExit && now - g_mpExitT < 9000 && !g_mpHold) {
         int o1 = 5632, r1 = -1, i1 = 0, d1 = 1, x1 = 0, y1 = 0;
@@ -1105,6 +1173,11 @@ bool mpMove(const State &st, u32 now) {
       g_mpOn = false;
   } else if (g_mpOn && g_mpV[g_mpNv - 1].s < g_mpS + 35840)
     mpAgain();
+  else if (g_mpOn && g_wide && !g_mpAsk && g_mpV[g_mpNv - 1].s < g_mpS + 168000) {  // test54: for the map beside: at most every 60 m
+    alignas(8) static int at = 0;
+    if (g_mpS < at || g_mpS > at + 15360)
+      at = g_mpS, mpAgain(), at = g_mpS;
+  }
   alignas(8) static int wy = -1, wx = -1;
   if (wy != g_mpTy || wx != g_mpTx)
     wy = g_mpTy, wx = g_mpTx, mpWidenAgain();
@@ -1893,6 +1966,14 @@ void mpTrees(const short *pick, const int *from, int np) {
       mpTree(w[i].x, w[i].z);
 }
 alignas(8) int g_mpSn = 0, g_mpCs = 4096;  // v2.0-test10: how far the car is turned in the view (to the right, x 4096): the camera looks along the car, not the view
+void mpReal(int x, int z, int &vx, int &vz) {  // test44: x to the right, z ahead of us: its place in the view (which looks along the road, not as we stand)
+  vx = (x * g_mpCs >> 12) + (z * g_mpSn >> 12), vz = (((z * g_mpCs >> 12) - (x * g_mpSn >> 12)) >> 1) + 300;  // the view begins 2.35 m behind the car's place
+}
+void mpFwd(int x, int y, int &vx, int &vz) { mpTo(x, y, vx, vz); }
+int mpTile() { return g_mpTy * 4096 + g_mpTx; }
+void mpBack(int vx, int vz, int &x, int &y) {  // a place of the view on the map
+  x = g_mpW.x + (vx * g_mpW.hy >> 12) + (vz * g_mpW.hx >> 11), y = g_mpW.y - (vx * g_mpW.hx >> 12) + (vz * g_mpW.hy >> 11);
+}
 void bpFind();
 void bpOver(bool shade);
 void bpDraw(u32 now);
@@ -1924,7 +2005,14 @@ void mpDraw(const State &st, u32 now, bool band, int n, const bool *take) {
       wide = g_mpV[k].s > g_mpS - 2560 && (r.ring || g_mpJ[r.first + g_mpV[k].i]);
     }
     dvCam(now, wide);
-    const bool turn = band && g_mpGot && g_mpAsk && !g_mpAskRing && g_mpGs > g_mpS;
+    bool turn = band && g_mpGot && g_mpAsk && !g_mpAskRing && g_mpGs > g_mpS;
+    if (g_wide && !g_dvMode) {  // test54: the turn on the road from 330 m on (further away it is in the map beside: its line lay in the top words)
+      alignas(8) static bool was = false;
+      turn = turn && g_mpGs - g_mpS < (was ? 86000 : 84480);
+      if (turn != was)
+        g_dvFade = true;
+      was = turn;
+    }
     dvHigh(turn ? g_mpGs - g_mpS : -1, now);
     g_hiJ = turn ? (g_mpGs - g_mpS) >> 1 : 0;
   }
@@ -2349,10 +2437,14 @@ bool mpIdle(const State &st, u32 now) {
     g_mpGot = false, mpLaneAgain();
   if (g_openMap)
     return false;
+  mpLeadStep(false);
+  g_mpS += g_mpLead, g_mpLeadOn = g_mpLead;
   mpDraw(st, now, false, 0, 0);
   return true;
 }
 // a route: its next turn on the real road. false: not on the map, or its junction not found on it (near): the drawn one instead
+alignas(8) int g_leadBy = 0;  // v2.0.3: and by how much it was made less to tell the turn earlier (leadM): not where the junction is looked for
+alignas(8) int g_pullM = 0;  // v2.0.2-test48: by how much the distance shown is less than the navigation's
 bool mpRoute(const State &st, u32 now, bool known, int turn, int dm, int n, const bool *take, int li, bool ut) {
   const bool ring = !known && (st.type == 6 || st.type == 7 || st.type == 19 || (st.type >= 28 && st.type <= 46));
   if (g_dvPlace)
@@ -2361,10 +2453,40 @@ bool mpRoute(const State &st, u32 now, bool known, int turn, int dm, int n, cons
     mpMove(st, now);
     return false;
   }
-  const bool ask = dm >= 0 && dm <= (ring ? 220 : 1050) && ((known && turn) || ring);
+  bool ask = dm >= 0 && dm <= (ring ? 220 : 1050) && ((known && turn) || ring);
+  const bool told = ask;
   int t = ring ? (st.type == 19 ? 180 : st.angle) : turn;
-  const int key = ask ? (st.type * 977 + t * 31 + 1) : 0;
+  int key = ask ? (st.type * 977 + t * 31 + 1) : 0;
+  // v2.0.3: our place runs some 16 m ahead, the navigation some 2 s behind: the turn made (and the road under us taken anew by the wheel), it
+  // still told "right, 0 m", its junction was no longer there, and the plain drawn turn came for a second or two after the turn: made is made, until
+  // it tells another one or a distance that grows
+  alignas(8) static int made = 0, madeDm = 0;
+  if (made && (key != made || dm > madeDm + 30))
+    made = 0;
+  if (made)
+    madeDm = dm < madeDm ? dm : madeDm;
+  alignas(8) static u32 atIt = 0;  // when its junction was last within 10 m, or behind us
+  if (!key || key != g_mpKey)
+    atIt = g_mpKey > 0 || !key ? 0 : atIt;
+  else if (g_mpGot && g_mpAsk && !g_mpAskRing && dm < 60 && g_mpGs - g_mpS < 2560)
+    atIt = now | 1;
   laneNo(st, now);
+  // v2.0.2-test48 (the film of 2026-12-30, 16:39 .. 16:41: "the lanes are not recognised"): the navigation told the junction's three and four lanes from
+  // 2.4 km on, and the road under us was drawn with them: two there. Its lanes only once near (8 s and 60 m), or where they are as many as the
+  // road has; until then the road as it is, and over to the outer lane where only that one goes our way
+  alignas(8) static bool wasFar = false;
+  int side = 0, ways = 0;
+  if (n > 0 && g_mpOn && g_mpNv > 1) {
+    const MpV &v = g_mpV[mpAt(g_mpS) + 1];
+    ways = mpWays(g_mpR[v.r], v.d);
+    if (ways > 0 && ways != n && dm > (wasFar ? 0 : 20) + 60 + (g_carSpeed > 0 ? g_carSpeed * 9 / 4 : 0)) {
+      side = turn > 15 && take[n - 1] && !take[0] ? 1 : turn < -15 && take[0] && !take[n - 1] ? -1 : 2;
+      n = 0, li = -1;
+    }
+  }
+  if (wasFar && !side)
+    g_dvFade = true;
+  wasFar = side != 0;
   // the lane we are in, as the camera's lines told it, when the navigation counts as many as the map; the way goes over to the one to take
   const int here = n > 1 && g_lnNo >= 0 && g_lnOf == n ? g_lnNo : -1;
   int own = n > 0 ? li : -1, want = 0;
@@ -2376,6 +2498,8 @@ bool mpRoute(const State &st, u32 now, bool known, int turn, int dm, int n, cons
             want = m * k * kLw, got = 1;
     own = here;
   }
+  if ((side == 1 || side == -1) && dm < 600 && g_lnNo >= 0 && g_lnOf == ways && ways > 1)
+    want = ((side > 0 ? ways - 1 : 0) - g_lnNo) * kLw;
   g_lnShift = want;
   alignas(8) static int no = -1, of = 0;
   const bool ln = no != g_lnNo || of != g_lnOf;
@@ -2384,15 +2508,19 @@ bool mpRoute(const State &st, u32 now, bool known, int turn, int dm, int n, cons
   const bool on = mpMove(st, now);
   if (!on)
     return false;
-  const bool gone = g_mpGot && g_mpS > g_mpGs + 1280;
+  bool gone = g_mpGot && g_mpS > g_mpGs + 1280;
+  if (!made && gone && key && dm < 60)
+    made = key, madeDm = dm;
+  if (made && !g_mpGot)
+    ask = false, key = 0, gone = true;
   // v2.0-test14: the navigation's distance is as late as its places are: about a second of the way
-  const int ts = g_mpS + dm * 256 - (g_carSpeed > 0 ? g_carSpeed * 1000 / 14 : 0);
+  const int ts = g_mpS + ((dm > 0 ? dm + g_pullM : dm) + g_leadBy) * 256 - (g_carSpeed > 0 ? g_carSpeed * 1000 / 14 : 0);
   // asked anew: another turn, other lanes, or its junction still not found and 10 m further
   alignas(8) static int askedS = 0;
   if (key != g_mpKey || (ask && !g_mpGot && (g_mpS > askedS + (dm > 300 ? 7680 : 2560) || g_mpS < askedS)) ||
       // v2.0-test16: found from far away the navigation's distance is rough: looked at again every 60 m until 120 m before it
       (ask && g_mpGot && !gone && dm > 120 && g_mpS > askedS + 15360) ||
-      (ask && g_mpGot && !gone && dm < 180 && dm > 60 && (g_mpGs > ts + 11520 || g_mpGs < ts - 11520) && g_mpS > askedS + 7680)) {
+      (ask && g_mpGot && !gone && dm > 60 && (g_mpGs > ts + 7680 + dm * 12 || g_mpGs < ts - 7680 - dm * 12) && g_mpS > askedS + 7680)) {
     g_mpKey = key, askedS = g_mpS;
     g_mpAsk = ask, g_mpAskRing = ask && ring, g_mpTurn = t, g_mpTs = ts, g_mpGot = false;
     g_mpLanes = n, g_mpLane = own;
@@ -2401,8 +2529,15 @@ bool mpRoute(const State &st, u32 now, bool known, int turn, int dm, int n, cons
     g_mpLanes = n, g_mpLane = own;
     mpLaneAgain();
   }
-  if (ask && !g_mpGot && !gone && dm < 110)
-    return false;
+  if (ask && !g_mpGot && !gone && dm < 110) {
+    if (!atIt || now - atIt > 6000 || dm >= 60)
+      return false;
+    made = key, madeDm = dm;
+    g_mpAsk = g_mpAskRing = false, g_mpKey = 0;
+    mpLaneAgain();
+  }
+  mpLeadStep(told);
+  g_mpS += g_mpLead, g_mpLeadOn = g_mpLead;
   mpDraw(st, now, dm >= 0 && st.have, n, take);  // v1.8-test19 (the driver): the way's light from far too
   return true;
 }

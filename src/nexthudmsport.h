@@ -78,7 +78,7 @@ void msPanel() {
   tls += (tl * 16 - tls) * 96 >> 8;
   tl = tls >> 4;
   alignas(8) char ts[8], rs[8], gs[4] = { 0, 0, 0, 0 };
-  snprintf(ts, sizeof ts, "%d", g_torque > 9999 ? 9999 : g_torque < -999 ? -999 : g_torque);
+  snprintf(ts, sizeof ts, "%d", tqShown(g_torque > 9999 ? 9999 : g_torque < -999 ? -999 : g_torque));
   if (g_rpm >= 0)
     snprintf(rs, sizeof rs, "%d", (g_rpmShown + 5) / 10 * 10);  // by tens: the last figure does not flicker
   else
@@ -93,7 +93,12 @@ void msPanel() {
   if (g_torqueOk) {
     msRing(36, 122, tl, false, false, false);
     textCentre(kSmall, 36, 100, ts, kWhite, 40);
-    msLabel(kMsLNm, kMsLNmW, 36, 131, kMsGrey);
+    if (g_us) {
+      g_tz = 10;
+      textCentre(kSmall, 36, 127, tqUnit(), kMsGrey, 40);
+      g_tz = 16;
+    } else
+      msLabel(kMsLNm, kMsLNmW, 36, 131, kMsGrey);
   }
   msRing(W - 36, 122, rl, true, shift, flash);
   if (gs[0])

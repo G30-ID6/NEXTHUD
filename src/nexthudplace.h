@@ -208,6 +208,7 @@ int laneStep(int m, int w, u32 now, bool &pend) {
   return n;
 }
 void laneVals(bool l, bool r, int yl, int yr, u32 now);
+alignas(8) u32 g_lnRT = 0;  // when the line at our right was seen last
 void laneTake(const u8 *b, u32 now) {      // a packet from its Ethernet head on (400 bytes)
   const u8 *p = b + 42;
   if (get32(p) != 0xd0248001 && get32(p += 4) != 0xd0248001)  // with a VLAN tag
@@ -280,6 +281,8 @@ void laneTake(const u8 *b, u32 now) {      // a packet from its Ethernet head on
         g_lkFull[s] += 256;
     }
   }
+  if (r)
+    g_lnRT = now ? now : 1;
   g_ldYel = l && (p[259] == 9 || p[259] == 11 || p[259] == 3);
   if (fresh)
     laneVals(l, r, yl, yr, now);
@@ -321,6 +324,9 @@ void laneVals(bool l, bool r, int yl, int yr, u32 now) {
 // v1.8-test30 (the driver: 80 km/h; first to be shown that the camera goes on as before): the camera counts its own lane messages, one in 246.9 ms.
 // Told every 30 s (asked: 10 s), asked for the vehicles or not, with the speed: how many it made (those our listener missed counted too), in what time, how
 // late the latest came. Listening only. One in 238 .. 242 ms by our clock, asked or not, 0 .. 75 km/h (2026-12-27). Asked and its pace 5 % off or a message 0.1 s late, twice in a row: the vehicles end for this start (nexthudcamq.h)
+// v2.0.2-test58 (the drive of 2026-12-31, 08:15:47: stopped for nothing): the lane messages are not the camera's pace: they come one in 0.3 .. 0.42 s on some
+// roads, asked or not, and its base message (0xd0228002, counted too) kept its 0.247 s all through it. So the base message is judged (boot.sh:
+// nexthud.cycle); the lanes only when it is not to be had, or when they come slower than one in 0.5 s
 extern u8 g_cqState;
 alignas(8) bool g_cwOff = false;
 struct CamWork {
@@ -328,34 +334,51 @@ struct CamWork {
   int v0, v1;
   bool ask, has;
 };
-alignas(8) CamWork g_cw;
-void camWorkEnd() {
-  CamWork &w = g_cw;
+alignas(8) CamWork g_cw, g_cy;  // the lanes, the base message
+alignas(8) u32 g_cyT = 0;  // the base message last heard
+void camWorkEnd(CamWork &w, u32 now) {
   const u32 n = w.c - w.c0, ms = w.t - w.t0;
   if (w.has && n >= 20) {
     const u32 per = hud::udiv(ms * 10, n);  // 0.1 ms
     alignas(8) char m[200];
-    snprintf(m, sizeof m, "CAMW %s %d..%d km/h: %u made in %u ms, one in %u.%u ms, heard %u, latest %u us late", w.ask ? "ASKED" : "not asked", w.v0, w.v1, n, ms,
+    snprintf(m, sizeof m, "CAMW %s %s %d..%d km/h: %u made in %u ms, one in %u.%u ms, heard %u, latest %u us late", &w == &g_cy ? "base" : "lanes", w.ask ? "ASKED" : "not asked", w.v0, w.v1, n, ms,
              per / 10, per % 10, w.heard, w.late);
     logLine(m);
-    alignas(8) static int bad = 0;
+    alignas(8) static int bad = 0, badL = 0;
+    const bool off = per > 2530 || per < 2290 || w.late > 100000;
     if (w.ask && ms >= 9000) {
-      bad = per > 2530 || per < 2290 || w.late > 100000 ? bad + 1 : 0;
-      g_cwOff = bad >= 2;
+      if (&w == &g_cy)
+        bad = off ? bad + 1 : 0;
+      else
+        badL = (g_cyT && now - g_cyT < 3000 ? per > 5000 : off) ? badL + 1 : 0;
+      if (bad >= 2 || badL >= 2)
+        g_cwOff = true;
     }
   }
   w.has = false;
 }
+void camWorkAdd(CamWork &w, u32 c, u32 us, u32 now);
 void camWork(const u8 *r, u32 now) {  // a record's first 80 bytes
-  CamWork &w = g_cw;
   const u8 *p = r + 16 + 42;
   if (get32(p) != 0xd0248001 && get32(p += 4) != 0xd0248001)
     return;
-  const u32 c = get32(p + 16), us = (u32)(r[4] | r[5] << 8 | r[6] << 16);
+  camWorkAdd(g_cw, get32(p + 16), (u32)(r[4] | r[5] << 8 | r[6] << 16), now);
+}
+void camBase(const u8 *r, u32 now) {  // the same of the base message: its counter has 16 bits
+  const u8 *p = r + 16 + 42;
+  if (get32(p) != 0xd0228002 && get32(p += 4) != 0xd0228002)
+    return;
+  alignas(8) static u32 all = 0;
+  const u32 c16 = (u32)(p[18] << 8 | p[19]);
+  all += (c16 - all) & 0xffff;
+  g_cyT = now ? now : 1;
+  camWorkAdd(g_cy, all, (u32)(r[4] | r[5] << 8 | r[6] << 16), now);
+}
+void camWorkAdd(CamWork &w, u32 c, u32 us, u32 now) {
   const int v = g_carSpeed > 0 ? g_carSpeed : 0;
   const bool ask = g_cqState == 1;
   if (w.has && (ask != w.ask || c < w.c || c - w.c > 60 || now - w.t0 >= (ask ? 10000u : 30000u)))
-    camWorkEnd();
+    camWorkEnd(w, now);
   if (!w.has) {
     memset(&w, 0, sizeof w);
     w.has = true, w.ask = ask, w.t0 = w.t = now, w.c0 = w.c = c, w.us = us, w.v0 = w.v1 = v, w.heard = 1;
@@ -383,6 +406,23 @@ void laneRead(u32 now) {
   alignas(8) static u32 next = 0;
   if ((int)(now - next) >= 0) {
     next = now + 120;
+    {  // the base message: records of 80 bytes
+      alignas(8) static u32 at = 0;
+      const u32 kRec = 96;
+      const int fb = open("/dev/shmem/nexthud.cycle", 0, 0);
+      if (fb >= 0) {
+        alignas(8) static u8 b[96];
+        const long sz = lseek(fb, 0, 2);
+        const u32 n = sz > 24 ? hud::udiv((u32)(sz - 24), kRec) : 0;
+        if (n != at) {
+          for (u32 i = n < at ? 0 : n - at > 40 ? n - 40 : at; i < n; i++)
+            if (lseek(fb, (long)(24 + i * kRec), 0) >= 0 && read(fb, b, kRec) == (long)kRec)
+              camBase(b, now);
+          at = n;
+        }
+        close(fb);
+      }
+    }
     const int fd = open("/dev/shmem/nexthud.lane", 0, 0);
     if (fd >= 0) {
       const long sz = lseek(fd, 0, 2);
@@ -532,6 +572,17 @@ void laneNo(const State &st, u32 now) {
     tSig[g_turnNow - 1] = now ? now : 1;
   if (over && g_mpHold && over == -g_mpHold && tSig[over > 0 ? 1 : 0] && (int)(now - tSig[over > 0 ? 1 : 0]) < 6000)
     g_mpHold = 0, logLine("LANE back over the line: not on the road beside any more");
+  // v2.0.2-test48 (the film of 2026-12-30, 16:38:39): in from a slip road we came over the line at our left into the last lane; the slip road's own lane was
+  // taken for the last one, so we were in the first for six seconds
+  alignas(8) static u32 tJoin = 0;
+  alignas(8) static bool slip = false;
+  alignas(8) static u32 tLock = 0;  // in from it: the wide marks beside its end say nothing for 7 s
+  if (g_mpOn && g_mpNv > 1) {
+    const MpRoad &q = g_mpR[g_mpV[mpAt(g_mpS) + 1].r];
+    if (slip && of > 1 && q.c != 8)
+      tJoin = now ? now : 1;
+    slip = q.c == 8 && of < 2;
+  }
   const int was = g_lnNo;
   const char *why = "";
   if (of != g_lnOf || turned || of < 2) {
@@ -541,9 +592,14 @@ void laneNo(const State &st, u32 now) {
     g_lnOf = of, g_lnNo = -1;
   }
   if (over && of > 1) {
-    lnMove(over);
+    if (!(over < 0 && tJoin && (int)(now - tJoin) < 15000))
+      lnMove(over);
     const int from = g_lnNo >= 0 ? g_lnNo : of == 2 ? 1 : (of - 1) / 2, to = from + over;  // not known: from the lane it is drawn in (mpOwn, mpLat)
     why = "a line crossed";
+    if (over < 0 && tJoin && (int)(now - tJoin) < 15000) {
+      tJoin = 0, g_lnNo = of - 1, tLock = now ? now : 1;
+      logLine("LANE in from the slip road: the last lane");
+    } else
     if (to >= 0 && to < of)
       g_lnNo = to, g_lnMoved = true;
     else {
@@ -596,11 +652,19 @@ void laneNo(const State &st, u32 now) {
         if (g_lnP[i] > g_lnP[no] * (g_lnNo == no ? 2 : 1))
           no = i;
     }
+    // v2.0.2-test48: nor over to the second by dashes at our left alone, the line at our right not seen (past a junction, 2026-12-30 16:42:50: five seconds in the
+    // wrong lane by the marks of a traffic island)
+    // v2.0-test28: two lanes: not from one to the other by the sums where the learnt way is more than three of four sure against it (the film of 2026-12-28 16:49:38:
+    // the first one taken for the second beside parked vehicles). A yellow line at our left decides by itself
+    if (of == 2 && no >= 0 && no != g_lnNo && g_lnNo >= 0 && g_lnPn == 2 && !(no == 0 && g_ldYel) && (g_lnP[no] < 16000 || (no == 1 && (int)(now - g_lnRT) > 2000)))
+      no = g_lnNo;
     // the learnt way beside it, only told and recorded: on the drives of 2026-12-27 as good as the sums (82 and 83 of 100), not clearly better yet
     for (int i = 1; i < g_lnPn; i++)
       best = g_lnP[i] > g_lnP[best] ? i : best;
     if (g_lnPn == of && g_lnP[best] > (g_lnNew < 0 ? 36000 : 44000))
       g_lnNew = best;
+    if (tLock && (int)(now - tLock) < 7000)
+      no = g_lnNo;
     if (no != g_lnNo)
       g_lnNo = no, why = "the lines";
   }
@@ -665,7 +729,7 @@ void placeStep(const State &st, u32 now) {
   else if (!tNo) {
     tNo = now ? now : 1;
     if (tFix && v < 25)
-      gone = true;  // v2.0.2: down into a garage: what was a road is none for sure now (it was held until P or R: never a car park there)
+      gone = true;  // v2.0.1-test30: down into a garage: what was a road is none for sure now (it was held until P or R: never a car park there)
   }
   const bool lost = tNo && (int)(now - tNo) > 4000;
   if (fresh) {
@@ -684,7 +748,7 @@ void placeStep(const State &st, u32 now) {
   // v1.8-test27: no fix yet, but the camera sees the lines of a lane at 15 km/h or more: a road, no car park (15:44 .. 15:46 on 2026-12-27)
   alignas(8) static bool road = false;
   const bool line = v >= 15 && g_laneW && (int)(now - g_laneT) < 2500;
-  road = g_gear == 'P' || g_gear == 'R' || gone ? false : road || line || v >= 25;  // v2.0.2: 25 km/h: a road (97 s a car park on one, 2026-12-28)
+  road = g_gear == 'P' || g_gear == 'R' || gone ? false : road || line || v >= 25;  // v2.0.1-test30: 25 km/h: a road (97 s a car park on one, 2026-12-28)
   const int see = parkStep(st, v, now);
   alignas(8) static u32 tLine = 0;
   alignas(8) static int ela = 0, elo = 0, odo = 0, lastM = 0;

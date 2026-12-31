@@ -31,6 +31,9 @@ struct rg_view {
   unsigned lanes_own;            /* v3.5: that set's junction: 0 not judged, 1 the turn's own, 2 another on the way, 3 no distance */
   unsigned angle_txt;            /* v1.5.2: 1 = the angle is the description's clock direction ("1시 방향"), not the iPhone's exit angle */
   unsigned lanes_m;              /* v1.5.2: metres to the lanes' own junction when it is not the maneuver's (before or after it), else 0 */
+  unsigned next_known, next_type, next_side, next_dist; /* v2.0.2-test49 (issue #40): the maneuver after this one; metres from this one to it */
+  int next_angle;
+  unsigned left_s;               /* v2.0.2-test53 (issue #40): seconds left to the destination (RouteGuidanceUpdate 6); 0 = not told */
 };
 
 int rg_view_get(struct rg_view *v);                        /* rghook.c: 1 = guidance state filled in, 0 = none yet */

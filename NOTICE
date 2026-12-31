@@ -24,6 +24,10 @@ Map data
   (https://www.openstreetmap.org/copyright). The extract of South Korea comes from Geofabrik (https://download.geofabrik.de). nexthud.map
   itself is available under the same licence; tools/osm_map.py makes it.
 
+* src/nexthudgeo.h (the names of the eup, myeon and dong) is made by tools/nexthud_geo.py from administrative-dong boundaries released by Statistics
+  Korea SGIS (https://sgis.kostat.go.kr) under KOGL Type 1, modified by vuski/admdongkor (https://github.com/vuski/admdongkor), distributed under
+  CC BY 4.0; simplified here.
+
 * The camera in src/nexthudcam.h (made by tools/cam_icon.py) is Google's Material Symbols "speed_camera", Apache License 2.0
   (https://github.com/google/material-design-icons), resized and cut out of a square of our own.
 

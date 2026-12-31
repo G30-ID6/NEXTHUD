@@ -2263,7 +2263,7 @@ struct Flip {  // on = no file (presentOn: on = the file, off by default; 1.6.5-
   const char *label;
   bool presentOn;
 };
-const int kFlipN = 27, kLaneFlipN = 5;  // v3.14: +nexthud_song_once  // v3.5: +nexthud_no_turn_rear  // the first kLaneFlipN: Lane row tuning (its "Recommended settings" resets these only)  // v2.9: +nexthud_legacy_route
+const int kFlipN = 29, kLaneFlipN = 5;  // v3.14: +nexthud_song_once  // v3.5: +nexthud_no_turn_rear  // the first kLaneFlipN: Lane row tuning (its "Recommended settings" resets these only)  // v2.9: +nexthud_legacy_route
 alignas(8) const Flip kFlips[kFlipN] = {
   { "kombi_lanes_single", 190, 192, "Shared lane arrows", false },
   { "kombi_no_dist_sync", 194, 196, "Sync lane position", false },
@@ -2294,6 +2294,8 @@ alignas(8) const Flip kFlips[kFlipN] = {
   { "nexthud_no_cds", 1207, 1208, "Car data (gear, lamps, rpm; after a restart)", false },  // v1.5
   { "nexthud_gauges", 1270, 1271, "NEXTHUD: the Sport gauges in every drive mode", true },
   { "nexthud_mtv_engine", 1440, 1441, "NEXTHUD: M TrackView: torque, power, temperatures, range", true },  // v1.7.8
+  { "nexthud_wide", 1654, 1655, "NEXTHUD: drive view: the wide view (map, time, song beside the road)", true },  // v2.0.2-test38
+  { "nexthud_black_car", 1658, 1659, "NEXTHUD: the car black", true },  // v2.0.2-test54
 };
 const unsigned kActTuneReset = 202;
 const unsigned kActVoice = 1279, kModelVoice = 1280;  // v1.7: "CarPlay voice without a route" (voice.h)
@@ -2461,9 +2463,17 @@ bool setFlip(int f) {
   bool on = !flipOn(f);                        // the new state
   flagSet(p, kFlips[f].presentOn ? on : !on);  // the file: on (presentOn) or off
   g_app->updateModel(kFlips[f].model, on);
+  const bool nhOff = startsWith(kFlips[f].file, "nexthud_off");
+  if (nhOff) {  // v2.0.3: at once, and off and on within its 2 s opens the HUD again all the same (a user's log of 2026-12-31: that was not seen)
+    if (on) {
+      const int fd = open("/dev/shmem/nexthud_reopen", O_WRONLY | O_CREAT | O_TRUNC, 0666);
+      if (fd >= 0)
+        close(fd);
+    }
+    pokeNexthud();
+  }
   char b[160];
-  snprintf(b, sizeof b, "CarPlayMenu: %s -> %s (%s)", kFlips[f].label, on ? "ON" : "OFF",
-           "applies from the next route");
+  snprintf(b, sizeof b, "CarPlayMenu: %s -> %s (%s)", kFlips[f].label, on ? "ON" : "OFF", nhOff ? "applies at once" : "applies from the next route");
   logLine(b);
   return true;
 }
@@ -2792,6 +2802,12 @@ bool onFlip25(void *, const bmw::Parcel &) {  // NEXTHUD: the Sport gauges in ev
 bool onFlip26(void *, const bmw::Parcel &) {  // v1.7.8: M TrackView: torque, power, temperatures, range
   return setFlip(26);
 }
+bool onFlip27(void *, const bmw::Parcel &) {  // v2.0.2-test48: the drive view's wide view (its row of test38 had no handler: nothing happened)
+  return setFlip(27);
+}
+bool onFlip28(void *, const bmw::Parcel &) {  // v2.0.2-test54: the car's pictures black
+  return setFlip(28);
+}
 bool onFlip7(void *, const bmw::Parcel &) {  // G30-2.7: Lane position as before
   return setFlip(7);
 }
@@ -2890,7 +2906,7 @@ void *coreThread(void *) {
 // are looked up at run time (dlsym): a firmware without them only logs it, and the plugin still loads (a missing symbol would make
 // the HMI refuse the whole plugin). The values go to /dev/shmem/nexthud.car, which NEXTHUD (in mm-ipod) reads. File
 // nexthud_no_cds in the settings folder turns it off.
-alignas(8) const char *const kCdsProps[29] = { "controls.turnSignal", "controls.headlights", "controls.lights", "driving.gear",
+alignas(8) const char *const kCdsProps[31] = { "controls.turnSignal", "controls.headlights", "controls.lights", "driving.gear",
                                             "driving.brakeContact", "driving.mode",
                                             // v3.18: the parking sensors (the reverse view): each side's six zones, and their status
                                             "sensors.PDCRangeFront", "sensors.PDCRangeRear", "sensors.PDCStatus",
@@ -2915,8 +2931,11 @@ alignas(8) const char *const kCdsProps[29] = { "controls.turnSignal", "controls.
                                             "navigation.GPSExtendedInfo", "navigation.GPSPosition",
                                             // v1.7.8 (issue #27): the coolant and the oil, the range
                                             "engine.temperature", "sensors.fuel",
-                                            "vehicle.units" };  // v2.0 (issue #29): the car's language in it  // v3.82: the car's own speed, km/h
-enum { kCdsTurn, kCdsHead, kCdsLights, kCdsGear, kCdsBrake, kCdsMode, kCdsPdcF, kCdsPdcR, kCdsPdcS, kCdsRpm, kCdsTorque, kCdsMode35, kCdsPdcF2, kCdsPdcR2, kCdsShift, kCdsStyle, kCdsSpeed, kCdsMedia, kCdsStation, kCdsFreq, kCdsMedia2, kCdsSrc2, kCdsMedia3, kCdsSrc3, kCdsGeo, kCdsPos, kCdsTemp, kCdsFuel, kCdsUnits, kCdsN, kCdsCand0 = kCdsN, kCdsFast0 = kCdsN };  // v1.5: no candidates
+                                            "vehicle.units", "vehicle.time",
+                                            // v2.0.3 (the driver: "with the driver assistance on the way as a rainbow"): the cruise control, "status"
+                                            // 0 off, 1 waiting, 2 on, 7 not known (BMWAppKit's header), "desiredSpeed"; nothing tells the steering's help
+                                            "controls.cruiseControl" };  // v2.0.2-test39 (issue #36): the car's own clock  // v2.0 (issue #29): the car's language in it  // v3.82: the car's own speed, km/h
+enum { kCdsTurn, kCdsHead, kCdsLights, kCdsGear, kCdsBrake, kCdsMode, kCdsPdcF, kCdsPdcR, kCdsPdcS, kCdsRpm, kCdsTorque, kCdsMode35, kCdsPdcF2, kCdsPdcR2, kCdsShift, kCdsStyle, kCdsSpeed, kCdsMedia, kCdsStation, kCdsFreq, kCdsMedia2, kCdsSrc2, kCdsMedia3, kCdsSrc3, kCdsGeo, kCdsPos, kCdsTemp, kCdsFuel, kCdsUnits, kCdsTime, kCdsCruise, kCdsN, kCdsCand0 = kCdsN, kCdsFast0 = kCdsN };  // v1.5: no candidates
 // v3.50: the gear lever test (menu Update and tools): its start (CLOCK_MONOTONIC ms, 0 none), in the car file for NEXTHUD's steps;
 // 5 s to get ready, seven steps of 15 s, 5 s "done" (nexthud.h kGtTotal; v3.72: S and M only)
 const u32 kGtTotal = 115000;
@@ -2971,6 +2990,33 @@ int cdsNum(const char *s, const char *key) {
 }
 
 // v1.8-test29: a number of degrees as 1e-5 degree, 0 none
+// a longitude in whole degrees with its sign (west below 0); 999: none (cdsDeg takes the east only)
+int cdsWest(const char *s, const char *key) {
+  u32 kn = 0;
+  while (key[kn])
+    kn++;
+  for (const char *q = s; *q; q++) {
+    if (*q != '"')
+      continue;
+    u32 k = 0;
+    while (k < kn && q[1 + k] == key[k])
+      k++;
+    if (k < kn || q[1 + kn] != '"')
+      continue;
+    const char *v = q + 2 + kn;
+    while (*v == ' ' || *v == ':')
+      v++;
+    const bool west = *v == '-';
+    v += west;
+    if (*v < '0' || *v > '9')
+      return 999;
+    int n = 0;
+    for (; *v >= '0' && *v <= '9' && n < 1000; v++)
+      n = n * 10 + (*v - '0');
+    return n > 180 ? 999 : west ? -n : n;
+  }
+  return 999;
+}
 int cdsDeg(const char *s, const char *key) {
   u32 kn = 0;
   while (key[kn])
@@ -3105,7 +3151,7 @@ alignas(8) u32 g_cdsAsked = 0, g_cdsGood = 0, g_cdsAnyMs = 0, g_cdsFlow = 0, g_c
 alignas(8) u32 g_lampBeat = 0;  // counts on while a lamp is lit: NEXTHUD takes a standing count (this thread gone) as "not known"
 bool cdsError(const char *s);
 void cdsWrite() {
-  alignas(8) static char b[1472];  // v1.8-test37: 1424 (the beat, the way and the place)  // v1.7: 1344 (the lever, the mirrors); v3.50: 1152 (the gear test's line); v3.58: 1280, NEXTHUD reads 1300 (v1.7: 1400)  // v3.18: 240 -> 400 (the parking sensors); v3.20: 1024 (their raw values too); NEXTHUD reads 1100; v3.38: 1088 (the shift indicator)
+  alignas(8) static char b[1536];  // v1.8-test37: 1424 (the beat, the way and the place)  // v1.7: 1344 (the lever, the mirrors); v3.50: 1152 (the gear test's line); v3.58: 1280, NEXTHUD reads 1300 (v1.7: 1400)  // v3.18: 240 -> 400 (the parking sensors); v3.20: 1024 (their raw values too); NEXTHUD reads 1100; v3.38: 1088 (the shift indicator)
   alignas(8) char pf[64], pr[64];
   alignas(8) static const char *const kZ[6] = { "outLeft", "left", "middleLeft", "middleRight", "right", "outRight" };
   // v3.37: the second pair when the first never came
@@ -3131,16 +3177,18 @@ void cdsWrite() {
   }
   snprintf(pf, sizeof pf, "%d %d %d %d %d %d", z6[0][0], z6[0][1], z6[0][2], z6[0][3], z6[0][4], z6[0][5]);
   snprintf(pr, sizeof pr, "%d %d %d %d %d %d", z6[1][0], z6[1][1], z6[1][2], z6[1][3], z6[1][4], z6[1][5]);
-  int n = snprintf(b, sizeof b, "nexthud-car 1\ngtest %u\nbeat %u\nlever %d %d\nlamps %d %d %u\nturn %d %u\nhead %d %u\nbrights %d\nparking %d\ngear %d %u\nbrake %d %u\nmode %d %u\nghead %d %u\ngpos %d %d %u\n"
+  int n = snprintf(b, sizeof b, "nexthud-car 1\ngtest %u\nbeat %u\nlever %d %d\nlamps %d %d %u\nturn %d %u\nhead %d %u\nbrights %d\nparking %d\ngear %d %u\ncruise %d %d %u\nbrake %d %u\nmode %d %u\nghead %d %u\ngpos %d %d %u\nclock %d %d %d %d %d %d %d %u\n"  // clock: test39
                    "pdcf %s %u\npdcr %s %u\npdcs %d %u\n"
                    // v3.20: the raw values as they came (the first drive's car log was empty; v3.19's front / rear and mode never came)
                    "rawf %.70s\nrawr %.70s\nraws %.50s\nrawm %.50s\nrawf2 %.90s\nrawr2 %.90s\nrawsh %.50s\nrawds %.50s\n"  // v3.37: the second pair; v3.38: the shift indicator
                    "rpm %d %u\ntorque %d %u\nrawe %.60s | %.60s\nrawm35 %.60s\ncspeed %d %u\ntemps %d %d %d\nlang %d\nnight %d\nend\n",  // v3.21; v3.82: the car's speed
                    g_gtStart, g_cdsBeat, mir::leverNow(hud::nowMs()), mir::g_taps, mir::lampNow(false, hud::nowMs()), mir::lampNow(true, hud::nowMs()), g_lampBeat, turnOut(hud::nowMs()), g_cdsCount[kCdsTurn] + (g_hazLatch ? 1000000u : 0u), cdsNum(g_cdsVal[kCdsHead], "headlights"),
                    g_cdsCount[kCdsHead], cdsNum(g_cdsVal[kCdsLights], "brights"), cdsNum(g_cdsVal[kCdsLights], "parking"),
-                   cdsNum(g_cdsVal[kCdsGear], "gear"), g_cdsCount[kCdsGear], cdsAny(g_cdsVal[kCdsBrake]), g_cdsCount[kCdsBrake],
+                   cdsNum(g_cdsVal[kCdsGear], "gear"), g_cdsCount[kCdsGear], cdsNum(g_cdsVal[kCdsCruise], "status"), cdsNum(g_cdsVal[kCdsCruise], "desiredSpeed"), g_cdsCount[kCdsCruise], cdsAny(g_cdsVal[kCdsBrake]), g_cdsCount[kCdsBrake],
                    cdsNum(g_cdsVal[kCdsMode], "mode") >= 0 ? cdsNum(g_cdsVal[kCdsMode], "mode") : cdsAny(g_cdsVal[kCdsMode35]),
-                   g_cdsCount[kCdsMode] + g_cdsCount[kCdsMode35], cdsNum(g_cdsVal[kCdsGeo], "heading"), g_cdsCount[kCdsGeo], cdsDeg(g_cdsVal[kCdsPos], "latitude"), cdsDeg(g_cdsVal[kCdsPos], "longitude"), g_cdsCount[kCdsPos], pf, g_cdsCount[fi], pr, g_cdsCount[ri],
+                   g_cdsCount[kCdsMode] + g_cdsCount[kCdsMode35], cdsNum(g_cdsVal[kCdsGeo], "heading"), g_cdsCount[kCdsGeo], cdsDeg(g_cdsVal[kCdsPos], "latitude"), cdsDeg(g_cdsVal[kCdsPos], "longitude"), g_cdsCount[kCdsPos],
+                   cdsNum(g_cdsVal[kCdsTime], "year"), cdsNum(g_cdsVal[kCdsTime], "month"), cdsNum(g_cdsVal[kCdsTime], "date"), cdsNum(g_cdsVal[kCdsTime], "hour"),
+                   cdsNum(g_cdsVal[kCdsTime], "minute"), cdsNum(g_cdsVal[kCdsTime], "second"), cdsWest(g_cdsVal[kCdsPos], "longitude"), g_cdsCount[kCdsTime], pf, g_cdsCount[fi], pr, g_cdsCount[ri],
                    cdsNum(g_cdsVal[kCdsPdcS], "PDCStatus"), g_cdsCount[kCdsPdcS], g_cdsVal[kCdsPdcF][0] ? g_cdsVal[kCdsPdcF] : "-",
                    g_cdsVal[kCdsPdcR][0] ? g_cdsVal[kCdsPdcR] : "-", g_cdsVal[kCdsPdcS][0] ? g_cdsVal[kCdsPdcS] : "-",
                    g_cdsVal[kCdsMode][0] ? g_cdsVal[kCdsMode] : "-", g_cdsVal[kCdsPdcF2][0] ? g_cdsVal[kCdsPdcF2] : "-",
@@ -3388,7 +3436,9 @@ bool carTake(u32 i, u32 now, const char *nv, u32 n) {
     mir::g_rpm = cdsAny(nv), mir::g_rpmMs = now;
   bool inTest = g_gtStart && now - g_gtStart < kGtTotal + 5000;  // v3.50: during the gear test every change, with the time
   bool want;
-  if (i >= kCdsMedia)
+  if (i == kCdsTime)  // every 5 s
+    want = c <= 3 || c % 720 == 0;
+  else if (i >= kCdsMedia)
     want = !same && c <= 300;
   else if (i == kCdsSpeed)
     want = (c == 1 || !same) && now - g_cdsLogMs[i] >= 1000 && c <= 600;
@@ -4077,7 +4127,8 @@ bool appOnInit(bmw::PluginApp *self) {
         d.stub = tunes[t][k];
         self->addHandler(tuneAction(t, k), d);
       }
-    static const Stub flips[kFlipN] = { onFlip0, onFlip1, onFlip2, onFlip3, onFlip4, onFlip5, onFlip6, onFlip7, onFlip8, onFlip9, onFlip10, onFlip11, onFlip12, onFlip13, onFlip14, onFlip15, onFlip16, onFlip17, onFlip18, onFlip19, onFlip20, onFlip21, onFlip22, onFlip23, onFlip24, onFlip25, onFlip26 };
+    static const Stub flips[] = { onFlip0, onFlip1, onFlip2, onFlip3, onFlip4, onFlip5, onFlip6, onFlip7, onFlip8, onFlip9, onFlip10, onFlip11, onFlip12, onFlip13, onFlip14, onFlip15, onFlip16, onFlip17, onFlip18, onFlip19, onFlip20, onFlip21, onFlip22, onFlip23, onFlip24, onFlip25, onFlip26, onFlip27, onFlip28 };
+    static_assert(sizeof flips / sizeof *flips == kFlipN, "a check box without a handler");
     for (int f = 0; f < kFlipN; f++) {
       bmw::ActionDelegate d;
       d.object = self;

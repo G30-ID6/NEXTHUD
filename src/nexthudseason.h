@@ -12,7 +12,7 @@ int seasonOf(u32 m, u32 d) {
 }
 int seasonNow() {
   u32 y, m, d;
-  civilDate(epochSec() + cfgNum("kombi_clock_utc", 9, 14) * 3600, y, m, d);
+  civilDate(localSec(), y, m, d);
   return y >= 2025 && y < 2100 ? seasonOf(m, d) : 0;
 }
 inline int seaU(int t0, int t1, int t) {  // 0 .. 1024 of the way from t0 to t1

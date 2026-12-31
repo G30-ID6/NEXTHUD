@@ -498,6 +498,9 @@ __attribute__((noinline)) void nhWrite(u32 now, const char *cfg, bool got, bool 
                   kombi::alert().on ? 1 : 0, kombi::alert().on ? g_nhWarn : "", title, artist, stat, g_nhGen, speed, lat, lon, crs, who,
                   kombi::alert().bmwDesc, got ? v->lanes_live : 0u, got ? v->lanes_own : 0u, kombi::alert().on ? g_nhWarnD : -1,
                   got ? v->angle_txt : 0u, got ? v->lanes_m : 0u, kombi::alert().ends, gps, kombi::alert().bmwWhole);  // warn_e: v1.7, how many warnings ended
+  if (got && n > 0 && (u32)n + 120 < sizeof buf)  // v2.0.2-test49 (issue #40): the maneuver after this one
+    n += snprintf(buf + n, sizeof buf - (u32)n, "nx_type=%d\nnx_angle=%d\nnx_side=%u\nnx_dist=%u\nleft_s=%u\n", v->next_known ? (int)v->next_type : -1,
+                  v->next_known ? v->next_angle : 0, v->next_known ? v->next_side : 0u, v->next_known ? v->next_dist : 0u, (v->left_s + 5) / 10 * 10);
   if (n <= 0 || (u32)n + 24 >= sizeof buf)
     return;
   bool same = true;  // no memcmp: nothing new imported into mm-ipod

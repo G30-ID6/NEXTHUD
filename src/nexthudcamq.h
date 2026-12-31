@@ -6,7 +6,8 @@
 // moves: up to 50 km/h, 10 minutes in all, and only while the camera's own lane messages come (nexthudplace.h). v1.8-test26: 5 s without them, not
 // 1.2: our listener itself misses up to 4 s of them (138 times over 1.2 s in the 2026-12-27 drive, all of the camera's messages at once and nothing
 // asked): it ended the driving part within the first seconds, for the whole start. Now a pause until they come again; the third time: the end. Not for public roads: nothing yet shows that the braking is as good with it.
-const int kCqMaxV = 80;  // v1.8-test32 (the driver; 50 until now): the camera's own pace the same asked and not (CAMW, nexthudplace.h), watched on
+const int kCqMaxV = 80;  // v1.8-test32: the camera's own pace the same asked and not (CAMW, nexthudplace.h), watched on
+const u32 kCqRunMax = 1800000, kCqAllMs = 3600000;  // v2.0.3: 30 minutes of driving, 60 in all a start (10 and 20 until then)
 alignas(8) u8 g_cqState = 0;  // 0 waiting, 1 asking, 2 given up for this standstill
 alignas(8) int g_cqFd = -1, g_cqFail = 0;
 alignas(8) u32 g_cqT0 = 0, g_cqSent = 0, g_cqStill = 0, g_cqLast = 0, g_cqAll = 0, g_cqMsgs = 0, g_cqNote = 0;
@@ -17,6 +18,14 @@ alignas(8) u32 g_cqRunMs = 0, g_cqLanes = 0, g_cqLaneT = 0, g_cqGapMax = 0;
 extern int g_rpmN;  // nexthudcds.h: how many engine speeds came
 struct CqCar {
   int back;          // v2.0.2: how surely its back is to us (0 .. 12): the camera's mark 3 (2026-12-28/30: on 86 of 100 seen from behind, 7 from the front, 0 from the side)
+  // test35 (the driver: "a wall taken for cars"): its last place; how unsteady it lies (1/256 m x 16); where it was 0.6 s back and its pace since;
+  // how much another one lies in it; since when it has this number; it stands there for sure
+  int lx, lz, jit, ax, az, mv, ov;
+  u32 at, badT, tNo;
+  bool set;
+  int vs;        // test59: how surely the camera has seen it as a vehicle (its rear, its front), counted down when it no longer does
+  u32 tBare;     // since when it does not
+  int st, kx, kz, dg, wl;  // test37: it stands and stays when we pass it; what is left of its steps; how surely it is a wall's piece by the side sensors
   int x, z;          // where it is drawn (1/256 m, x to the right)
   int px, pz, vx, vz;  // where it is and how it moves against us (1/256 m, a second), smoothed over the camera's lists
   int l16, lv;       // that place finer (lanes x 4096) and how fast it changes
@@ -35,9 +44,21 @@ struct CqCar {
   u8 n;              // in how many lists
   u8 cls, clsN;      // v2.0-test21: what the camera itself says it does (0 stands, 4 against us, 5 as we do, 7 across, 255 not yet), lists on end
   bool lead;         // it says: the one ahead of us in our lane
-  short mate, bay;   // v2.0.2: the one that stands beside it as in bays (nexthudpark.h), the way its bay goes x 16 (-1 not known), and when seen so last
+  short mate, bay;   // v2.0.1-test30: the one that stands beside it as in bays (nexthudpark.h), the way its bay goes x 16 (-1 not known), and when seen so last
   u32 tMate;
   bool on, sure, along, past;  // sure: its way known from its movement
+  // as it is drawn (the driver: vehicles went sideways like crabs): where, 1/16 of its speed over the ground there, its picture's way x 16
+  int ox, oz, wvx, wvz, fd;
+  int un, uvx, uvz;   // test47: how much its told speed changes from list to list (1/256 m/s, smoothed); the last one
+  int fr;             // test44: its place by where it really is, not along our way, of 256
+  int hold;           // and how much it is kept on our way, of 256: it was before us and turns as we shall
+  int rk, lc, rx, rz, rw;  // test45: how much it is kept in a lane of the map's road it is on; that lane; how far over; the way it goes
+  int hx, hz, hd, sd;  // how far over to it, the way it goes there; the way its picture was turned last (x 16)
+  u32 tSd;
+  u32 tHold;
+  bool mine;          // was in our lane before the turn
+  u32 tOn, tCr, tOk;  // drawn on end since; its picture does not fit how it goes since; fits again since
+  bool cr, rel;       // its picture by the way it goes; on its way back to the road's
 };
 alignas(8) CqCar g_cqCar[24];
 alignas(8) u8 g_cqMeta[192], g_cqCls[280], g_cqVel[640];  // d007 / 8001, 8007, 8003: the list's numbers, kinds, speeds
@@ -84,6 +105,73 @@ bool cqRoad(int z, int &x, int &deg) {
   x = (ux * g_mpCs >> 12) - (uz * g_mpSn >> 11) - g_dvLat, deg = cqTurn(d - cqTurn(cqDeg(g_mpCs, -g_mpSn)));
   return true;
 }
+// v2.0.2-test44: at x (right), z (ahead), going the way deg (in the car's frame): our way within 7 m of it that goes as it does? how far over
+// to it. The one before us that turns as we shall stays on our way, wherever the map and the satellites think we are to a few metres
+bool cqOnWay(int x, int z, int deg, bool was, int &ex, int &ez, int &wd) {
+  int tx, tz, best = 1 << 30, bs = 0, bx = 0, bz = 0;
+  mpReal(x, z, tx, tz);
+  for (int s = 1024; s < 12800; s += 384) {
+    int ax, ay, ux, uz;
+    mpOurs(g_mpS + s, ax, ay), mpTo(ax, ay, ux, uz);
+    const int dx = (ux - tx) / 8, dz = (uz - tz) / 4, d = dx * dx + dz * dz;
+    if (dx < 1000 && dx > -1000 && dz < 1000 && dz > -1000 && d < best)
+      best = d, bs = s, bx = ux, bz = uz;
+  }
+  if (best > (was ? 288 * 288 : 224 * 224))
+    return false;
+  int ax, ay, wx, wz;
+  mpOurs(g_mpS + bs + 512, ax, ay), mpTo(ax, ay, wx, wz);
+  wd = cqTurn(cqDeg((wz - bz) * 2, bx - wx) - cqTurn(cqDeg(g_mpCs, -g_mpSn)));
+  const int e = cqTurn(wd - deg);
+  const int le = was ? 65 : 50;
+  if (deg >= 0 && (e > le || e < -le))
+    return false;
+  const int dx = bx - tx, dz = (bz - tz) * 2;
+  ex = (dx * g_mpCs >> 12) - (dz * g_mpSn >> 12), ez = (dx * g_mpSn >> 12) + (dz * g_mpCs >> 12);
+  return true;
+}
+// v2.0.2-test45 (the driver: "it comes aslant, to and fro, not along its lane"): at x (right), z (ahead), going the way deg: the map's road it is
+// on, whichever that is, and the lane of it. lc: that lane's middle to the right of the road's, kept from one look to the next (kNoLane: none
+// yet). How far over to it, the way the road goes there. Our own turning and place are never known to a few degrees and metres: far
+// ahead it swayed across the lanes by that
+const int kNoLane = 1 << 20;
+bool cqOnRoad(int x, int z, int deg, int dt, int &lc, int &ex, int &ez, int &wd) {
+  int vx, vz, wx, wy, ux, uy, br, bi, bd;
+  mpReal(x, z, vx, vz), mpBack(vx, vz, wx, wy);
+  const int fx = (g_mpW.hx * g_mpCs + g_mpW.hy * g_mpSn) >> 12, fy = (g_mpW.hy * g_mpCs - g_mpW.hx * g_mpSn) >> 12;  // the way the car points
+  const int cs = hud::isin((deg + 90) % 360), sn = hud::isin(deg % 360);
+  int hx, hy;
+  mpUnit((fx * (cs >> 2) - fy * (sn >> 2)) >> 10, (fy * (cs >> 2) + fx * (sn >> 2)) >> 10, hx, hy);
+  if (mpFind(wx, wy, hx, hy, 0, br, bi, bd, 3584) > 6000 || br < 0)
+    return false;
+  const MpRoad &r = g_mpR[br];
+  const int a = r.first + bi;
+  mpUnit((g_mpX[a + 1] - g_mpX[a]) * bd, (g_mpY[a + 1] - g_mpY[a]) * bd, ux, uy);
+  if ((ux >> 3) * (hx >> 3) + (uy >> 3) * (hy >> 3) < 209000)  // more than 37 degrees off: it turns
+    return false;
+  const int lat = ((wx - g_mpX[a]) * (uy >> 2) - (wy - g_mpY[a]) * (ux >> 2)) >> 10, n = mpWays(r, bd);
+  const int at = lc != kNoLane && lat - lc < kLw * 3 / 4 && lc - lat < kLw * 3 / 4 ? lc : lat;
+  int to = 0, bs = 1 << 30;
+  for (int k = 0; k < (n < 1 ? 1 : n); k++) {
+    const int m = mpLat(r, bd, n, k), e = m > at ? m - at : at - m;
+    if (e < bs)
+      bs = e, to = m;
+  }
+  const bool none = bs > 640;  // no lane of the map there (wider at a junction than it knows): as far from the middle as it is, slowly after it
+  if (none)
+    to = lat;
+  const int st = (none ? dt / 4 : dt * 5 / 8) + 1;  // over to another lane at 2.4 m a second
+  lc = lc == kNoLane || lc - to > 1700 || to - lc > 1700 ? to : lc < to - st ? lc + st : lc > to + st ? lc - st : to;
+  const int o = lc - lat, dx = o * uy >> 12, dy = -(o * ux >> 12);
+  ex = (dx * fy >> 12) - (dy * fx >> 12), ez = (dx * fx >> 12) + (dy * fy >> 12);
+  wd = (cqDeg((ux * fx >> 12) + (uy * fy >> 12), (uy * fx >> 12) - (ux * fy >> 12)) + 360) % 360;
+  return true;
+}
+// v2.0.2-test45 (the driver: "the car in front goes to and fro, not along its lane", after the turn): the one before us was out of the camera's
+// sight in the turn and found again as a new one: beside our way, aslant, by how far we were turned. When one was before us and none is now
+alignas(8) u32 g_cqMine = 0;  // when one was last kept on our way
+alignas(8) int g_cqMineI = -1;
+alignas(8) u32 g_cqTurnT = 0;  // when we turned last (over 6 degrees a second)
 // v1.8-test24 (the driver: in its lane a car is not turned, at a junction at once): is x (right), z (ahead) at a junction of the map? 1 yes,
 // 0 no, -1 not known (no map). The map's junctions within 100 m are gathered once for every 4 m of our way
 alignas(8) int g_cqJx[200], g_cqJy[200], g_cqJr[200];
@@ -131,6 +219,8 @@ int cqYaw(int own, u32 now) {
     return 0;
   return -(g_steer * g_stSign * (own >> 3)) / 853;
 }
+alignas(8) int g_cqYw = 0;
+inline bool sdWall(int, u32, int &) { return false; }
 int cqLaneOf(int x) {  // the lane x (to our right) lies in, from ours
   const int w = g_laneW ? g_laneW : 820, o = x - g_laneC, h = o < 0 ? -o : o;
   const int k = (int)hud::udiv((u32)(h + w / 2), (u32)w);
@@ -156,12 +246,31 @@ void cqTake(const u8 *b, u32 n, u32 now) {  // one message of d007
     for (u32 i = 0; i < c; i++) {
       const u8 *r = b + 35 + i * 14, *m = g_cqMeta + 44 + i * 6;
       const int z = fx256(get32(r + 2)), y = fx256(get32(r + 6));
-      if (m[0] != 2 || z == 0x7fffffff || y == 0x7fffffff || z < 256)
+      if (z == 0x7fffffff || y == 0x7fffffff || z < 256)
         continue;
-      if (g_cqClsT == stamp) {  // the first five: cars and lorries as far as known; not a person drawn as a car
+      // v2.0.1-test33 (the driver: the vehicles better): 2 measured; 3 .. 5: out of its sight for a moment (behind another one, going out at the
+      // side): the camera's own guess, 3 cm (90 of 100: under 1 m) off where it was measured again after (2026-12-28/29). It was thrown away:
+      // now for one we have already. A new one begins measured only
+      if (m[0] != 2) {
+        bool have = false;
+        if (m[0] >= 3 && m[0] <= 5)
+          for (const CqCar &q : g_cqCar)
+            have = have || (q.n >= 4 && q.id == m[5] && (int)(now - q.seen) < 900);
+        for (u32 j = 0; j < c && have; j++) {  // where one is measured in the same list: that is it, not two of them
+          const int zz = fx256(get32(b + 35 + j * 14 + 2)), yy = fx256(get32(b + 35 + j * 14 + 6));
+          if (j != i && g_cqMeta[44 + j * 6] == 2 && zz != 0x7fffffff && yy != 0x7fffffff && zz - z < 1100 && z - zz < 1100 && yy - y < 400 && y - yy < 400)
+            have = false;
+        }
+        if (!have)
+          continue;
+      }
+      int kind = 0;
+      if (g_cqClsT == stamp && m[0] == 2) {  // the first five: cars and lorries as far as known; not a person drawn as a car
         const u8 *k = g_cqCls + 35 + i * 10;
         if (k[0] + k[1] + k[2] + k[3] + k[4] < 30)
           continue;
+        for (int j = 0; j < 5; j++)
+          kind = k[j] > kind ? k[j] : kind;
       }
       const int mx = -y;
       CqCar *t = 0, *old = g_cqCar;
@@ -190,16 +299,18 @@ void cqTake(const u8 *b, u32 n, u32 now) {  // one message of d007
             there = there || g_cqMeta[44 + j * 6 + 5] == q.id;
           const int late = age > 900 ? 900 : age;
           const int dx = mx - (q.past ? q.x : q.px + (q.vx - (q.pz * yw >> 10)) * late / 1000), dz = z - (q.past ? q.z : q.pz + q.vz * late / 1000), e = (dx < 0 ? -dx : dx) * 3 + (dz < 0 ? -dz : dz);
+          if (q.st && age > 450 && (dz > 330 || dz < -330))  // test37: a parked one we pass: not the next one of the row
+            continue;
           if (!there && dx < 435 && dx > -435 && dz < 1800 && dz > -1800 && e < best)
             best = e, t = &q;
         }
         if (t)
-          t->id = m[5], t->px = mx, t->pz = z, t->seen = now, t->past = false;
+          t->tNo = now, t->id = m[5], t->px = mx, t->pz = z, t->seen = now, t->past = false;
       }
       if (!t) {
         t = old;
         memset(t, 0, sizeof *t);
-        t->cls = 255, t->mate = t->bay = -1;
+        t->cls = 255, t->mate = t->bay = -1, t->tNo = now;
         int rx, rd;
         cqRoad(z, rx, rd);
         t->x = t->px = mx, t->z = t->pz = z, t->id = m[5], t->lane = cqLaneOf(mx - rx), t->l4 = t->lane * 256, t->l16 = t->lane * 4096, t->along = true;
@@ -217,6 +328,17 @@ void cqTake(const u8 *b, u32 n, u32 now) {  // one message of d007
       t->clsN = t->clsN < 200 ? t->clsN + 1 : 200, t->lead = m[4] == 1 && m[2] == 3;
       if (m[0] == 2)
         t->back = m[2] == 3 ? (t->back < 12 ? t->back + 1 : 12) : t->back > 0 ? t->back - 1 : 0;
+      // v2.0.2-test59 (the driver: "a wall or a guardrail is taken for cars far too often"; the drives of 30 and 31 Dec): what it sees as a vehicle has its
+      // rear (3) or front (4) told from the very first list; a guardrail, a wall, a post never: 8, and nothing of a picture. At 30 km/h and more
+      // 83 of 94 were such on the drive of 13:43. Not drawn, but for what is close before us in our lane, or stands in a row as parked ones do
+      if (m[0] == 2)
+        t->vs = m[2] != 8 ? (t->vs > 54 ? 60 : t->vs + 6) : t->vs > 0 ? t->vs - 1 : 0;
+      const int ol = mx - g_laneC;
+      const bool bare = t->vs <= 0 && !(ol < 333 && ol > -333 && z < 6400) && !(g_carSpeed < 30 && t->tMate && (int)(now - t->tMate) < 3000);
+      if (!bare)
+        t->tBare = 0;
+      else if (!t->tBare)
+        t->tBare = now ? now : 1;
       const bool still = g_carSpeed <= 0;
       if (t->n && ms > 0 && t->seen != now) {
         {  // v2.0-test21: round with our own turning first, then on as it goes: what is left is its own movement
@@ -245,14 +367,96 @@ void cqTake(const u8 *b, u32 n, u32 now) {  // one message of d007
         }
       } else if (still && vel)
         t->vx = -vl, t->vz = vf;
+      {
+        const int dx = mx - t->lx, dz = z - t->lz, d = (dx < 0 ? -dx : dx) + (dz < 0 ? -dz : dz);
+        if (!t->n)
+          t->jit = 640, t->ax = mx, t->az = z, t->at = now, t->mv = 0;
+        else
+          t->jit += (d * 16 - t->jit) / 8;
+        t->lx = mx, t->lz = z;
+        const int el = (int)(now - t->at);
+        if (el >= 600) {
+          const int ex = mx - t->ax, ez = z - t->az;
+          t->mv = (int)hud::udiv((u32)((ex < 0 ? -ex : ex) + (ez < 0 ? -ez : ez)) * 1000u, (u32)el), t->ax = mx, t->az = z, t->at = now;
+        }
+      }
+      // test35: a fence, a wall in pieces (2026-12-30 08:23:05: four "cars" 1 .. 1.5 m from each other): two nearer than a car is wide are none
+      if (m[0] == 2 && z < 6400) {
+        bool by = false;
+        for (u32 j = 0; j < c && !by; j++) {
+          const int s2 = g_cqMeta[44 + j * 6], zz = fx256(get32(b + 35 + j * 14 + 2)), yy = fx256(get32(b + 35 + j * 14 + 6));
+          if (j == i || s2 < 2 || s2 > 5 || zz == 0x7fffffff || yy == 0x7fffffff)
+            continue;
+          const int ex = (yy - y) >> 1, ez = (zz - z) >> 1;
+          by = ex < 220 && ex > -220 && ez < 220 && ez > -220 && ex * ex + ez * ez < 218 * 218;  // 1.7 m
+        }
+        t->ov += by ? 256 : -40;
+        t->ov = t->ov > 1536 ? 1536 : t->ov < 0 ? 0 : t->ov;
+      }
+      if (t->back < 3 && t->ov >= 512) {
+        if (t->on)
+          t->id = 0xffff;
+        t->n = t->n > 3 ? 3 : t->n;
+        t->seen = now;
+        continue;
+      }
+      // test37: the side sensors tell a wall there (6 m on end, even): what stands unsteadily in it is a piece of it
+      {
+        int wx = 0;
+        const int s1 = mx > 0 ? 1 : 0, ax = mx < 0 ? -mx : mx;
+        const bool in = z < 4600 && g_carSpeed >= 0 && g_carSpeed <= 15 && t->back < 3 && !t->tMate && t->gv < 400 && t->gv > -400 && sdWall(s1, now, wx) && ax > wx - 130 && ax < wx + 300;
+        t->wl += in ? 256 : -128;
+        t->wl = t->wl > 2048 ? 2048 : t->wl < 0 ? 0 : t->wl;
+        if (in && t->wl >= 1024) {
+          if (t->on)
+            t->id = 0xffff;
+          t->n = t->n > 3 ? 3 : t->n;
+          t->seen = now;
+          continue;
+        }
+      }
+      // and while we stand: what stands lies still (4 cm between two lists; the wall 15) and keeps its number; what goes, goes
+      alignas(8) static u32 stillT = 0;
+      if (g_carSpeed > 0)
+        stillT = 0;
+      else if (!stillT)
+        stillT = now ? now : 1;
+      const bool rest = stillT && (int)(now - stillT) > 700;
+      const int calm = z < 4096 ? 23 * 16 : (z >> 4) * 23 >> 4;  // rougher farther off
+      if (!rest)
+        t->set = t->on && t->n > 30 && (int)(now - t->tNo) > 1500;  // shown while we came nearer: kept
+      else if ((int)(now - t->tNo) > 1500 && t->jit < calm * 5 / 2)
+        t->set = true;
+      const bool firm = !rest || t->back >= 3 || t->mv > 640 || t->jit < calm || t->set || z > 7680;
+      if (firm)
+        t->badT = 0;
+      else if (!t->badT)
+        t->badT = now ? now : 1;
+      else if (t->on && (int)(now - t->badT) > 600) {
+        t->id = 0xffff;
+        continue;
+      }
       t->seen = now;
+      {
+        const int dx = t->vx - t->uvx, dz = t->vz - t->uvz, d = (dx < 0 ? -dx : dx) + (dz < 0 ? -dz : dz);
+        t->un = t->n < 2 ? 500 : t->un + (d - t->un) / 4, t->uvx = t->vx, t->uvz = t->vz;
+      }
+      if (t->on && t->tBare && (int)(now - t->tBare) > 700) {
+        t->id = 0xffff;
+        continue;
+      }
       if (t->n < 200)
         t->n++;
-      if (t->n >= 6 && !t->on) {  // six lists, 0.4 s: not the ones that come and go
+      // v2.0.1-test33: four are enough where the camera is sure what it is and how it goes (6 of 100 of them go again at once; of all after six: 13)
+      if ((t->n >= 6 || (t->n >= 4 && kind >= 60 && t->clsN >= 2 && (t->cls == 0 || t->cls == 4 || t->cls == 5))) && !t->on && firm && !bare) {  // six lists, 0.4 s: not the ones that come and go
         // v1.8-test29 (the driver: "a car comes turning"): and only once its direction has held for 0.25 s (0.8 s at most): not turned into it while seen
         if (!t->tCand)
           t->tCand = now ? now : 1;
         const bool moves = t->sure;
+        // v2.0.2-test47: far ahead (over 25 m) the camera sees some for a second or two that are none, or not where it says: their speed is another
+        // one in every list, and they slid about. Not before it is steady; a real one is within a few lists
+        if (z > 6400 && t->un > 150 && (int)(now - t->tCand) < 1200)
+          continue;
         if (!moves || g_carSpeed > 15 || (int)(now - t->tRot) > 250 || (int)(now - t->tCand) > 800)
           t->on = true;
       }
@@ -266,6 +470,70 @@ bool cqAgainst(int lane) {  // a lane of the other way, as far as the map and ou
   const MpRoad &r = g_mpR[v.r];
   const int n = mpWays(r, v.d), no = g_lnNo >= 0 && g_lnOf == n ? g_lnNo : n <= 1 ? 0 : -1;
   return !r.ow && no >= 0 && lane < -no;
+}
+// A vehicle's picture must fit the way it is seen to go: its place's own way over the ground (over 0.3 s), not the road's alone.
+// More than 28 degrees off for 0.2 s (the other way round: 0.45 s) at 14 km/h and more: its picture turns to the way it goes, and stays by that
+// until the road's way fits again for 0.4 s. true: q.fd is its picture's way, false: as before (face)
+bool cqCrab(CqCar &q, int x, int face, int own, int yaw, int dt, bool told, u32 now) {
+  const int dx = x - q.ox, dz = q.z - q.oz;
+  const bool on = q.tOn && dt > 0 && dt <= 250 && dx < 700 && dx > -700 && dz < 1500 && dz > -1500;
+  q.ox = x, q.oz = q.z;
+  if (!on) {
+    q.tOn = now ? now : 1, q.tCr = q.tOk = 0, q.cr = q.rel = false;
+    q.wvx = q.vx * 16, q.wvz = (q.vz + own) * 16, q.fd = face * 16;
+    return false;
+  }
+  const int gx = dx * 1000 + (q.z * yaw >> 10) * dt, gz = dz * 1000 + (own - (x * yaw >> 10)) * dt;  // its way over the ground in dt, x 1000
+  const int rx = (q.wvz >> 6) * yaw / 125 * dt / 128, rz = (q.wvx >> 6) * yaw / 125 * dt / 128;   // our turning
+  q.wvx += gx * 2 / 35 - q.wvx * dt / 280 - rx, q.wvz += gz * 2 / 35 - q.wvz * dt / 280 + rz;             // (16 / 280 ms)
+  const int vx = q.wvx / 16, vz = q.wvz / 16, ax = vx < 0 ? -vx : vx, az = vz < 0 ? -vz : vz, v = ax > az ? ax + az / 3 : az + ax / 3;
+  const int gv = q.vz + own, gs = (gv < 0 ? -gv : gv) + (q.vx < 0 ? -q.vx : q.vx);
+  const bool still = told && q.cls == 0 && (v < 1000 || gs < 900 || now - q.seen > 300);  // test46: "it stands", yet it surely moves: as it moves
+  const int lo = told && q.cls != 255 ? 600 : 1000;  // the camera says it moves: from 8 km/h on
+  int want = face;
+  if ((int)(now - q.tOn) > 300 && v > (q.cr ? lo * 2 / 3 : lo) && !still) {
+    const int go = cqDeg(vz, -vx), e = cqTurn(go - face), a = e < 0 ? -e : e;
+    if (!q.cr) {
+      if (a > 28) {
+        if (!q.tCr)
+          q.tCr = now ? now : 1;
+        if ((int)(now - q.tCr) > (a > 120 && v < 1300 ? 350 : 150))
+          q.cr = true, q.tOk = 0;
+      } else
+        q.tCr = 0;
+    } else if (a < 14) {
+      if (!q.tOk)
+        q.tOk = now ? now : 1;
+      if ((int)(now - q.tOk) > 400)
+        q.cr = false, q.tCr = 0;
+    } else
+      q.tOk = 0;
+    if (q.cr)
+      want = go;
+  } else if (q.cr)
+    want = v > 300 || still ? q.fd >> 4 : face;  // it stops: as it stood last
+  int e = cqTurn(want - ((q.fd >> 4) % 360));
+  if (q.cr && v <= lo && (own > 1100 || still) && !q.tOk)
+    q.tOk = now ? now : 1;
+  if (q.cr && q.tOk && v <= lo && (int)(now - q.tOk) > 1500)
+    q.cr = false, q.tCr = 0;
+  q.rel = q.cr || (q.rel && (e >= 4 || e <= -4));
+  if (!q.rel) {
+    q.fd = face * 16;
+    return false;
+  }
+  if (e > 120 || e < -120)  // the other way round: at once, never spinning
+    q.fd = want * 16;
+  else {
+    int st = e * 16 * dt / 160;
+    const int lim = dt * 4;  // 250 degrees a second
+    st = st > lim ? lim : st < -lim ? -lim : st;
+    st = st ? st : e > 0 ? 1 : -1;
+    q.fd += st;
+  }
+  q.fd = q.fd < 0 ? q.fd + 5760 : q.fd >= 5760 ? q.fd - 5760 : q.fd;
+  g_fastUntil = now + 200;
+  return true;
 }
 void cqShow(u32 now) {  // the drive view's vehicles ahead, moving on between the lists as they go
   alignas(8) static u32 was = 0;
@@ -281,6 +549,15 @@ void cqShow(u32 now) {  // the drive view's vehicles ahead, moving on between th
   }
   const int own = g_carSpeed > 0 ? g_carSpeed * 71 : 0, lw = g_dvMap ? 845 : 947;  // 1/256 m a second; a drawn lane
   const int yaw = cqYaw(own, now);
+  g_cqYw = yaw;
+  if (yaw > 107 || yaw < -107)
+    g_cqTurnT = now;
+  alignas(8) static u32 inP = 0;  // test35 (the driver: a wall before the parked car): in P for a second none is drawn
+  if (g_gear != 'P')
+    inP = 0;
+  else if (!inP)
+    inP = now ? now : 1;
+  const bool parked = inP && (int)(now - inP) > 1000;
   for (int i = 0; i < 24; i++) {
     CqCar &q = g_cqCar[i];
     if (!q.n)
@@ -290,9 +567,17 @@ void cqShow(u32 now) {  // the drive view's vehicles ahead, moving on between th
     // to either side: beside us from about 7 m ahead) goes on past us to 7 m behind by the speed it had, at most 4 s: not seen any more
     if (age < 450)
       q.gv = q.vz + own;
-    const bool pass = age >= 450 && age < 4000 && q.on && q.along && (q.lane == 1 || q.lane == -1) && q.pz < 3600 && q.gv < own - 60 && q.z > -1850 && !(dvSideOn(q.lane > 0) && q.z < 0);
+    // v2.0.1-test33: from 20 m on where it went out at the side (over 11 degrees), and what stands or comes against us two lanes over: gone there before
+    const int px = q.px < 0 ? -q.px : q.px;
+    const bool next = q.lane == 1 || q.lane == -1, wide = (q.lane == 2 || q.lane == -2) && px < 1920 && q.gv < 512 && q.vx < 300 && q.vx > -300 && (q.cls == 0 || q.cls == 4);  // (not one that crosses)
+    // v2.0.2-test37 (the parked ones were gone once beside us): slowly past what stands: it stays where it is until 7 m behind, as long as we stand too
+    if (age < 450)
+      q.st = q.on && q.n > 20 && own <= 1100 && q.gv < 300 && q.gv > -300 && q.vx < 260 && q.vx > -260 && (q.set || q.tMate || q.back >= 3) ? 1 : 0;
+    const bool stay = age >= 450 && age < 60000 && q.on && q.st && own <= 1500 && g_gear != 'R' && q.id != 0xffff && px * 5 > q.pz && px > 330 && px < 1800 && q.pz < 3600 && q.z > -1850;
+    const bool pass = !stay && age >= 450 && age < 4000 && q.on && q.along && (next || wide) && (q.pz < 3600 || (q.pz < 5200 && px * 5 > q.pz)) && q.gv < own - 60 && q.z > -1850 && !(dvSideOn(q.lane > 0) && q.z < 0);
     if (pass) {
-      dvSidePast(q.lane > 0, now);
+      if (next)
+        dvSidePast(q.lane > 0, now);
       q.past = true;
       q.vz = q.gv - own;
     } else if (age < 450)
@@ -313,7 +598,13 @@ void cqShow(u32 now) {  // the drive view's vehicles ahead, moving on between th
       } else if (q.gv > 768 && q.lane > 0 && (q.lane >= g_vhR || (int)(now - g_vhRT) > 600))
         g_vhR = q.lane, g_vhRT = now ? now : 1;
     }
-    const bool gone = (age > 450 && !pass) || q.id == 0xffff;
+    bool two = false;  // v2.0.1-test33: past us already and another one there after it, nearer than a car is long: the same one
+    if (pass && q.z < 1024)
+      for (int j = 0; j < 24 && !two; j++) {
+        const CqCar &p = g_cqCar[j];
+        two = j != i && p.n && p.on && p.seen != q.seen && (int)(p.seen - q.seen) > 0 && p.z - q.z < 1100 && q.z - p.z < 1100 && p.x - q.x < 400 && q.x - p.x < 400;
+      }
+    const bool gone = (age > 450 && !pass && !stay) || q.id == 0xffff || two || parked;  // test35: parked: none
     if (gone || q.on)
       q.a += gone ? -dt : q.a < 256 ? dt : 0, q.a = q.a > 256 ? 256 : q.a;
     if (gone && q.a <= 0) {
@@ -321,13 +612,30 @@ void cqShow(u32 now) {  // the drive view's vehicles ahead, moving on between th
       continue;
     }
     const int lim = pass ? 4000 : 900, late = age < 0 ? 0 : age > lim ? lim : age;  // v1.8-test24: out of the camera's sight: on as it went while it fades
-    const int rvx = q.vx - (q.pz * yaw >> 10), rvz = q.vz + (q.px * yaw >> 10);  // as it comes against us, our own turning in it
-    const int tx = q.px + rvx * late / 1000, tz = pass ? q.z + q.vz * (dt > 200 ? 200 : dt) / 1000 : q.pz + rvz * late / 1000;
+    const int rvx = (pass ? 0 : q.vx) - ((pass ? q.z : q.pz) * yaw >> 10), rvz = q.vz + (q.px * yaw >> 10);  // as it comes against us, our own turning in it
+    if (stay) {  // moved by our own way alone
+      const int d = dt > 200 ? 200 : dt;
+      q.kx += -(q.z * yaw >> 10) * d, q.kz += ((q.x * yaw >> 10) - own) * d;
+      const int ix = q.kx / 1000, iz = q.kz / 1000;
+      q.kx -= ix * 1000, q.kz -= iz * 1000;
+      q.x += ix, q.z += iz, q.px = q.x, q.pz = q.z, q.vx = 0, q.vz = -own;
+      q.dg += yaw * d;
+      const int w = q.dg / 1117;  // 1/1024 rad a second x ms: 1/16 degree
+      q.dg -= w * 1117;
+      if (!q.along && w) {
+        q.deg = q.deg + w < 0 ? q.deg + w + 5760 : q.deg + w >= 5760 ? q.deg + w - 5760 : q.deg + w;
+        if (q.bay >= 0)
+          q.bay = (short)(q.bay + w < 0 ? q.bay + w + 5760 : q.bay + w >= 5760 ? q.bay + w - 5760 : q.bay + w);
+      }
+      if (own)
+        go = true;
+    }
+    const int tx = stay ? q.x : pass ? q.x - (q.z * yaw >> 10) * (dt > 200 ? 200 : dt) / 1000 : q.px + rvx * late / 1000, tz = stay ? q.z : pass ? q.z + q.vz * (dt > 200 ? 200 : dt) / 1000 : q.pz + rvz * late / 1000;
     const int c = dt > 200 ? 200 : dt;
     if (!q.on) {
       q.x = tx, q.z = tz;
       q.ho = 0;
-    } else {
+    } else if (!stay) {
       if (q.a <= 250 && !q.ho) {  // v1.8-test29 (the driver): the one the mirror's lamp showed beside us comes into the camera's sight: the same one, on from there
         const int side = q.lane == 1 ? 1 : q.lane == -1 ? 0 : -1;
         if (side >= 0 && q.along && tz < 7680 && q.vz > -300 && dvSideTake(side, q.z))
@@ -340,8 +648,12 @@ void cqShow(u32 now) {  // the drive view's vehicles ahead, moving on between th
         if (q.ho < 1)
           q.ho = -1;
       } else {
-      const int sx = age < lim ? rvx * dt / 1000 : 0, sz = age < lim ? rvz * dt / 1000 : 0;
+      if (age >= lim) {  // test46: it stood still beside us, drawn along by us, while it faded: on as it goes over the ground
+        q.x += rvx * c / 1000, q.z += (q.gv - own + (q.x * yaw >> 10)) * c / 1000;
+      } else {
+      const int sx = rvx * dt / 1000, sz = rvz * dt / 1000;
       q.x += sx + (tx - q.x - sx) * c / 260, q.z += sz + (tz - q.z - sz) * c / 260;
+      }
       }
     }
     int rx, rd;
@@ -359,7 +671,7 @@ void cqShow(u32 now) {  // the drive view's vehicles ahead, moving on between th
     // own direction is too rough then (the car's own turning, 60 m ahead). Turned freely only at a junction near by, slowly
     const bool free = own <= 1100 || (cross == 1 && own < 2900 && q.z < 9000 && (gx > 640 || gx < -640) && (int)(now - q.t0) > 500) || (told && q.cls == 7 && own < 2900 && fast > 1100);
     if (!free) {
-      const bool dirT = told && (q.cls == 4 || q.cls == 5 || (q.cls == 0 && q.sure));
+      const bool dirT = told && (q.cls == 4 || q.cls == 5 || (q.cls == 0 && q.sure && gz < 1000 && gz > -1000));
       if ((int)(now - q.t0) >= 250 || dirT) {
         // v2.0-test21: the camera itself says whether it comes against us, within 0.1 s: that before what its places say
         const bool ag = !dirT ? gz < 0 : q.cls == 4 ? true : q.cls == 5 ? false : cqTurn((q.deg >> 4) - rd) > 90 || cqTurn((q.deg >> 4) - rd) < -90;
@@ -375,7 +687,7 @@ void cqShow(u32 now) {  // the drive view's vehicles ahead, moving on between th
               q.tFlip = now ? now : 1;
           } else
             q.tFlip = 0;
-          const bool flip = q.tFlip && (int)(now - q.tFlip) > 400;
+          const bool flip = q.tFlip && (int)(now - q.tFlip) > (told && (q.cls == 4 || q.cls == 5) ? 150 : 400);  // test47: the camera itself says so: sooner
           q.deg = ((((was2 != flip) ? 180 : 0) + rd + 360) % 360) * 16;
           if (flip)
             q.tFlip = 0;
@@ -420,7 +732,7 @@ void cqShow(u32 now) {  // the drive view's vehicles ahead, moving on between th
     const int w = g_laneW ? g_laneW : 820, l = q.lead && tx - rx - g_laneC < w && tx - rx - g_laneC > -w ? 0 : cqLaneOf(tx - rx);  // v2.0-test21: the one ahead of us: in our lane
     if (!q.sure)  // it has stood since we saw it: as its lane goes
       q.deg = ((cqAgainst(l) ? 180 : 0) + rd + 360) % 360 * 16;
-    if (g_dvPark && q.tMate && (!q.sure || (q.cls == 0 && fast < 700))) {  // v2.0.2: in a bay: across the two, away from us, both the same way
+    if (g_dvPark && q.tMate && (!q.sure || (q.cls == 0 && fast < 700))) {  // v2.0.1-test30: in a bay: across the two, away from us, both the same way
       if (q.mate >= 0 && q.mate < 24 && g_cqCar[q.mate].n && (int)(now - q.tMate) < 300) {
         const CqCar &m = g_cqCar[q.mate];
         int nx = m.pz - q.pz, nz = q.px - m.px;
@@ -484,7 +796,63 @@ void cqShow(u32 now) {  // the drive view's vehicles ahead, moving on between th
       go = true;
     if (q.on && k < 16) {
       const int lx = g_dvLat + (q.l16 * lw >> 12), x = lx + ((q.x - rx - lx) * fk >> 8);
-      g_dvObj[k++] = DvObj{ x, q.z, q.along ? 50 : 99, q.along ? (ad > 90 ? 180 : 0) : g_dvMap && g_mpOn ? ((q.deg >> 4) + cqDeg(g_mpCs, -g_mpSn)) % 360 : q.deg >> 4, q.a, i };
+      const int face = q.along ? ((ad > 90 ? 180 : 0) + rd + 720) % 360 : (q.deg >> 4) % 360;
+      {  // our way turns off or bends before it: more and more by its real place
+        const int ar = rd < 0 ? -rd : rd, w = !g_dvMap || !g_mpOn ? 0 : !road ? 256 : ar <= 4 ? 0 : ar >= 12 ? 256 : (ar - 4) * 256 / (12 - 4), st = dt * 3 / 5 + 1;
+        q.fr = !q.tOn ? w : w > q.fr + st ? q.fr + st : w < q.fr - st ? q.fr - st : w;
+      }
+      const bool real = q.fr > 16;
+      const bool own1 = cqCrab(q, q.x, face, own, yaw, dt, told, now);
+      const int turned = g_dvMap && g_mpOn ? cqDeg(g_mpCs, -g_mpSn) : 0;
+      DvObj o = { x, q.z, 99, ((own1 ? q.fd >> 4 : real ? face : q.deg >> 4) + turned) % 360, q.a, i };
+      if (!own1 && !real && q.along)
+        o.k = 50, o.deg = ad > 90 ? 180 : 0;
+      o.px = q.x, o.pz = q.z, o.fr = q.fr;
+      const int gx = q.wvx / 16, gz = q.wvz / 16;
+      const bool goes = q.tOn && (int)(now - q.tOn) > 300 && (gx > 600 || gx < -600 || gz > 600 || gz < -600);
+      const int go2 = goes ? cqDeg(gz, -gx) : own1 ? q.fd >> 4 : q.deg >> 4;
+      if (!q.fr)
+        q.mine = q.along && q.lane == 0, q.hold = 0, q.rk = 0, q.lc = kNoLane;
+      else if (!q.mine && !q.tSd && now - g_cqMine < 5000 && now - g_cqTurnT < 1500 && !(told && q.cls == 0) && (g_cqMineI == i || g_cqMineI < 0 || now - g_cqMine > 200))
+        q.mine = true;
+      if (q.fr && q.mine) {
+        int ex = 0, ez = 0, wd = 0;
+        const int st = dt * 3 / 5 + 1;
+        if (!(told && q.cls == 0 && own > 700) && cqOnWay(q.x, q.z, goes ? go2 : -1, q.hold > 100, ex, ez, wd))
+          q.hold = !q.tSd ? 256 : q.hold + st > 256 ? 256 : q.hold + st, q.hx = ex, q.hz = ez, q.hd = (wd + 360) % 360;
+        else
+          q.hold = q.hold > st ? q.hold - st : 0;
+        if (q.hold > 100)
+          q.tHold = g_cqMine = now ? now : 1, g_cqMineI = i;
+        o.px += q.hx * q.hold >> 8, o.pz += q.hz * q.hold >> 8;
+      }
+      if (q.fr) {
+        int ex = 0, ez = 0, wd = 0;
+        const int st = dt * 3 / 5 + 1;
+        if (cqOnRoad(q.x, q.z, go2, dt, q.lc, ex, ez, wd))
+          q.rk = !q.tSd ? 256 : q.rk + st > 256 ? 256 : q.rk + st, q.rx = ex, q.rz = ez, q.rw = wd;
+        else {
+          q.rk = q.rk > st ? q.rk - st : 0;
+          if (!q.rk)
+            q.lc = kNoLane;
+        }
+        o.px += (q.rx * q.rk >> 8) * (256 - q.hold) >> 8, o.pz += (q.rz * q.rk >> 8) * (256 - q.hold) >> 8;
+      }
+      {  // the picture never jumps from one source of its way to another: 250 degrees a second at most, over 120 at once
+        const int to = q.hold > 100 ? q.hd : q.rk > 100 ? q.rw : own1 ? q.fd >> 4 : real && goes && q.along ? (face + cqTurn(go2 - face) * q.fr / 256 + 720) % 360 : real || q.along ? face : (q.deg >> 4) % 360, e1 = cqTurn(to - (q.sd >> 4) % 360) * 16, lim = dt * 4;
+        q.sd = q.tSd != 0 && (int)(now - q.tSd) < 300 && q.fr && e1 < 1920 && e1 > -1920 ? q.sd + (e1 > lim ? lim : e1 < -lim ? -lim : e1) : to * 16;
+        q.sd = q.sd < 0 ? q.sd + 5760 : q.sd >= 5760 ? q.sd - 5760 : q.sd, q.tSd = now ? now : 1;
+        if (o.k == 99)
+          o.deg = ((q.sd >> 4) + turned) % 360;
+      }
+      if (!q.fr && q.tHold) {  // our way is straight again: on in our lane, as it was; after two seconds by what the camera tells
+        if (now - q.tHold < 2000) {
+          q.along = true, q.turn = 0, q.lane = 0, q.l16 = q.l4 = q.lv = 0, q.f = 0, q.off = 0, q.cr = q.rel = false, q.tCr = 0;
+          o.k = 50, o.deg = 0, o.x = g_dvLat, g_cqMine = now, g_cqMineI = i;
+        } else
+          q.tHold = 0;
+      }
+      g_dvObj[k++] = o;
     }
   }
   // two in one place: one vehicle seen twice. The one seen now before the one only carried on, then the one known longer; the other fades away and
@@ -495,7 +863,8 @@ void cqShow(u32 now) {  // the drive view's vehicles ahead, moving on between th
       CqCar &a = g_cqCar[p.id], &b = g_cqCar[q.id];
       const int dx = p.x > q.x ? p.x - q.x : q.x - p.x, dz = p.z > q.z ? p.z - q.z : q.z - p.z;
       const bool ga = now - a.seen >= 450, gb = now - b.seen >= 450;
-      if (dx >= 490 || dz >= (ga != gb ? 2800 : 1400))
+      const bool row = (a.st && ga) || (b.st && gb) || (g_dvPark && a.tMate && b.tMate);  // test37: parked ones side by side are no doubles
+      if (dx >= (row ? 330 : 490) || dz >= (row ? 400 : ga != gb ? 2800 : 1400))
         continue;
       CqCar &l = ga != gb ? (ga ? a : b) : a.n != b.n ? (a.n < b.n ? a : b) : p.z > q.z ? a : b;
       l.dup = now ? now : 1;
@@ -609,7 +978,7 @@ void camAsk(u32 now) {  // every turn of the loop while the HUD is ours
       if (want != (g_cqRun == 1)) {
         g_cqRun = want ? 1 : 0;
         if (want)
-          cqSay(g_us ? "주변 차량 보기 켜짐|50mph 이하 · 시험 중\n" : "주변 차량 보기 켜짐|80km/h 이하 · 시험 중\n", now);
+          cqSay(g_us ? "주변 차량 보기 켜짐|50mph 이하 · 시험 중\n" : "주변 차량 보기 켜짐|80km/h 이하 · 시험 중\n", now, startsWith(q, "auto") ? 1800 : 3000);
         else {
           if (g_cqState == 1)
             cqEnd("switched off", now);
@@ -627,18 +996,19 @@ void camAsk(u32 now) {  // every turn of the loop while the HUD is ours
     return;
   }
   const int gps = g_st.lat && g_st.speed >= 0 ? g_st.speed / 10 : 0;
-  const bool run = !g_cqDone && g_laneT && (int)(now - g_laneT) < (g_cqState == 1 ? 6000 : 1500) && now - g_cqAlive < 1500 && g_carSpeed >= 0 && g_carSpeed <= kCqMaxV && gps <= kCqMaxV + 3 && g_gear != 'R' && g_gear != '-';
+  const bool base = g_cyT && (int)(now - g_cyT) < 3000;  // v2.0.2-test58: the camera itself is there, whatever its lanes do
+  const bool run = !g_cqDone && (base || (g_laneT && (int)(now - g_laneT) < (g_cqState == 1 ? 6000 : 1500))) && now - g_cqAlive < 1500 && g_carSpeed >= 0 && g_carSpeed <= kCqMaxV && gps <= kCqMaxV + 3 && g_gear != 'R' && g_gear != '-';
   const bool may = still || run;
   if (g_cqState != 1) {
     if (!may) {
       g_cqStill = 0;
-      if (g_cqFail < 3 && g_cqAll < 1200000)  // 20 minutes in all a start
+      if (g_cqFail < 3 && g_cqAll < kCqAllMs)
         g_cqState = 0;
       cqShow(now);
       return;
     }
     cqShow(now);
-    if (g_cqState == 2 && !(run && g_cqFail < 3 && now - g_cqLast > 3000 && g_cqAll < 1200000))
+    if (g_cqState == 2 && !(run && g_cqFail < 3 && now - g_cqLast > 3000 && g_cqAll < kCqAllMs))
       return;
     if (!g_cqStill)
       g_cqStill = now ? now : 1;
@@ -651,16 +1021,16 @@ void camAsk(u32 now) {  // every turn of the loop while the HUD is ours
     if (!cqBegin(now))
       return;
   }
-  if (g_carSpeed > 0 && g_laneT && (int)(now - g_laneT) > 5000) {
+  if (g_carSpeed > 0 && !base && (g_cyT || g_laneT) && (int)(now - (g_cyT ? g_cyT : g_laneT)) > 5000) {
     alignas(8) static int gaps = 0;
     g_cqDone = ++gaps >= 3;
-    cqEnd(g_cqDone ? "the camera's lanes stopped for the third time: the driving part is over" : "the camera's lanes stopped while driving: a pause", now);
+    cqEnd(g_cqDone ? "the camera's messages stopped for the third time: the driving part is over" : "the camera's messages stopped while driving: a pause", now);
     if (g_cqDone)
       cqSay("주변 차량 주행 표시 중단|멈췄을 때만 보입니다\n", now, 4000);
     return;
   }
   if (g_cwOff) {  // v1.8-test30: the camera's own pace is not what it was: nothing asked any more until the next start
-    g_cqDone = true, g_cqAll = 1200001;
+    g_cqDone = true, g_cqAll = kCqAllMs + 1;
     cqEnd("the camera's own pace changed: over for this start", now);
     cqSay("주변 차량 보기 중단|카메라 신호 간격이 달라졌습니다\n", now, 4000);
     return;
@@ -698,16 +1068,16 @@ void camAsk(u32 now) {  // every turn of the loop while the HUD is ours
       g_cqRunMs += now - tick;
   }
   tick = now;
-  if (g_cqRunMs > 600000 && !g_cqDone) {
+  if (g_cqRunMs > kCqRunMax && !g_cqDone) {
     g_cqDone = true;
     cqSay("주변 차량 주행 표시 끝|멈췄을 때만 보입니다\n", now, 4000);
     if (!still) {
-      cqEnd("10 minutes of driving", now);
+      cqEnd("30 minutes of driving", now);
       return;
     }
   }
-  if (g_cqAll > 1200000) {
-    cqEnd("20 minutes in all", now);
+  if (g_cqAll > kCqAllMs) {
+    cqEnd("60 minutes in all", now);
     return;
   }
   if (!g_cqSent || (int)(now - g_cqSent) >= 2000)

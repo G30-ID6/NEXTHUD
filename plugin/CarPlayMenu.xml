@@ -204,6 +204,8 @@
       <raAction id="1353"/>
       <raAction id="1270"/>
       <raAction id="1440"/>
+      <raAction id="1654"/>
+      <raAction id="1658"/>
       <raAction id="1444"/>
       <raAction id="1445"/>
       <raAction id="1446"/>
@@ -645,6 +647,8 @@
       <raBoolModel id="1357"/>
       <raBoolModel id="1271"/>
       <raBoolModel id="1441"/>
+      <raBoolModel id="1655"/>
+      <raBoolModel id="1659"/>
       <raBoolModel id="1448"/>
       <raBoolModel id="1449"/>
       <raBoolModel id="1450"/>
@@ -765,6 +769,8 @@
       <textIdModel id="1266" textId="214"><synonyms/></textIdModel>
       <textIdModel id="1272" textId="215"><synonyms/></textIdModel>
       <textIdModel id="1442" textId="271"><synonyms/></textIdModel>
+      <textIdModel id="1656" textId="300"><synonyms/></textIdModel>
+      <textIdModel id="1660" textId="301"><synonyms/></textIdModel>
       <textIdModel id="1453" textId="272"><synonyms/></textIdModel>
       <textIdModel id="1454" textId="273"><synonyms/></textIdModel>
       <textIdModel id="1575" textId="279"><synonyms/></textIdModel>
@@ -1031,9 +1037,11 @@
           <radiobutton action="1043" id="1516" model="1047" text="" textModel="1517"/>
           <button action="1522" id="1524" model="1526" text=""/>
           <checkbox action="1563" id="1565" model="1566" text="" textModel="1564"/>
+          <checkbox action="1654" id="1657" model="1655" text="" textModel="1656"/>
           <radiobutton action="1044" id="1163" model="1048" text="" textModel="1164"/>
           <radiobutton action="1042" id="1250" model="1046" text="" textModel="1238"/>
           <radiobutton action="1584" id="1588" model="1585" text="" textModel="1598"/>
+          <checkbox action="1658" id="1661" model="1659" text="" textModel="1660"/>
         </components>
       </hmiState>
       <hmiState id="1433" text="Gauges and gear" textModel="1435">
