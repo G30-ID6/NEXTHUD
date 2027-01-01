@@ -184,8 +184,8 @@ BMW G30(NBT EVO, iDrive 6) 순정 HUD에 iPhone CarPlay 길안내를 그림으�
 - 예외와 고지: [NOTICE](NOTICE)
 - 소스를 고치거나 빌드하기 전에 [AGENTS.md](AGENTS.md)를 반드시 읽을 것
 
-Required Notice: Copyright 2026 nbtevo-carplay-advanced contributors\
-Required Notice: Copyright (c) 2026 nanaisu - NBT-AAD (https://github.com/Sq00ky/Supra-iDrive6-Android-Auto)\
-Required Notice: Copyright 2026 CopyLeftS - NEXTHUD additions and changes (https://github.com/G30-ID6/NEXTHUD)
+Required Notice: Copyright 2026 nbtevo-carplay-advanced contributors<br>
+Required Notice: Copyright (c) 2026 nanaisu - NBT-AAD (<https://github.com/Sq00ky/Supra-iDrive6-Android-Auto>)<br>
+Required Notice: Copyright 2026 CopyLeftS - NEXTHUD additions and changes (<https://github.com/G30-ID6/NEXTHUD>)
 
 - BMW, Apple, Harman 등 어떤 회사와도 관련 없음, 상표는 각 소유자의 것
