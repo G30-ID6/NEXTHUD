@@ -19,7 +19,7 @@ typedef int64_t i64;
 struct V { double x, y; };
 struct Pt { int id; };                       // an index into the places
 struct Way { int c, n, ly; bool ow, rb, known; vector<int> p; };
-const int LA0 = 3300, LO0 = 12450, NY = 570, NX = 660;
+int LA0 = 3300, LO0 = 12450, NY = 570, NX = 660;  // the area in 1/100 degree: from the south, from the west, how many (Korea's; osm_map.py gives another)
 const double RAD = M_PI / 180;
 vector<double> la, lo;
 vector<Way> w;
@@ -128,7 +128,8 @@ void dp(const vector<Q> &p, vector<int> &ids, double e) {
 }
 struct Tile { vector<pair<int, string>> roads; int pts = 0; string places, corners; int np = 0, nc = 0; };
 void i16(string &s, long v) { v = max(-32768l, min(32767l, v)); s += (char)(v & 255), s += (char)(v >> 8 & 255); }
-int main(int, char **av) {
+int main(int ac, char **av) {
+  if (ac > 5) LA0 = atoi(av[2]), LO0 = atoi(av[3]), NY = atoi(av[4]), NX = atoi(av[5]);
   FILE *f = fopen("roads.bin", "rb");
   unordered_map<i64, int> at;
   at.reserve(8000000);
@@ -257,10 +258,17 @@ int main(int, char **av) {
   string out;
   const uint32_t base = 32 + NY * 2 + NY * NX * 8;
   uint32_t mx = 0;
+  long cut = 0;
   for (auto &[t, g] : T) {
     if (t.first < 0 || t.second < 0 || t.first >= NY || t.second >= NX) continue;
     stable_sort(g.roads.begin(), g.roads.end(), [](auto &a, auto &b) { return a.first < b.first; });
     string o;
+    // the patch reads at most 32 KB a tile: where a city's has more, its smallest roads are left out
+    size_t z = 8 + g.places.size() + g.corners.size();
+    for (auto &r : g.roads) z += r.second.size();
+    for (int c = 7; c >= 4 && z > 32768; c--)
+      for (size_t i = g.roads.size(); i-- > 0 && z > 32768;)
+        if (g.roads[i].first == -c) z -= g.roads[i].second.size(), g.pts -= (unsigned char)g.roads[i].second[3], g.roads.erase(g.roads.begin() + i), cut++;
     i16(o, (int16_t)g.roads.size()), i16(o, (int16_t)g.pts);
     for (auto &r : g.roads) o += r.second;
     i16(o, g.np), o += g.places, i16(o, g.nc), o += g.corners;
@@ -268,7 +276,9 @@ int main(int, char **av) {
     mx = max(mx, (uint32_t)o.size());
     out += o;
   }
-  const uint32_t all = base + (uint32_t)out.size(), hd[8] = { 0x324d484e, (uint32_t)LA0, (uint32_t)LO0, NY, NX, (uint32_t)atoi(av[1]), mx, all };
+  if (mx > 32768 || base + out.size() > 0x7fffffffu) return fprintf(stderr, "too much for one map: ask for a smaller part\n"), 1;
+  if (cut) printf("%ld small roads left out in full tiles\n", cut);
+  const uint32_t all = base + (uint32_t)out.size(), hd[8] = { 0x324d484e, (uint32_t)LA0, (uint32_t)LO0, (uint32_t)NY, (uint32_t)NX, (uint32_t)atoi(av[1]), mx, all };
   f = fopen("nexthud.map", "wb");
   fwrite(hd, 4, 8, f);
   for (int y = 0; y < NY; y++) {

@@ -1,5 +1,7 @@
 # G30-NEXTHUD
 
+**한국어** · [English](README.en.md)
+
 BMW G30(NBT EVO, iDrive 6) 순정 HUD에 iPhone CarPlay 길안내를 그림으로 표시하는 패치
 
 현재 버전: **v2.0.4 beta** · [내려받기](https://github.com/G30-ID6/NEXTHUD/releases/latest) · [변경 내역](CHANGELOG.md)
