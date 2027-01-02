@@ -2263,7 +2263,7 @@ struct Flip {  // on = no file (presentOn: on = the file, off by default; 1.6.5-
   const char *label;
   bool presentOn;
 };
-const int kFlipN = 29, kLaneFlipN = 5;  // v3.14: +nexthud_song_once  // v3.5: +nexthud_no_turn_rear  // the first kLaneFlipN: Lane row tuning (its "Recommended settings" resets these only)  // v2.9: +nexthud_legacy_route
+const int kFlipN = 30, kLaneFlipN = 5;  // v3.14: +nexthud_song_once  // v3.5: +nexthud_no_turn_rear  // the first kLaneFlipN: Lane row tuning (its "Recommended settings" resets these only)  // v2.9: +nexthud_legacy_route
 alignas(8) const Flip kFlips[kFlipN] = {
   { "kombi_lanes_single", 190, 192, "Shared lane arrows", false },
   { "kombi_no_dist_sync", 194, 196, "Sync lane position", false },
@@ -2296,6 +2296,7 @@ alignas(8) const Flip kFlips[kFlipN] = {
   { "nexthud_mtv_engine", 1440, 1441, "NEXTHUD: M TrackView: torque, power, temperatures, range", true },  // v1.7.8
   { "nexthud_wide", 1654, 1655, "NEXTHUD: drive view: the wide view (map, time, song beside the road)", true },  // v2.0.2-test38
   { "nexthud_black_car", 1658, 1659, "NEXTHUD: the car black", true },  // v2.0.2-test54
+  { "nexthud_lane_row", 1662, 1663, "NEXTHUD: the car's own lanes under the speed line (test)", true },  // v2.0.4
 };
 const unsigned kActTuneReset = 202;
 const unsigned kActVoice = 1279, kModelVoice = 1280;  // v1.7: "CarPlay voice without a route" (voice.h)
@@ -2808,6 +2809,9 @@ bool onFlip27(void *, const bmw::Parcel &) {  // v2.0.2-test48: the drive view's
 bool onFlip28(void *, const bmw::Parcel &) {  // v2.0.2-test54: the car's pictures black
   return setFlip(28);
 }
+bool onFlip29(void *, const bmw::Parcel &) {  // v2.0.4: the instruments' own lane row
+  return setFlip(29);
+}
 bool onFlip7(void *, const bmw::Parcel &) {  // G30-2.7: Lane position as before
   return setFlip(7);
 }
@@ -2926,7 +2930,7 @@ alignas(8) const char *const kCdsProps[31] = { "controls.turnSignal", "controls.
                                             // (mediaWrite); the last four are only logged: which of them this car fills
                                             "entertainment.multimedia", "entertainment.radioStation", "entertainment.radioFrequency",
                                             "entertainment.md.statusMetaInfo", "entertainment.md.statusCurrentSource",
-                                            "entertainment.rhmi.statusMetaInfo", "entertainment.rhmi.statusCurrentSource",
+                                            "entertainment.tuner.statusCurrentSource", "entertainment.descriptionCurrentSource",  // test72: was rhmi.*, never told; only logged
                                             // v1.8-test27: the way it points, also standing (the map from the first fix on); its place
                                             "navigation.GPSExtendedInfo", "navigation.GPSPosition",
                                             // v1.7.8 (issue #27): the coolant and the oil, the range
@@ -3357,6 +3361,10 @@ bool cdsText(const char *s, const char *key, char *out, u32 cap) {
 alignas(8) char g_medTitle[160], g_medArtist[128], g_medStation[96];
 alignas(8) int g_medFreq = 0, g_medSrc = -1;  // v1.7.8: the multimedia value's "source": 1 the radio (44 USB music, 130 CarPlay, 0 none)
 alignas(8) u32 g_medT = 0, g_radT = 0;
+alignas(8) bool g_medLeft = false;  // the radio has just been left (mediaTake)
+alignas(8) int g_cpOn = -1;     // hud.h g_entCp, settled
+alignas(8) int g_radioOn = -1;  // the connection table's word (hud.h g_ent), settled: -1 not told, 0 not heard, 1 heard
+void mediaWrite();
 void mediaTake(u32 i, u32 now) {
   if (i > kCdsFreq || cdsError(g_cdsVal[i]))
     return;
@@ -3371,11 +3379,17 @@ void mediaTake(u32 i, u32 now) {
     // does not come again
     const int src = cdsNum(g_cdsVal[i], "source");
     if (src != g_medSrc) {
+      alignas(8) static u32 first = 0;
+      if (!first)
+        first = now ? now : 1;
+      // without the connection table: this value comes a change late (the driver, twice: "muted it stands there, playing it does not"): 1 is the radio
+      // just left, unless it follows a song (USB, then the radio) or the start
+      g_medLeft = src == 1 && !g_medTitle[0] && now - first > 3000;
       if (src == 1)
         g_radT = now, ch = true;
       else if (a[0])
-        g_medT = now, ch = true;
-      g_medSrc = src;
+        g_medT = now;
+      g_medSrc = src, ch = true;
     }
     snprintf(g_medTitle, sizeof g_medTitle, "%s", a);
     snprintf(g_medArtist, sizeof g_medArtist, "%s", b);
@@ -3390,15 +3404,15 @@ void mediaTake(u32 i, u32 now) {
     if (f > 0 && f != g_medFreq)
       g_medFreq = f, g_radT = now, ch = true;
   }
-  if (!ch)
-    return;
-  const bool song = g_medTitle[0] && g_medT, radio = (g_medStation[0] || g_medFreq > 0) && g_radT;
-  const int d = (int)(g_radT - g_medT);
-  const bool off = g_medSrc > 1 && d < 0 && g_medT;  // v1.7.8: another source came after the radio: its station is not what one hears
-  const int kind = g_medSrc == 1 && radio ? 2 : song && (!radio || d < 3000) ? 1 : radio && !off ? 2 : 0;  // both at the start: the song
+  if (ch)
+    mediaWrite();
+}
+void mediaWrite() {
+  const bool song = g_medTitle[0] && g_medT, radio = (g_medStation[0] || g_medFreq > 0) && g_radT && (g_radioOn >= 0 ? g_radioOn == 1 : !g_medLeft && !g_medTitle[0]);
+  const int kind = radio ? 2 : song ? 1 : 0;
   alignas(8) static char o[640];
-  int n = snprintf(o, sizeof o, "nexthud-media 1\nkind %d\nt %u\nfreq %d\ntitle %s\nartist %s\nstation %s\nend\n", kind, kind == 1 ? g_medT : g_radT, g_medFreq,
-                   g_medTitle, g_medArtist, g_medStation);
+  int n = snprintf(o, sizeof o, "nexthud-media 1\nkind %d\nt %u\nfreq %d\ntitle %s\nartist %s\nstation %s\ncp %d\nend\n", kind, kind == 1 ? g_medT : g_radT, g_medFreq,
+                   g_medTitle, g_medArtist, g_medStation, g_cpOn);
   if (n <= 0 || n >= (int)sizeof o)
     return;
   for (int k = n; k < (int)sizeof o; k++)
@@ -3409,6 +3423,20 @@ void mediaTake(u32 i, u32 now) {
   long w = write(fd, o, sizeof o);
   (void)w;
   close(fd);
+}
+void mediaStep(u32 now) {  // every pass of carThread: a change of the table stands for 0.7 s (a switch goes by an empty one), a prompt over the radio 12 s
+  const int e = hud::g_ent;
+  const u32 since = now - hud::g_entMs;
+  if (e < 0 || since > 0x7fffffffu || since < (e == 2 ? 12000u : 700u))
+    return;
+  const int on = e == 1, cp = hud::g_entCp;
+  if (on == g_radioOn && cp == g_cpOn)
+    return;
+  g_radioOn = on, g_cpOn = cp;
+  alignas(8) char m[96];
+  snprintf(m, sizeof m, "CarPlayMenu: t=%u the radio is %s (%d), the sound is %s", now / 1000, on ? "heard" : "not heard", e, cp == 1 ? "CarPlay's" : cp == 0 ? "the car's" : "nobody's");
+  logLine(m);
+  mediaWrite();
 }
 // a value taken from the ring (carThread): into its slot, logged (the first 40 of each, then every 200th)
 bool carTake(u32 i, u32 now, const char *nv, u32 n) {
@@ -3667,6 +3695,7 @@ void *carThread(void *) {
       }
       tail++;
     }
+    mediaStep(now);
     {  // v1.7: the mirrors' lamps and the gear lever: written as soon as they change (also when they go stale)
       alignas(8) static int was[4] = { -9, -9, -9, -9 };
       int is[4] = { mir::leverNow(now), mir::g_taps, mir::lampNow(false, now), mir::lampNow(true, now) };
@@ -4127,7 +4156,7 @@ bool appOnInit(bmw::PluginApp *self) {
         d.stub = tunes[t][k];
         self->addHandler(tuneAction(t, k), d);
       }
-    static const Stub flips[] = { onFlip0, onFlip1, onFlip2, onFlip3, onFlip4, onFlip5, onFlip6, onFlip7, onFlip8, onFlip9, onFlip10, onFlip11, onFlip12, onFlip13, onFlip14, onFlip15, onFlip16, onFlip17, onFlip18, onFlip19, onFlip20, onFlip21, onFlip22, onFlip23, onFlip24, onFlip25, onFlip26, onFlip27, onFlip28 };
+    static const Stub flips[] = { onFlip0, onFlip1, onFlip2, onFlip3, onFlip4, onFlip5, onFlip6, onFlip7, onFlip8, onFlip9, onFlip10, onFlip11, onFlip12, onFlip13, onFlip14, onFlip15, onFlip16, onFlip17, onFlip18, onFlip19, onFlip20, onFlip21, onFlip22, onFlip23, onFlip24, onFlip25, onFlip26, onFlip27, onFlip28, onFlip29 };
     static_assert(sizeof flips / sizeof *flips == kFlipN, "a check box without a handler");
     for (int f = 0; f < kFlipN; f++) {
       bmw::ActionDelegate d;
@@ -4169,6 +4198,8 @@ bool appOnInit(bmw::PluginApp *self) {
     r.object = self;
     r.stub = onRestart;
     self->addHandler(kActRestart, r);
+    if (g_safe && flagGet("/dev/shmem/carplaymenu-saferow"))  // v2.0.3-test67: the row boot.sh puts at the menu's top in safe mode
+      self->addHandler(1666, r);
     bmw::ActionDelegate u;  // G30-3.0
     u.object = self;
     u.stub = onUsbUpdate;

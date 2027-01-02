@@ -324,6 +324,6 @@ ksh "$P/boot.sh" > /dev/null 2>&1 || log "boot.sh failed: the links are made aga
 prune_backups 2  # v1.3 beta: the newest two backups stay (this one and the one before)
 log "DONE: $new in place (the earlier one in $BACKUP/plugin); restarting the head unit"
 note "$TITLE|완료: ${new#G30-NEXTHUD-} · 재시작합니다" 0
-rm -f "$D/boot_pending"   # a restart asked for, not a failed boot (boot.sh's bootloop guard)
+rm -f "$D/boot_pending" "$D/safe_mode" "$D/boot_strikes"   # a restart asked for, not a failed boot (boot.sh's bootloop guard); a new version starts out of safe mode
 rm -f $RUNNING
 exec ksh "$P/restart.sh"

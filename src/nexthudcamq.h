@@ -11,7 +11,7 @@ const u32 kCqRunMax = 1800000, kCqAllMs = 3600000;  // v2.0.3: 30 minutes of dri
 alignas(8) u8 g_cqState = 0;  // 0 waiting, 1 asking, 2 given up for this standstill
 alignas(8) int g_cqFd = -1, g_cqFail = 0;
 alignas(8) u32 g_cqT0 = 0, g_cqSent = 0, g_cqStill = 0, g_cqLast = 0, g_cqAll = 0, g_cqMsgs = 0, g_cqNote = 0;
-alignas(8) u16 g_cqPort = 0, g_cqSess = 1;
+alignas(8) u16 g_cqPort = 0;
 alignas(8) int g_cqRun = 0;        // the menu's switch
 alignas(8) bool g_cqDone = false;  // the driving part ended itself: not again this start
 alignas(8) u32 g_cqRunMs = 0, g_cqLanes = 0, g_cqLaneT = 0, g_cqGapMax = 0;
@@ -896,25 +896,7 @@ void cqClear() {  // no more lists: they fade (cqShow) unless the view goes
   g_cqMetaT = g_cqClsT = g_cqVelT = 0;
 }
 #ifndef NEXTHUD_SIM
-void cqSend(u32 ttl) {
-  alignas(8) static const u8 kTo[4] = { 160, 48, 199, 93 };
-  alignas(8) static u8 p[16 + 8 + 16 + 4 + 12];
-  memset(p, 0, sizeof p);
-  put16(p, 0xffff), put16(p + 2, 0x8100), put32(p + 4, sizeof p - 8), put16(p + 10, g_cqSess++);
-  p[12] = p[13] = 1, p[14] = 2, p[16] = 0xc0;
-  put32(p + 20, 16);
-  u8 *e = p + 24;
-  e[0] = 6, e[3] = 0x10;
-  put16(e + 4, 0xd007), put16(e + 6, 1), put16(e + 14, 1);
-  e[8] = 1, e[11] = (u8)ttl;
-  u8 *o = p + 40;
-  put32(o, 12), put16(o + 4, 9), o[6] = 4;
-  memcpy(o + 8, g_ss.endpointIp, 4);
-  o[13] = 17, put16(o + 14, g_cqPort);
-  Addr d;
-  d.set(kTo, 30490);
-  g_ss.s.sendto_(g_cqFd, p, sizeof p, 0, &d, sizeof d);
-}
+void cqSend(u32 ttl) { ownAsk(93, 0xd007, 1, 1, ttl, g_cqPort); }  // from our own address (nexthudown.h)
 void cqEnd(const char *why, u32 now) {
   cqSend(0);
   close(g_cqFd);
@@ -926,20 +908,11 @@ void cqEnd(const char *why, u32 now) {
   logLine(m);
 }
 bool cqBegin(u32 now) {
+  if (!ownReady(now))
+    return false;  // the address comes in some seconds: then
   g_cqState = 2;
-  if (!g_ss.s.ok || !g_ss.endpointIp[0])
-    return false;
-  Addr a;
-  a.set(g_ss.endpointIp, 0);
-  g_cqFd = g_ss.s.socket_(kAfInet, kSockDgram, 0);
+  g_cqFd = ownPort(&g_cqPort);
   if (g_cqFd < 0) {
-    g_cqFail++, logLine("CAMQ not begun: no socket");
-    return false;
-  }
-  const int bd = g_ss.s.bind_(g_cqFd, &a, sizeof a);
-  alignas(8) unsigned l = sizeof a;
-  if (bd < 0 || g_ss.s.getsockname_(g_cqFd, &a, &l) < 0 || !(g_cqPort = (u16)(a.port[0] << 8 | a.port[1]))) {
-    close(g_cqFd), g_cqFd = -1;
     g_cqFail++, logLine("CAMQ not begun: no port");
     return false;
   }
@@ -1033,6 +1006,10 @@ void camAsk(u32 now) {  // every turn of the loop while the HUD is ours
     g_cqDone = true, g_cqAll = kCqAllMs + 1;
     cqEnd("the camera's own pace changed: over for this start", now);
     cqSay("주변 차량 보기 중단|카메라 신호 간격이 달라졌습니다\n", now, 4000);
+    return;
+  }
+  if (!ownReady(now)) {
+    cqEnd("the address is gone", now);
     return;
   }
   if (!may) {  // before anything else

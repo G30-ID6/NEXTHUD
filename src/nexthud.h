@@ -1722,6 +1722,8 @@ const char *geoName(int r) {
 // until v2.0), or a camera ahead: its limit and how far (amber; red, blinking, over the limit)
 struct Warn {
   bool on, red;
+  bool bump;  // v2.0.3-test64 (issue #44): a speed bump, not a speed
+  bool slip;  // v2.0.3-test66: a slippery stretch ("미끄럼지역"), not a speed
   bool over;  // v1.5: the car itself says "speeding" ("과속주의", no number: see warnPick)
   bool avg;  // test9: the average speed in a section check
   bool car;  // v1.7.5: the car's own warning (its distance g_warnDist)
@@ -2114,7 +2116,7 @@ void secStep(const State &st, u32 now) {
     s.cand = best, s.candF = bf;
 }
 void warnPick(const State &st, const Info &in) {
-  g_w.on = g_w.red = g_w.over = g_w.avg = g_w.car = false;
+  g_w.on = g_w.red = g_w.over = g_w.avg = g_w.car = g_w.bump = g_w.slip = false;
   g_w.lim = g_w.left = 0;
   g_w.text[0] = 0;
   g_w.shortT[0] = 0;
@@ -2138,14 +2140,24 @@ void warnPick(const State &st, const Info &in) {
     g_w.on = g_w.car = true;
     g_w.lim = warnLimOf(st.warnS);
     g_w.red = g_w.lim > 0 && st.speed >= 0 && st.speed > g_w.lim * 10;
-    if (g_w.lim > 0) {
+    // v2.0.3-test64 (issue #44): "과속방지턱": it has "과속" in it and was shown as "과속주의", red, with a camera
+    g_w.bump = hasWord(st.warnS, "방지턱");
+    if (g_w.bump) {
+      g_w.lim = 0, g_w.red = false;
+      snprintf(g_w.text, sizeof g_w.text, "%s", tr("과속방지턱"));
+      snprintf(g_w.shortT, sizeof g_w.shortT, "%s", tr("방지턱"));
+    } else if ((g_w.slip = hasWord(st.warnS, "미끄럼"))) {  // v2.0.3-test66 (the 2027-01-01 drive)
+      g_w.lim = 0, g_w.red = false;
+      snprintf(g_w.text, sizeof g_w.text, "%s", tr("미끄럼지역"));
+      snprintf(g_w.shortT, sizeof g_w.shortT, "%s", tr("미끄럼"));
+    } else if (g_w.lim > 0) {
       bool zone = hasWord(st.warnS, "보호") || hasWord(st.warnS, "어린이") || hasWord(st.warnS, "스쿨");
       int kind = zone ? 2 : hasWord(st.warnS, "구간") ? 1 : 3;
       warnForms(g_w.lim, kind, 0);
     } else {
       // v1.5 (the 2026-12-22 16:42 drive: "과속주의" at 62 km/h before a 30 km/h zone, "30 km/h구간" within a second of falling under 30):
       // the BMW navigation writes "과속주의" in the limit's place while the car is over it: red (v1.4 beta had it "limit not known")
-      g_w.over = hasWord(st.warnS, "과속");
+      g_w.over = hasWord(st.warnS, "과속주의") || hasWord(st.warnS, "과속 주의");  // test64: only when it says so; other words as they are
       g_w.red = g_w.over;
       snprintf(g_w.text, sizeof g_w.text, "%s", g_w.over ? tr("과속주의") : st.warnS);
       snprintf(g_w.shortT, sizeof g_w.shortT, "%s", g_w.over ? tr("과속주의") : st.warnS);
@@ -2190,6 +2202,46 @@ void warnDistStep(const State &st, u32 now) {
 // lasts: "과속주의 450m", "30km/h 구간 100m", red over the limit, else amber; the first form that fits. false: no warning
 bool warnOn() { return g_w.on; }
 #include "nexthudcam.h"
+// v2.0.3-test64 (issue #44): the sign for a speed bump: the camera's plate with a hump in it
+// v2.0.3-test66: and for a slippery stretch: a car from behind and its two winding tracks
+bool signCut(int k, int px, int py) {  // 1/8 px, px from the middle: true = cut out of the plate
+  const int ax = px < 0 ? -px : px;
+  if (!k)
+    return (py < 104 && (px * px) * 4 + (104 - py) * (104 - py) * 9 < 48 * 48 * 4) || (py >= 112 && py < 124 && ax < 60);
+  if (py >= 24 && py < 46)
+    return ax < 24 + (py - 24) / 2 && !(py >= 31 && py < 43 && ax < 18 + (py - 31) / 2);  // the cabin and its window
+  if (py >= 46 && py < 70)
+    return ax < 44;
+  if (py >= 70 && py < 80)
+    return ax >= 24 && ax < 42;
+  if (py < 88 || py >= 140)
+    return false;
+  int q = (py - 88) % 52, off = q < 13 ? q : q < 39 ? 26 - q : q - 52;  // one wave
+  off += px < 0 ? 28 : -28;
+  const int d = px + off;
+  return d > -8 && d < 8;
+}
+const CamPic &camSign() {
+  alignas(8) static unsigned char px2[2][400];
+  alignas(8) static const CamPic pic[2] = { { 20, 20, px2[0] }, { 20, 20, px2[1] } };
+  alignas(8) static bool made[2];
+  if (!g_w.bump && !g_w.slip)
+    return kCam;
+  const int k = g_w.bump ? 0 : 1;
+  if (!made[k]) {
+    made[k] = true;
+    for (int y = 0; y < 20; y++)
+      for (int x = 0; x < 20; x++) {
+        int t = 0;  // 4 x 4 points a pixel, 1/8 px
+        for (int j = 0; j < 4; j++)
+          for (int i = 0; i < 4; i++)
+            t += !signCut(k, x * 8 + i * 2 + 1 - 80, y * 8 + j * 2 + 1);
+        const u32 edge = y < 2 || y > 17 || x < 2 || x > 17 ? kCamPx[y * 20 + x] : 255;  // the plate's round corners
+        px2[k][y * 20 + x] = (unsigned char)(edge * (u32)t >> 4);
+      }
+  }
+  return pic[k];
+}
 // v1.7.7 (issue #24): the speed camera's sign before the warning; over the limit both blink red until the car is slow enough
 void camPic(const CamPic &p, int x0, int y0) {  // yellow as the car's own, over the limit too (the words turn red and blink)
   alignas(8) const Rgb c = { 255, 212, 0 };
@@ -2288,7 +2340,7 @@ bool warnLine(int x, int w, int y) {
     if (all <= w) {
       const Rgb c = warnTone(nowMs());
       const int x0 = x + (w - all) / 2;
-      camPic(kCam, x0, y + 6);
+      camPic(camSign(), x0, y + 6);
       text(kSmall, x0 + gap, ty, t, c);
       secMark(x0 + gap + tw + 10, ty, y + 16, c);
       g_avgX = x0 + gap - 2, g_avgX2 = W;
@@ -2324,7 +2376,7 @@ bool warnLine(int x, int w, int y) {
   int tw = textWidth(kSmall, f[k]);
   tw = tw > w - gap ? w - gap : tw;
   const int x0 = x + (w - tw - gap) / 2;
-  camPic(kCam, x0, y + 6);
+  camPic(camSign(), x0, y + 6);
   textFit(kSmall, x0 + gap, g_tz > 16 ? tzY(y, g_tz) - (y >= 100 ? 3 : 0) : tzY(y, g_tz), f[k], c, w - gap);
   g_tz = 16;
   return true;
@@ -4603,7 +4655,7 @@ void screenRoute1(const State &st, const Info &in, u32 now) {
       wt = a;
       if (g_w.car && g_warnDist > 0)
         snprintf(b2, sizeof b2, "%s", distText(g_warnDist).s);
-    } else if (g_w.car && g_w.over) {
+    } else if (g_w.car && (g_w.over || g_w.bump || g_w.slip)) {
       wt = g_w.shortT;
       if (g_warnDist > 0)
         snprintf(b2, sizeof b2, "%s", distText(g_warnDist).s);
@@ -4614,7 +4666,7 @@ void screenRoute1(const State &st, const Info &in, u32 now) {
       g_tz--, lw = textWidth(kSmall, wt);
     const int low = g_routeArrow == 3 && !g_nextBig && !nearEnd && !arrT && !b2[0] ? 4 : 0;  // test49: alone: on the line of the distance
     if (lw + kCamGap <= cw)
-      camPic(kCam, kRR - lw - kCamGap, 10 + low);
+      camPic(camSign(), kRR - lw - kCamGap, 10 + low);
     lw = lw > cw ? cw : lw;
     textFit(kSmall, kRR - lw, (g_tz > 16 ? tzY(4, g_tz) - 1 : 4) + low, wt, wc, cw);
     if (b2[0])
@@ -5431,6 +5483,8 @@ void alive(u32 now) {
 // v2.0.2 (issue #37: a right turn's arrow in place of our picture for a minute before a section check): that is the captured route start's own
 // arrow (frame 29), seen when maneuver 0 has no picture. The BMW navigation writes its words alone (then our picture is still in its place) or the
 // whole of maneuver 0 (17 times in 45 s, 2026-12-27 11:11): then its picture too (frame 27: our resource; 25: its view), as the route start gives them
+bool coverRoute(bool whole);
+#include "nexthudlane.h"  // v2.0.4: the lanes under the car's line
 bool coverRoute(bool whole) {
 #ifdef NEXTHUD_SIM
   (void)whole;
@@ -5444,7 +5498,7 @@ bool coverRoute(bool whole) {
     u32 n = 0;
     u16 m;
     alive(nowMs());
-    if (!graphFrame(kF[i], g_ss.handle, b, n, m) || !g_ss.call(m, b, n))
+    if (!graphFrame(kF[i], g_ss.handle, b, n, m) || (kF[i] == 29 && !lrowRefs(b, n)) || !g_ss.call(m, b, n))
       return false;
   }
   return true;
@@ -5454,6 +5508,7 @@ bool replayRoute() {
   sim_route_start();
   return true;
 #endif
+  lrowGone();
   alignas(8) static u8 b[512];
   for (u32 i = 0; i < T::phase_b_count; i++) {
     u32 n = 0;
@@ -5466,6 +5521,7 @@ bool replayRoute() {
 }
 
 void closeAll(bool cancel) {
+  lrowGone();
 #ifdef NEXTHUD_SIM
   (void)cancel;
   unlink(kAlive);
@@ -6063,6 +6119,7 @@ void pdcArc(bool front, int zone, int v, u32 now) {
 #include "nexthudmap.h"  // v1.8: the real roads under it
 #include "nexthudbuilt.h"  // v1.8-test37: tunnels, bridges, signs
 #include "nexthudplace.h"  // v1.8-test19: where in its lane; a tunnel, a car park
+#include "nexthudown.h"    // v2.0.3-test69: an address of our own (issue #45)
 #include "nexthudcamq.h"  // v1.8-test15: the vehicles around
 #include "nexthudpark.h"  // v2.0.1-test30: a car park by what is seen
 #include "nexthudwide.h"  // v2.0.2-test38: the wide view
@@ -6585,6 +6642,8 @@ void run() {
         gap = g_lampWake - n0 < 10 ? 10u : g_lampWake - n0;
       else if (g_lampWake && (int)(g_lampWake - n0) <= 0 && gap > 10)
         gap = 10;
+      if ((prevWarn || reclaimAt) && gap > 150)
+        gap = 150;  // test66: the covers under the car's warning on time
       sleepMs(gap);
     }  // v3.52: fastGap  // v3.20: 80 ms while the AR chevrons stream, else 250 (v3.26: 40 while the close-up car moves)
     u32 now = nowMs();
@@ -6621,6 +6680,7 @@ void run() {
       in.gauges = cfgHas("nexthud_gauges");
       g_mtvEng = cfgHas("nexthud_mtv_engine");
       g_wide = cfgHas("nexthud_wide");
+      g_lrowWant = cfgHas("nexthud_lane_row");  // test65: off unless ticked
       g_infoBig = cfgNum("nexthud_info_size", 0, 1);
       g_warnBig = cfgNum("nexthud_warn_size", 0, 1);
       g_us = cfgNum("nexthud_units", 0, 1) != 0;            // v2.0.2 (issue #36)
@@ -7217,7 +7277,7 @@ void run() {
     static u32 warnNSeen = 0;
     bool rewrote = warn && st.warnN != warnNSeen;
     warnNSeen = st.warnN;
-    alignas(8) static u32 warnFSeen = 0, wholes = 0;
+    alignas(8) static u32 warnFSeen = 0;
     alignas(8) static bool whole = false;  // the whole of maneuver 0 written since our last cover
     if (!warn)
       whole = false;
@@ -7229,42 +7289,45 @@ void run() {
     // for 90 ms, we hear of it after some 200) our picture goes back over it without that blank (coverRoute); the route start itself when it comes, at a new text
     // 15 s after the last one, when the KOMBI refuses the short way, and once when the box has been left alone for 5 s: what it wrote last
     // never stays
-    alignas(8) static u32 coverAt = 0, wroteAt = 0, covers = 0;
-    alignas(8) static bool shortOff = false, due = false;
+    alignas(8) static u32 covers = 0;
+    alignas(8) static bool shortOff = false;
     alignas(8) static int endCover = 0;  // v2.0.3: how often our picture goes over it after the warning
-    bool full = warn && !prevWarn;
-    if (warn && newText && !full)
+    // v2.0.3-test66 (the 2027-01-01 drive: "the window goes, empty, then comes again"): no route start any more unless the short way is refused: its
+    // blank came with every warning. The car's box, written anew every 1 .. 2 s, stayed 0.3 .. 1.2 s over our picture, for we hear of it that late:
+    // our picture over it every 300 ms while the warning is on, heard of or not (its words, maneuver and list only), the whole of it (with its picture)
+    // when it comes, at a new text and when the car wrote the whole of maneuver 0
+    alignas(8) static u32 tCover = 0, nCover = 0, msCover = 0;
+    const bool first = warn && !prevWarn;
+    bool full = first && shortOff;
+    if (warn && (newText || whole) && !full && shortOff)
       full = now - tReclaim >= 15000u;
-    if (warn && whole && !full)  // v2.0.2: should the short way not do there, the route start itself now and then
-      full = now - tReclaim >= 20000u;
-    if (!warn)
-      coverAt = 0, due = false;
-    else if (rewrote || newText) {
-      wroteAt = now;
-      if (!coverAt)
-        coverAt = now ? now : 1;  // v1.8-test21: no wait: by the 2026-12-27 record it has written all when we hear of it; more of it: once more
-    }
-    if (warn && !full && due && !coverAt && (int)(now - wroteAt) > 5000)
-      full = true;
-    if (warn && !full && coverAt && (int)(now - coverAt) >= 0) {
-      coverAt = 0, due = true;
-      if (shortOff)
-        full = (int)(now - tReclaim) >= 1000;
-      else if (!coverRoute(whole)) {
+    if (first)
+      nCover = msCover = 0;
+    if (warn && shortOff && !full && rewrote)
+      full = now - tReclaim >= 1000u;
+    if (warn && !full && !shortOff && (newText || rewrote || now - tCover >= 300u)) {
+      const u32 c0 = nowMs();
+      const bool all = newText || whole;
+      if (!coverRoute(all)) {
         shortOff = full = true;
         logLine("nexthud: the short way over the car's box refused: the route start from now on");
       } else {
-        lastHash = 0;
-        if (whole ? ++wholes <= 60 : ++covers <= 60) {
+        const u32 c1 = nowMs() - c0;
+        msCover = c1 > msCover ? c1 : msCover;
+        nCover++;
+        if (all)
+          lastHash = 0;  // its picture posted again too
+        if (rewrote && ++covers <= 60) {
           alignas(8) char m[120];
-          snprintf(m, sizeof m, "nexthud: the car's box written again%s: our picture over it (%u)", whole ? ", the whole of it" : "", whole ? wholes : covers);
+          snprintf(m, sizeof m, "nexthud: the car's box written again%s: our picture over it (%u)", whole ? ", the whole of it" : "", covers);
           logLine(m);
         }
         whole = false;
       }
+      tCover = now;
     }
     if (full) {
-      tReclaim = now, coverAt = 0, due = false, whole = false;
+      tReclaim = now, whole = false;
       if (!replayRoute()) {
         closeWhy("the route start under the warning refused", st);
         closeAll(!g_ss.broken && !st.bmw);
@@ -7280,7 +7343,14 @@ void run() {
       reclaimAt = now + 300;  // v3.5: at once (it was 3 s: the 2026-12-17 record, our picture back 7 s after the warning)
       // v2.0.3 (the driver: "14:44, the guidance broken off for a moment"): the route start's blank. The car only empties its words and writes maneuver 0 for
       // some 0.8 s more (the record of 14:43:51), as during the warning: our picture over it, twice; the route start only if the short way is refused
-      endCover = shortOff ? 0 : 2;
+      endCover = shortOff ? 0 : 7;  // test66: at once (it was after 300 ms; the car's empty box was seen 1.0 .. 1.5 s), then every 300 ms for some 2 s
+      if (endCover)
+        reclaimAt = now ? now : 1;
+      {
+        alignas(8) char m[120];
+        snprintf(m, sizeof m, "nexthud: %u covers under that warning, at most %u ms each", nCover, msCover);
+        logLine(m);
+      }
       logLine(endCover ? "nexthud: the car's warning ended: our picture over it" : "nexthud: the car's warning ended: the route start again");
     }
     {  // v1.7 (the driver: "11:13, no HUD for a minute"; the log: the car's warning came and went within 0.3 s, between two of our
@@ -7294,13 +7364,17 @@ void run() {
         endSeen = st.warnE;
     }
     prevWarn = warn;
+    if (!reclaimAt)
+      lrowStep(st, warn, now);
     if (reclaimAt && now >= reclaimAt && !warn) {
       reclaimAt = 0;
       if (endCover) {
-        if (coverRoute(true)) {
-          lastHash = 0;
+        const bool all = endCover == 7 || endCover == 3 || endCover == 1;  // at once, 1.2 s later and last: with its picture
+        if (coverRoute(all)) {
+          if (all)
+            lastHash = 0;
           if (--endCover)
-            reclaimAt = (now + 1200) | 1;
+            reclaimAt = (now + 300) | 1;
         } else {
           shortOff = true, endCover = 0, reclaimAt = (now + 300) | 1;
           logLine("nexthud: the short way after the warning refused: the route start");

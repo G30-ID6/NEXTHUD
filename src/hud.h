@@ -439,6 +439,64 @@ void navSeen(u8 inst, u16 src, u16 dst, u16 fkt, u8 op, const u8 *d, u32 n) {
 
 // v1.7 (mirror.h): the menu plugin sees every message and the registry too (null elsewhere)
 alignas(8) void (*g_msgHook)(const u8 *p, u32 len) = 0;
+// What one hears: the ConnectionMaster's table (03/00 HighSyncConnectionTable, C03) as it passes to the HMI: two bytes of its place (0 0: whole), then
+// for each connection its number (2 bytes) and a state: 1 the radio (62 and 68: satellite, DAB), 8 muted; state 0 it is heard, 4 held down by another
+// one (a prompt). The HMI's own "multimedia" value comes a change late: 0 or CarPlay's while the radio plays, the radio's once it is muted (2027-01-02)
+alignas(8) volatile int g_ent = -1;       // -1 not told yet, 0 no radio, 1 the radio, 2 the radio held down, 3 muted
+alignas(8) volatile int g_entCp = -1;     // CarPlay's sound has the speakers: 1; another source of music has them: 0; neither, or not told: -1
+alignas(8) volatile u32 g_entMs = 0;
+alignas(8) u32 g_entLogs = 0;
+void entLog(const char *what, u16 fkt, u8 op, const u8 *d, u32 n) {
+  if (!g_log || g_entLogs >= 150)
+    return;
+  g_entLogs++;
+  alignas(8) char m[200];
+  const u32 t = nowMs();
+  int k = snprintf(m, sizeof m, "CarPlayMenu: t=%u.%u %s %03x op %x:", t / 1000, t / 100 % 10, what, fkt, op);
+  for (u32 i = 0; i < n && i < 32 && k < (int)sizeof m - 4; i++)
+    k += snprintf(m + k, sizeof m - k, " %02x", d[i]);
+  g_log(m);
+}
+bool entMusic(u32 id) {  // the connections of the car's own music and radio (BMW's audioconn -l)
+  alignas(8) static const u16 k[] = { 0x001, 0x062, 0x068, 0x024, 0x027, 0x028, 0x086, 0x088, 0x089, 0x0be, 0x0c1, 0x0c7, 0x0ea, 0x0ed, 0x0f0, 0x0f3, 0x0f6, 0x0f9,
+                                      0x0fc, 0x0fd, 0x0fe, 0x10c, 0x11c, 0x122, 0x123, 0x1b0, 0x1b3, 0x20c, 0x2a0, 0x2a3, 0x300, 0x30f, 0x312 };
+  for (u16 v : k)
+    if (v == id)
+      return true;
+  return false;
+}
+void entTable(u8 op, const u8 *d, u32 n) {
+  alignas(8) static u8 was[64];
+  alignas(8) static u32 wasN = 0;
+  if (op != 0xC || n < 2 || n > 62 || (n - 2) % 3)
+    return;
+  bool same = n == wasN;
+  for (u32 i = 0; i < n; i++) {
+    if (was[i] != d[i])
+      same = false;
+    was[i] = d[i];
+  }
+  wasN = n;
+  if (same)
+    return;  // the same for each of its receivers
+  entLog("sound", 0xC03, op, d, n);
+  if (d[0] || d[1])
+    return;  // a part of it
+  int e = 0, cp = -1;
+  bool mute = false;
+  for (u32 i = 2; i + 2 < n; i += 3) {
+    const u32 id = (u32)d[i] << 8 | d[i + 1];
+    if (id == 8)
+      mute = true;
+    if (id == 1 || id == 0x62 || id == 0x68)
+      e = d[i + 2] ? 2 : 1;
+    if (cp < 0)
+      cp = (id >= 0x314 && id <= 0x316) || id == 0x31d || id == 0x31f || id == 0x320 ? 1 : entMusic(id) ? 0 : -1;
+  }
+  g_entCp = cp;
+  g_ent = e && mute ? 3 : e;
+  g_entMs = nowMs();
+}
 alignas(8) void (*g_regHook)(const u8 *p, u32 cnt) = 0;
 void onData(void *, void *is) {
   if (!is)
@@ -523,6 +581,10 @@ void onData(void *, void *is) {
       }
       return;
     }
+    if (fb == 0x03 && inst == 0 && fkt == 0xC03)
+      entTable(op, p + 32, an);
+    else if (fb == kAudioMaster && fkt == 0xC00)
+      entLog("mute", fkt, op, p + 32, an);
     if (fb != kFBlock)
       return;
     if (op == kOpResultAck && dst == g_self)

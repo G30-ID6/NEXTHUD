@@ -206,6 +206,7 @@
       <raAction id="1440"/>
       <raAction id="1654"/>
       <raAction id="1658"/>
+      <raAction id="1662"/>
       <raAction id="1444"/>
       <raAction id="1445"/>
       <raAction id="1446"/>
@@ -648,6 +649,7 @@
       <raBoolModel id="1271"/>
       <raBoolModel id="1441"/>
       <raBoolModel id="1655"/>
+      <raBoolModel id="1663"/>
       <raBoolModel id="1659"/>
       <raBoolModel id="1448"/>
       <raBoolModel id="1449"/>
@@ -771,6 +773,7 @@
       <textIdModel id="1442" textId="271"><synonyms/></textIdModel>
       <textIdModel id="1656" textId="300"><synonyms/></textIdModel>
       <textIdModel id="1660" textId="301"><synonyms/></textIdModel>
+      <textIdModel id="1664" textId="302"><synonyms/></textIdModel>
       <textIdModel id="1453" textId="272"><synonyms/></textIdModel>
       <textIdModel id="1454" textId="273"><synonyms/></textIdModel>
       <textIdModel id="1575" textId="279"><synonyms/></textIdModel>
@@ -1075,6 +1078,7 @@
           <radiobutton action="1143" id="1165" model="1144" text="" textModel="1166"/>
           <button action="1303" id="1306" model="1322" text=""/>
           <button action="1364" id="1368" model="1367" text=""/>
+          <checkbox action="1662" id="1665" model="1663" text="" textModel="1664"/>
         </components>
       </hmiState>
       <hmiState id="1579" text="Real map" textModel="1576">

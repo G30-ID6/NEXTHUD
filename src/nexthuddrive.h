@@ -1337,14 +1337,15 @@ int laneSides(u32 now);
 extern int g_dvPlace, g_laneW;
 extern u32 g_laneT;
 // v1.8-test36 (the driver chose it: "where there are no lanes no lines: as in a wide space"): only light on the floor, wide, out softly to every side
+// v2.0.3-test71 (the driver: "it is hardly seen"; he chose the light alone, brighter): 1150, was 420; gone at its foot (it ended in an edge)
 void dvOpen(int al) {
   if (al <= 0)
     return;
   const int top = g_dvHz >> 3;
   const Rgb fl = lk().road;
-  const int R = fl.r * 420 >> 8, G = fl.g * 420 >> 8, B = fl.b * 420 >> 8;
+  const int R = fl.r * 1150 >> 8, G = fl.g * 1150 >> 8, B = fl.b * 1150 >> 8;
   for (int y = top + 2; y < 148; y++) {
-    const int q = y < 116 ? (int)hud::udiv((u32)(116 - y) * 256u, (u32)(116 - top)) : (y - 116) * 256 / 40, v = 256 - (q * q >> 8);
+    const int q = y < 116 ? (int)hud::udiv((u32)(116 - y) * 256u, (u32)(116 - top)) : (y - 116) * 256 / 32, v = 256 - (q * q >> 8);
     if (v <= 0)
       continue;
     const int half = 104 + ((y - top) * 28 >> 7), inv = (int)hud::udiv(256u << 16, (u32)(half * half));

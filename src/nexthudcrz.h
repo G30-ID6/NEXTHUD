@@ -1,6 +1,7 @@
 // v2.0.3: is the cruise control holding the speed? The head unit's own CDS never answers for it; the gateway tells it (found in the drives of
 // 2026-12-31, 52 of 52): its service 0x3538 (UDP), event 0x8004: byte 2 is F0 without the cruise control, F2 while it holds the speed, braking behind
-// another one too, with the steering's help or without. A subscription of 3 s renewed every 2 s, only with the drive view; nothing is set. By this signal
+// another one too, with the steering's help or without. A subscription of 3 s renewed every 2 s, only with the drive view, from an
+// address of our own (nexthudown.h: issue #45); nothing is set. By this signal
 // alone (the driver: "the aurora only by the cruise signal"): a car that does not tell it has no aurora; none in the first minute: not asked again
 alignas(8) int g_fasOn = 0;  // 1: the car holds the speed
 alignas(8) int g_crzV = -1;   // its last value, 0 .. 15; -1 none
@@ -34,29 +35,10 @@ void crzData(const u8 *b, u32 n, u32 now) {  // a datagram: one message or more
 }
 #ifndef NEXTHUD_SIM
 alignas(8) int g_crzFd = -1;
-alignas(8) u16 g_crzPort = 0, g_crzSess = 1;
+alignas(8) u16 g_crzPort = 0;
 alignas(8) u32 g_crzSent = 0, g_crzMay = 0, g_crzBeg = 0, g_crzTry = 0;
 alignas(8) bool g_crzDone = false;
-void crzSend(u32 eg, u32 ttl, u32 svc = 0x3538, u8 at = 16, u8 major = 1) {
-  alignas(8) static u8 kTo[4] = { 160, 48, 199, 16 };
-  kTo[3] = at;
-  alignas(8) static u8 p[16 + 8 + 16 + 4 + 12];
-  memset(p, 0, sizeof p);
-  put16(p, 0xffff), put16(p + 2, 0x8100), put32(p + 4, sizeof p - 8), put16(p + 10, g_crzSess++);
-  p[12] = p[13] = 1, p[14] = 2, p[16] = 0xc0;
-  put32(p + 20, 16);
-  u8 *e = p + 24;
-  e[0] = 6, e[3] = 0x10;
-  put16(e + 4, svc), put16(e + 6, 1), put16(e + 14, eg);
-  e[8] = major, e[11] = (u8)ttl;
-  u8 *o = p + 40;
-  put32(o, 12), put16(o + 4, 9), o[6] = 4;
-  memcpy(o + 8, g_ss.endpointIp, 4);
-  o[13] = 17, put16(o + 14, g_crzPort);
-  Addr d;
-  d.set(kTo, 30490);
-  g_ss.s.sendto_(g_crzFd, p, sizeof p, 0, &d, sizeof d);
-}
+void crzSend(u32 eg, u32 ttl, u32 svc = 0x3538, u8 at = 16, u8 major = 1) { ownAsk(at, svc, eg, major, ttl, g_crzPort); }
 void crzEnd(const char *why, u32 now) {
   for (u32 eg = 1; eg <= 3; eg++)
     crzSend(eg, 0);
@@ -73,24 +55,18 @@ void crzAsk(u32 now) {  // every turn of the loop while the HUD is ours
   if (may)
     g_crzMay = now;
   if (g_crzFd < 0) {
-    if (!may || !g_ss.s.ok || !g_ss.endpointIp[0] || (g_crzTry && now - g_crzTry < 5000))
+    if (!may || !ownReady(now) || (g_crzTry && now - g_crzTry < 5000))
       return;
     g_crzTry = now ? now : 1;
-    Addr a;
-    a.set(g_ss.endpointIp, 0);
-    g_crzFd = g_ss.s.socket_(kAfInet, kSockDgram, 0);
-    if (g_crzFd < 0) {
-      g_crzDone = true;
+    g_crzFd = ownPort(&g_crzPort);
+    if (g_crzFd < 0)
       return;
-    }
-    const int bd = g_ss.s.bind_(g_crzFd, &a, sizeof a);
-    alignas(8) unsigned l = sizeof a;
-    if (bd < 0 || g_ss.s.getsockname_(g_crzFd, &a, &l) < 0 || !(g_crzPort = (u16)(a.port[0] << 8 | a.port[1]))) {
-      close(g_crzFd), g_crzFd = -1, g_crzDone = true;
-      return;
-    }
     g_crzSent = 0, g_crzMsgs = 0, g_crzBeg = now;
-    logLine("CRZ begun: the cruise control's state asked for");
+    logLine("CRZ begun: the cruise control's state asked for, from our own address");
+  }
+  if (!ownReady(now)) {
+    crzEnd("the address is gone", now);
+    return;
   }
   alignas(8) static u8 crzBuf[1600];
   alignas(8) static u32 crzSec = 0, crzWas = 0;

@@ -147,15 +147,10 @@ void utf8Cut(char *d, u32 cap, const char *s) {  // a copy cut between two chara
   d[n] = 0;
 }
 // v1.7.7 (issue #26): the car's own music, when CarPlay plays none: the song (USB, Bluetooth) or the radio's station in the song's place.
-// It counts only when it changed after CarPlay last played (a station left from before is not what one hears)
 void carMedia(State &st, u32 now) {
-  alignas(8) static u32 tCp = 0, look = 0, t = 0;
-  alignas(8) static int kind = 0;
+  alignas(8) static u32 look = 0, t = 0;
+  alignas(8) static int kind = 0, cp = -1;
   alignas(8) static char song[96], artist[96];
-  if ((st.play == 1 || st.play == 3 || st.play == 4 || st.play == 255) && st.song[0]) {
-    tCp = now ? now : 1;
-    return;
-  }
   if (now - look >= 700 || !look) {
     look = now ? now : 1;
     alignas(8) static char b[700];
@@ -184,6 +179,8 @@ void carMedia(State &st, u32 now) {
         if (*l)
           l++;
       }
+      if (whole)
+        cp = carNum(b, "cp");
       if (whole && (tt != t || k != kind)) {
         kind = k, t = tt;
         alignas(8) char hz[24];
@@ -214,7 +211,10 @@ void carMedia(State &st, u32 now) {
       }
     }
   }
-  if (!kind || !song[0] || (tCp && (int)(t - tCp) <= 0))
+  // as CarPlayMenu tells it now, however old (until test73 only what came after CarPlay last played: the iPhone's pause comes up to some seconds after
+  // the USB's first title, which was hidden for good then): the head unit takes its title back itself when another source plays. cp, who has the
+  // speakers: 0 the car's own music (whatever the iPhone still says), 1 CarPlay, -1 not told: CarPlay as long as the iPhone says it plays
+  if (!kind || !song[0] || cp == 1 || (cp < 0 && (st.play == 1 || st.play == 3 || st.play == 4 || st.play == 255) && st.song[0]))
     return;
   memcpy(st.song, song, sizeof st.song);
   memcpy(st.artist, artist, sizeof st.artist);

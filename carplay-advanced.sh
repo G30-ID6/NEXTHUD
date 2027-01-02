@@ -26,7 +26,7 @@ LC_ALL=C
 export LC_ALL
 umask 022
 
-VERSION=G30-NEXTHUD-v2.0.3-beta
+VERSION=G30-NEXTHUD-v2.0.4-beta
 REMOTE_NODE=/net/hu-omap
 STAGE=/fs/sda1/opt/carplay-advanced-upload            # upload folder on hu-omap (runs from a computer), removed afterwards
 SSH_HOST=root@169.254.199.99                          # the head unit over ENET (sshd on hu-jacinto)
@@ -2006,7 +2006,7 @@ ksh "$P/boot.sh" > /dev/null 2>&1 || log "boot.sh failed: the links are made aga
 prune_backups 2  # v1.3 beta: the newest two backups stay (this one and the one before)
 log "DONE: $new in place (the earlier one in $BACKUP/plugin); restarting the head unit"
 note "$TITLE|완료: ${new#G30-NEXTHUD-} · 재시작합니다" 0
-rm -f "$D/boot_pending"   # a restart asked for, not a failed boot (boot.sh's bootloop guard)
+rm -f "$D/boot_pending" "$D/safe_mode" "$D/boot_strikes"   # a restart asked for, not a failed boot (boot.sh's bootloop guard); a new version starts out of safe mode
 rm -f $RUNNING
 exec ksh "$P/restart.sh"
 EOF_UPDATE_SH
@@ -2537,6 +2537,7 @@ if [ "$ACTION" = install ]; then
     # the first install: the directions on (an earlier choice in the menu stays); iDrive 6 marked for the menu's touchpad rows
     if [ "$FIRST" -eq 1 ]; then { make_dirs "$SETTINGS" && echo 1 > "$SETTINGS/hud_guidance"; } || say "Note: $SETTINGS/hud_guidance not written."; fi
     if [ "$KIND" = id6 ] && [ -d "$SETTINGS" ]; then echo 1 > "$SETTINGS/idrive6" || say "Note: $SETTINGS/idrive6 not written."; fi
+    rm -f "$SETTINGS/safe_mode" "$SETTINGS/boot_strikes" "$SETTINGS/boot_pending"   # v2.0.4: installed anew: out of safe mode (it stayed: the menu, but no HUD)
     relink
     say 'Links for the switched-on options made with the new boot.sh.'
     { make_dirs "$SETTINGS" && echo "$CLUSTER_KIND" > "$SETTINGS/cluster"; } \

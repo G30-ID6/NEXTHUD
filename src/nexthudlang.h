@@ -6,7 +6,7 @@ struct Word { const char *ko, *en; };
 alignas(8) static const Word kWords[] = {
   { "주행시간 %u:%02u", "Time %u:%02u" }, { "주행거리 %u.%ukm", "Trip %u.%ukm" }, { "주행거리 %u.%umi", "Trip %u.%umi" },
   { "%s 구간", "%s zone" }, { "%s 보호구역", "%s school" }, { "%s 단속", "%s camera" }, { "%s 보호", "%s school" },
-  { "평균 %s", "Avg %s" }, { "평균 %d", "Avg %d" }, { "과속주의", "Slow down" }, { "평균", "Average" }, { "현재 속도", "Your speed" },
+  { "평균 %s", "Avg %s" }, { "평균 %d", "Avg %d" }, { "과속주의", "Slow down" }, { "과속방지턱", "Speed bump" }, { "방지턱", "Bump" }, { "미끄럼지역", "Slippery road" }, { "미끄럼", "Slippery" }, { "평균", "Average" }, { "현재 속도", "Your speed" },
   { "다음 회전", "Next turn" }, { "다음 안내", "Next" }, { "남은 거리 %s%s", "%s%s left" }, { "%s%s 남음", "%s%s left" }, { "출구 %s %s", "Exit %s %s" },
   { "출구 %s", "Exit %s" }, { "왼쪽 출구", "Exit left" }, { "오른쪽 출구", "Exit right" }, { "출구", "Exit" }, { "진입로", "Ramp" },
   { "왼쪽 유지", "Keep left" }, { "오른쪽 유지", "Keep right" }, { "페리", "Ferry" }, { "왼쪽 도착", "On the left" }, { "오른쪽 도착", "On the right" },

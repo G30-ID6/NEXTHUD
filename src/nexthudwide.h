@@ -211,9 +211,13 @@ void wideDraw(const State &st, bool route, bool gear, bool gauges, u32 now) {
   if ((st.play == 1 || st.play == 3 || st.play == 4 || st.play == 255) && st.song[0] && g_songVisible) {
     for (int i = 0; i < w; i++)
       blend256(x + i, 90 + o, luxAcc(), (u32)(170 * (w - i) / 56 * a >> 8));
-    luxT(x, 108 + o, st.song, 12, dim({ 214, 222, 234 }), w);
-    if (st.artist[0])
-      luxT(x, 123 + o, st.artist, 10, dim(kLxLab), w);
+    // v2.0.3-test77 (the driver): the title alone, no artist, as large as the clock; the radio's band small, its figure under it: it stands still
+    if ((startsWith(st.song, "FM ") || startsWith(st.song, "AM ")) && st.song[3] >= '0' && st.song[3] <= '9') {
+      alignas(8) char bd[4] = { st.song[0], 'M', 0, 0 };
+      luxT(x, 104 + o, bd, 11, dim(kLxLab));
+      luxT(x, 121 + o, st.song + 3, 15, dim(kLxW), w);
+    } else
+      luxT(x, 111 + o, st.song, 15, dim(kLxW), w);
   }
 }
 
@@ -295,6 +299,7 @@ void luxGear(int x, int right) {  // D small, the number large
   luxMetal(right ? right - w - 1 : 12, base - 20, right ? right + 2 : x + 24, base + 3);
 }
 void luxCam(int cx, int cy) {  // the camera's sign, small
+  const CamPic &sign = camSign();
   const int n = 17, x0 = cx - 8, y0 = cy - 8;
   const Rgb c = { 255, 200, 72 };
   for (int y = 0; y < n; y++)
@@ -302,7 +307,7 @@ void luxCam(int cx, int cy) {  // the camera's sign, small
       u32 t = 0;
       for (int j = 0; j < 4; j++)
         for (int i = 0; i < 4; i++)
-          t += kCam.px[((y * 4 + j) * 20 / 68) * 20 + (x * 4 + i) * 20 / 68];
+          t += sign.px[((y * 4 + j) * 20 / 68) * 20 + (x * 4 + i) * 20 / 68];
       if (t)
         blend256(x0 + x, y0 + y, c, t * 257 >> 12);
     }

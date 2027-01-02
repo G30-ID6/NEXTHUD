@@ -299,12 +299,47 @@ if [ -z "$SKIPLOG" ] && { [ -z "$CPM_DIR" ] || [ -n "$CPM_USBLOG" ]; }; then
         if rmstick; then RMASKED=1; echo remove > $REQ; sleep 20
         else echo "CarPlayMenu: boot.sh: the stick went: not removed" >> $LOG; hudmsg "패치 삭제|취소됨" 3; fi
       }
+      # v2.0.4: a folder NEXTHUD_RESET at the top of a stick puts the patch back on after the bootloop guard below took it off (no menu then) or
+      # put it in safe mode: the manifest back, the counts gone, the head unit restarted. Once a folder: it is renamed NEXTHUD_RESET_DONE first; on a
+      # stick that cannot be written $D/reset_done says so until the stick was away for 2 minutes. Nothing to put back: nothing is done
+      RSAWAY=0
+      rsstick() {
+        RSM=
+        for m in /mnt/* /fs/* /media/* $CPM_STICK; do
+          case "$m" in /fs/sda*|/fs/mmc*|/fs/etfs*) continue ;; esac
+          [ -d "$m/NEXTHUD_RESET" ] && { RSM=$m; return 0; }
+        done
+        return 1
+      }
+      rscheck() {
+        if ! rsstick; then
+          [ -f $D/reset_done ] && { RSAWAY=$((RSAWAY + 1)); [ $RSAWAY -ge 12 ] && rm -f $D/reset_done; }
+          return 0
+        fi
+        RSAWAY=0
+        [ -f $D/reset_done ] && return 0
+        [ -f $D/safe_mode ] || { [ ! -f $PL/CarPlayMenu.manifest ] && [ -f $PL/CarPlayMenu.manifest.disabled ]; } || return 0
+        sleep ${CPM_RSWAIT:-15}  # the boot's own writing (the guard below) is over
+        rsstick || return 0
+        ulog "NEXTHUD_RESET on a stick: the patch on again (safe mode: $([ -f $D/safe_mode ] && echo yes || echo no), menu: $([ -f $PL/CarPlayMenu.manifest ] && echo on || echo off))"
+        rm -rf "$RSM/NEXTHUD_RESET_DONE" 2>/dev/null
+        mv "$RSM/NEXTHUD_RESET" "$RSM/NEXTHUD_RESET_DONE" 2>/dev/null
+        if [ -d "$RSM/NEXTHUD_RESET" ]; then
+          echo 1 > $D/reset_done
+          [ -f $D/reset_done ] || { ulog "neither the stick nor the settings can be written: nothing done"; return 0; }
+        fi
+        [ -f $PL/CarPlayMenu.manifest ] || mv $PL/CarPlayMenu.manifest.disabled $PL/CarPlayMenu.manifest
+        rm -f $D/safe_mode $D/boot_strikes $D/boot_pending
+        ksh $PL/restart.sh > /dev/null 2>&1 < /dev/null &
+        sleep 20
+      }
       # v1.0: the whole drive, and again when the stick comes back (a new folder each time)
       while :; do
         n=0; U=; CP=
         while :; do
           mine || exit 0
           beat
+          rscheck
           rmcheck
           mapcopy
           U=$(stick) && break
@@ -351,6 +386,18 @@ if [ -z "$SKIPLOG" ] && { [ -z "$CPM_DIR" ] || [ -n "$CPM_USBLOG" ]; }; then
             done
           ) &
           CP=$!
+          # issue #45: our own address (ours, or nobody's answer for it), what we ask from it and what is answered, and the gestures the gateway
+          # tells the head unit: three files at most. Only listened to
+          (
+            i=0; UO=-U
+            while [ $i -lt 3 ] && [ -d "$S" ] && mine; do
+              i=$((i + 1)); f=$S/own_$i.pcap
+              $T -p -n $UO -s 400 -c 20000 -i vlan73 -w "$f" 'arp or (udp port 30490 and (host 160.48.199.16 or net 160.48.199.120/29)) or (src host 160.48.199.16 and udp[8:2]=0xb530)' < /dev/null > /dev/null 2>> "$S/tcpdump.err"
+              r=$?
+              [ $r != 0 ] && { echo "own_$i.pcap: tcpdump ended ($r) $(date 2>/dev/null)" >> "$S/tcpdump.err"; UO=; }
+            done
+          ) &
+          CPO=$!
         fi
         # v2.7: a read-only look for the turn signal's source. The whole /pps tree is walked (it can list directories; NEXTHUD cannot)
         # and every leaf node is read; the nodes whose name or value mentions the turn signal are written to TURNF, which NEXTHUD polls
@@ -514,7 +561,7 @@ if [ -z "$SKIPLOG" ] && { [ -z "$CPM_DIR" ] || [ -n "$CPM_USBLOG" ]; }; then
           fi
           if ! mine; then  # v1.0: a newer logger took over
             echo "$(date 2>/dev/null): logger $TOK ends (a newer one runs)" >> $L
-            [ -n "$CP" ] && kill $CP 2>/dev/null
+            [ -n "$CP" ] && kill $CP $CPO 2>/dev/null
             exit 0
           fi
           echo "== $t min $(date 2>/dev/null)" >> "$S/uptime.txt"
@@ -553,7 +600,7 @@ if [ -z "$SKIPLOG" ] && { [ -z "$CPM_DIR" ] || [ -n "$CPM_USBLOG" ]; }; then
           copyall  # v3.28: every log, safely (copied as .new, flushed, then put in place)
           s0=$SECONDS  # v1.9: from here (a sample or the signal test takes minutes of its own)
         done
-        [ -n "$CP" ] && kill $CP 2>/dev/null
+        [ -n "$CP" ] && kill $CP $CPO 2>/dev/null
         rm -f /dev/shmem/nexthud.logdir  # v3.71
         echo "CarPlayMenu: boot.sh: USB log: the stick went (or a wake from standby): waiting for it again" >> $LOG
       done
@@ -596,6 +643,73 @@ if [ -z "$ONLY" ] && [ -z "$CPM_DIR" ]; then
   }
 fi
 
+# Issue #45: an address of our own on the car's network for what NEXTHUD asks of the gateway and the camera (src/nexthudown.h says why): one of
+# 160.48.199.122 .. 126 on vlan73, only while the drive view is chosen. First NEXTHUD sends a byte to it: whoever had it would stand in the
+# address table with a hardware address then, and the next one is tried. Nothing is written anywhere: a restart is without it
+if [ -z "$ONLY" ] && { [ -z "$CPM_DIR" ] || [ -n "$CPM_ADDR" ]; }; then
+  ADP=${CPM_ADP:-/dev/shmem/nexthud.addrpid}; ADF=${CPM_ADF:-/dev/shmem/nexthud.addr}
+  op=$(cat $ADP 2>/dev/null); case "$op" in ''|*[!0-9]*) op= ;; esac
+  [ -n "$op" ] && kill -0 "$op" 2>/dev/null && isksh "$op" && ADUP=1 || ADUP=  # an update without a restart: the one there goes on
+  [ -n "$ADUP" ] || {
+  (
+    trap '' HUP
+    N=160.48.199; MY=; BAD=0; OFF=0
+    adhas() { ifconfig vlan73 2>/dev/null | grep "inet.* $N\\.$1 " > /dev/null 2>&1; }
+    addrop() {  # NEXTHUD ends its subscriptions first (it reads the file once a second)
+      rm -f $ADF; sleep 3
+      adhas $MY && ifconfig vlan73 inet $N.$MY -alias > /dev/null 2>&1
+      log "address $N.$MY taken away again"; MY=
+    }
+    rm -f $ADF ${ADF}did
+    sleep ${CPM_ADW:-20}
+    while :; do
+      a=; b=; [ -f $D/nexthud_theme ] && read -r a < $D/nexthud_theme; [ -f $D/nexthud_route_style ] && read -r b < $D/nexthud_route_style
+      if { [ "$a" = 11 ] || [ "$b" = 11 ]; } && [ ! -f $D/nexthud_off ]; then
+        OFF=0
+        if [ -n "$MY" ]; then
+          sleep ${CPM_ADW:-20}
+          adhas $MY || { log "address $N.$MY is no longer there"; rm -f $ADF; MY=; sleep 3; }
+          continue
+        fi
+        [ $BAD -ge 3 ] && { sleep 60; continue; }
+        adhas 119 || { sleep 10; continue; }
+        WHY="all in use"
+        for n in 122 123 124 125 126; do
+          adhas $n && continue  # another program's
+          rm -f ${ADF}did; echo "try $n" > $ADF
+          w=0
+          while [ "$(cat ${ADF}did 2>/dev/null)" != $n ]; do  # until NEXTHUD draws the drive view
+            sleep 2; w=$((w + 1)); [ $w -ge 30 ] && break
+          done
+          [ "$(cat ${ADF}did 2>/dev/null)" = $n ] || { WHY=; break; }
+          sleep 2
+          netstat -rn > ${ADF}tab 2>/dev/null
+          grep "^$N\\.[0-9]* .*:.*:.*vlan73" ${ADF}tab > /dev/null 2>&1 || { WHY="no address table"; break; }
+          grep "^$N\\.$n .*:.*:" ${ADF}tab > /dev/null 2>&1 && { log "address $N.$n: somebody has it"; continue; }
+          arp -d $N.$n > /dev/null 2>&1
+          e=$(ifconfig vlan73 inet $N.$n netmask 255.255.255.255 alias 2>&1)
+          if adhas $n && adhas 119; then
+            MY=$n; WHY=; BAD=0; echo $n > $ADF; log "address $N.$n is ours"
+            break
+          fi
+          WHY="not taken: $e"; log "address $N.$n $WHY"
+          ifconfig vlan73 inet $N.$n -alias > /dev/null 2>&1
+        done
+        rm -f ${ADF}tab
+        [ -n "$WHY" ] && { BAD=$((BAD + 1)); echo "none $WHY" > $ADF; log "no address of our own: $WHY"; sleep 20; }
+        [ -z "$MY$WHY" ] && rm -f $ADF
+      else
+        BAD=0; OFF=$((OFF + 1))
+        [ -n "$MY" ] && [ $OFF -ge 3 ] && addrop
+        [ -z "$MY" ] && rm -f $ADF
+        sleep ${CPM_ADP2:-10}
+      fi
+    done
+  ) > /dev/null 2>&1 < /dev/null &
+  echo $! > $ADP
+  }
+fi
+
 # Bootloop guard. This script writes $D/boot_pending at every boot; the plugin deletes it once the HMI has run with it for a minute
 # (kStableS in cpm.cpp), and "Restart to apply" deletes it before its reboot. Still there at the next boot = that boot failed (an HMI
 # crash and watchdog reset, or a power cut within the first minute). $D/boot_strikes counts failed boots in a row:
@@ -628,6 +742,38 @@ icon() {
   [ -f $PL/libcpprobe.so ] && CPM_ICON=$IMG LD_PRELOAD=$PL/libcpprobe.so /bin/cat < /dev/null > /dev/null 2>&1
   if [ -s $IMG ]; then log "the menu row's picture put out"; else noicon "its file could not be written"; fi
 }
+# v2.0.4: in safe mode the menu begins with a row that says so and leaves it (the plugin's onRestart); never there otherwise. Put in and taken out
+# here, before the HMI reads the menu, as noicon does; $SROW tells the plugin that it is there
+SROW=${CPM_SROW:-/dev/shmem/carplaymenu-saferow}
+saferow() {
+  rm -f $SROW
+  X=$PL/CarPlayMenu.xml; [ -f $X ] || return 0
+  h=; grep 'id="1668"' $X > /dev/null 2>&1 && h=1
+  if [ -f $D/safe_mode ]; then
+    if [ -z "$h" ]; then
+      k=0
+      while IFS= read -r l; do
+        case "$l" in
+          *'<button action="414" id="416"'*) echo '          <button action="1666" id="1668" model="1667" text=""/>'; k=$((k + 1)) ;;
+        esac
+        echo "$l"
+        case "$l" in
+          *'<raAction id="9"/>'*) echo '      <raAction id="1666"/>'; k=$((k + 1)) ;;
+          *'<textIdModel id="16" '*) echo '      <textIdModel id="1667" textId="303"><synonyms/></textIdModel>'; k=$((k + 1)) ;;
+          *'</pluginApp>'*) k=$((k + 10)) ;;
+        esac
+      done < $X > $X.new
+      if [ $k = 13 ] && grep '</pluginApp>' $X.new > /dev/null 2>&1; then mv $X.new $X && h=1; else rm -f $X.new; log "safe mode: no row for it in the menu ($k)"; fi
+    fi
+    [ -n "$h" ] && echo 1 > $SROW
+  elif [ -n "$h" ]; then
+    while IFS= read -r l; do
+      case "$l" in *'id="1666"'*|*'id="1667"'*|*'id="1668"'*) ;; *) echo "$l" ;; esac
+    done < $X > $X.new
+    if grep '</pluginApp>' $X.new > /dev/null 2>&1; then mv $X.new $X; else rm -f $X.new; fi
+  fi
+  return 0
+}
 guard() {
   n=0; [ -f $D/boot_strikes ] && read n < $D/boot_strikes
   case "$n" in [0-9]|[0-9][0-9]) ;; *) n=0 ;; esac
@@ -654,6 +800,7 @@ elif running HmiMain3D; then
   log "HMI running: not a boot, bootloop guard left as it is"
 else
   guard
+  saferow
 fi
 icon
 # G30-3.9: NEXTHUD (src/nexthud.h, libcpprobe.so with NEXTHUD_RUN=1): our pictures in the G30 HUD through the picture-in-picture,

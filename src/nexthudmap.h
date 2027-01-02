@@ -806,6 +806,15 @@ void mpSteer(int v, u32 now) {
     g_stDevT = 0;
     return;
   }
+  if (!g_mpAsk && (g_mpSig == 1 ? g_steer * g_stSign > -300 : g_mpSig == 2 && g_steer * g_stSign < 300))
+    for (int o = -5120; o < -1280; o += 640) {
+      mpOurs(g_mpS + o + 640, ax, ay), mpOurs(g_mpS + o - 640, bx, by);
+      mpUnit(ax - bx, ay - by, px, py);
+      if ((hx * px + hy * py) >> 12 > lim) {
+        g_stDevT = 0;
+        return;
+      }
+    }
   if (!g_stDevT)
     g_stDevT = now | 1;
   if (now - g_stDevT < 160)
@@ -964,7 +973,7 @@ extern bool g_dvFade;
 void mpForks(int x, int y, int ux, int uy, int v, u32 now);
 void mpWidenAgain();
 alignas(8) bool g_mpJump = false;  // v2.0-test20: found on another road or 40 m off: the new picture straight, faded in over the old one
-// v2.0.3 (the driver: "tell the turn a little earlier"): on a route the whole picture runs ahead of where we are: 9 m and 0.2 s of the way. Our place itself
+// v2.0.3-test63 (the driver: "tell the turn a little earlier"): on a route the whole picture runs ahead of where we are: 9 m and 0.2 s of the way. Our place itself
 // (the roads found, the steering wheel) stays the true one: put on for the drawing alone, off again before anything is worked out
 alignas(8) int g_mpLead = 0, g_mpLeadOn = 0;  // how far now; what g_mpS has of it now
 void mpTrue() { g_mpS -= g_mpLeadOn, g_mpLeadOn = 0; }
@@ -1060,7 +1069,7 @@ bool mpMove(const State &st, u32 now) {
       x += on * ux >> 12, y += on * uy >> 12;
     }
     if (dir)  // v1.8-test19 (the driver: "the junction a little farther than it is"): the aerial is on the roof's back; 3 m to the bumper
-      x += 1792 * ux >> 12, y += 1792 * uy >> 12;  // v2.0.3: 7 m, as until test59: 13 and 16 m (test60, 62) had us past a junction before the wheel turned: without a
+x += 1792 * ux >> 12, y += 1792 * uy >> 12;  // v2.0.3-test63: 7 m, as until test59: 13 and 16 m (test60, 62) had us past a junction before the wheel turned: without a
        // route the picture went straight on for 2 s, or took another road (the drive of 2026-12-30 16:46). A route's turn comes earlier by g_mpLead
        // v2.0.2-test48: 4 m more (the drive of 2026-12-30: still 6 .. 9 m behind at a turn)
     int err = 0, off = -1, r = -1, i = 0, d = 1, sc = -1;
@@ -2424,7 +2433,7 @@ bool mpLoose() {
 int dvLeftM() { return g_dvMap && g_mpOn && g_mpAsk && g_mpGot && g_mpGs >= g_mpS ? (g_mpGs - g_mpS) >> 8 : -1; }
 // no route: the roads as they come
 bool mpIdle(const State &st, u32 now) {
-  const int sig = g_turnNow == 1 || g_turnNow == 2 ? g_turnNow : 0;
+  const int sig = (g_turnNow == 1 || g_turnNow == 2) && g_carSpeed <= (g_mpSig ? 40 : 34) ? g_turnNow : 0;
   laneNo(st, now);
   alignas(8) static int no = -1, of = 0;
   const bool ln = no != g_lnNo || of != g_lnOf;
@@ -2443,7 +2452,7 @@ bool mpIdle(const State &st, u32 now) {
   return true;
 }
 // a route: its next turn on the real road. false: not on the map, or its junction not found on it (near): the drawn one instead
-alignas(8) int g_leadBy = 0;  // v2.0.3: and by how much it was made less to tell the turn earlier (leadM): not where the junction is looked for
+alignas(8) int g_leadBy = 0;  // v2.0.3-test63: and by how much it was made less to tell the turn earlier (leadM): not where the junction is looked for
 alignas(8) int g_pullM = 0;  // v2.0.2-test48: by how much the distance shown is less than the navigation's
 bool mpRoute(const State &st, u32 now, bool known, int turn, int dm, int n, const bool *take, int li, bool ut) {
   const bool ring = !known && (st.type == 6 || st.type == 7 || st.type == 19 || (st.type >= 28 && st.type <= 46));
@@ -2457,7 +2466,7 @@ bool mpRoute(const State &st, u32 now, bool known, int turn, int dm, int n, cons
   const bool told = ask;
   int t = ring ? (st.type == 19 ? 180 : st.angle) : turn;
   int key = ask ? (st.type * 977 + t * 31 + 1) : 0;
-  // v2.0.3: our place runs some 16 m ahead, the navigation some 2 s behind: the turn made (and the road under us taken anew by the wheel), it
+  // v2.0.3-test63: our place runs some 16 m ahead, the navigation some 2 s behind: the turn made (and the road under us taken anew by the wheel), it
   // still told "right, 0 m", its junction was no longer there, and the plain drawn turn came for a second or two after the turn: made is made, until
   // it tells another one or a distance that grows
   alignas(8) static int made = 0, madeDm = 0;
