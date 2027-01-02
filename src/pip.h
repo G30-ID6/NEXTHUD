@@ -301,6 +301,15 @@ inline bool clearLabels(u32 method, u8 *b, u32 &n) {
   }
   return true;
 }
+// v2.0.5 (issues #37, #48; a user's record and video of 2027-01-02 17:59): how near the next maneuver has to be for the instruments to show its picture
+// (ours) and not its plain arrow (the captured route's right turn). In a section check the BMW navigation writes what is left of the section as the
+// position, every 0.5 s: 7584 m .. 0, our maneuver lies at 3952. Farther than 1000 m before it (4952 and more): the arrow; our position again within
+// 300 ms: the picture; so the two took turns until 4.95 km were left (the video: over at 89.0 s, where its 4952 was written). Sections under 5 km never
+// showed it. Now 30 km, and the two stages before it still farther. Refused (never seen: 180 as captured, 1000 so far): 1000 as before
+inline bool &nearWide() {
+  alignas(8) static bool on = true;
+  return on;
+}
 // the route start's frame i as the PiP sends it (handle, resource, threshold, labels); false: not as captured
 inline bool graphFrame(u32 i, u32 handle, u8 *b, u32 &n, u16 &method) {
   const T::Frame &f = T::phase_b[i];
@@ -315,6 +324,11 @@ inline bool graphFrame(u32 i, u32 handle, u8 *b, u32 &n, u16 &method) {
   if (f.method == 10 && f.len == 59 && b[8] == 34) {
     put32(b + 38, 0x408f4000);  // 1000.0: a GS3 threshold above the route's 180 m
     put32(b + 42, 0);
+    if (nearWide()) {
+      put32(b + 22, 0x40df4000), put32(b + 26, 0);  // 32000.0
+      put32(b + 30, 0x40de4600), put32(b + 34, 0);  // 31000.0
+      put32(b + 38, 0x40dd4c00);                    // 30000.0
+    }
   }
   return clearLabels(f.method, b, n);
 }
@@ -733,9 +747,18 @@ struct Session {
         fail("route start frame not as captured");
         return false;
       }
-      if (!call(m, b, n))
-        return false;
+      if (!call(m, b, n)) {
+        if (broken || !nearWide() || b[8] != 34)
+          return false;
+        nearWide() = false;  // the instruments do not take 30 km: 1000 m, as until v2.0.4
+        if (g_log)
+          g_log("pip: the picture's distance of 30 km refused: 1000 m as before");
+        if (!graphFrame(i, handle, b, n, m) || !call(m, b, n))
+          return false;
+      }
     }
+    if (g_log && nearWide())
+      g_log("pip: the picture shows from 30 km before its maneuver on (section checks over 5 km)");
     if (g_log)
       g_log(c.ownController ? "pip: guidance configured (own controller), PiP resource 800x480"
                             : "pip: guidance configured (factory instance 0xC8), PiP resource 800x480");

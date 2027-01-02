@@ -4,7 +4,7 @@
 
 A patch that draws iPhone CarPlay navigation as graphics on the factory HUD of the BMW G30 (NBT EVO, iDrive 6)
 
-Current version: **v2.0.4 beta** · [Download](https://github.com/G30-ID6/NEXTHUD/releases/latest) · [Changelog (Korean)](CHANGELOG.md)
+Current version: **v2.0.5 beta** · [Download](https://github.com/G30-ID6/NEXTHUD/releases/latest) · [Changelog (Korean)](CHANGELOG.md)
 
 ![Start screen, vehicles around, route guidance, turns, wide view, cruise aurora](docs/img/en/driveview.gif)
 
@@ -12,7 +12,7 @@ Current version: **v2.0.4 beta** · [Download](https://github.com/G30-ID6/NEXTHU
 >
 > - Use it only in your own car and at your own risk (no warranty of any kind)
 > - Do not operate it while driving; always follow the real road and road signs
-> - v2.0.4 beta has been checked in a car only under limited conditions
+> - v2.0.5 beta has been checked in a car only under limited conditions
 > - It may conflict with Android Auto (NBT-AAD); turning off its auto start is recommended
 > - **Issues about "Vehicles around" in the drive view are not accepted** ([read this first](#2-vehicles-around-read-this-first))
 
@@ -141,7 +141,7 @@ Current version: **v2.0.4 beta** · [Download](https://github.com/G30-ID6/NEXTHU
 ### A. First install
 
 1) You need: SSH access to the head unit (ENET, `169.254.199.99`), working CarPlay, and apps (A4A) coded
-2) Download `G30_NEXTHUD_v2.0.4beta_install.zip` from [Releases](https://github.com/G30-ID6/NEXTHUD/releases/latest)
+2) Download `G30_NEXTHUD_v2.0.5beta_install.zip` from [Releases](https://github.com/G30-ID6/NEXTHUD/releases/latest)
 3) Install it in one of these ways
    - Android: choose the zip in [`G30_HUD_Installer_1.1.apk`](https://github.com/G30-ID6/NEXTHUD/releases/download/v1.0-beta/G30_HUD_Installer_1.1.apk)
    - Mac, Linux: unzip it and run `sh carplay-advanced.sh install`
@@ -170,7 +170,7 @@ The map is made from OpenStreetMap, so you can make one for your own country or 
 
 **Where it works**
 
-| Place | v2.0.4 beta |
+| Place | v2.0.5 beta |
 |---|---|
 | East of Greenwich, north of the equator, driving on the right (Germany, Poland, Italy ...) | Yes, but only while the iPhone uses the car's GPS, as a rule while a navigation app is running. At other times the HUD may say "waiting for GPS" |
 | Driving on the left (Japan, Thailand ...) | The map can be made, but lanes and centre lines are drawn for driving on the right |
